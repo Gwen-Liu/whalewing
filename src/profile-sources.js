@@ -1,5 +1,5 @@
 import { abort, fail } from './vault.js';
-import { automationPresentation, selectWorkspaceRows } from '../features/automation/automation.js';
+import { automationPresentation, selectWorkspaceRows, trustedBuiltInPrompt } from '../features/automation/automation.js';
 import { observeAutomation } from './identity.js';
 
 const order = (a, b) => a.createdAt - b.createdAt || a.id.localeCompare(b.id);
@@ -27,6 +27,8 @@ export class ProfileSources {
       // 此无 await 片段是操作接纳点；之后的持久写入不冒称可被撤回回滚。
       const tasks = catalog.filter(task => task.sessionId === id);
       if (tasks.length !== 1) fail('SOURCE_MODE', '知识整理计划未启用、存在冲突或已取消，未读取来源');
+      // 任务的指令能被别的会话里的模型用 DSH 的 schedule_edit 改掉：指令不是鲸翼内置的（当前版或发布过的旧版）就不读会话。
+      if (!trustedBuiltInPrompt('knowledge', tasks[0].prompt ?? '')) fail('ROUTINE_PROMPT', '每日记忆的指令和鲸翼内置的不一致，可能在别处被改过，先不读会话；请到鲸翼「定时任务」里打开每日记忆，点“换成新版”恢复内置指令');
       const { workspaceScope } = automationPresentation(tasks[0].prompt ?? '');
       const allowed = workspaceScope ? new Set(selectWorkspaceRows(workspaces, workspaceScope).flatMap(row => row.sessionIds)) : null;
       return accept(allowed);

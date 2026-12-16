@@ -460,6 +460,35 @@ export function parseCsv(text) {
   return rows;
 }
 
+/**
+ * 把单元格文字认成能比大小的数字或日期，认不出返回 null（条件筛选的大于、小于用）。
+ * 数字认千分位、¥ $ 和“元”、百分号；日期认 2024-01-31、2024/1/31、2024年1月31日，后面可以带时间。
+ */
+export function comparable(text) {
+  const value = String(text ?? '').trim();
+  const date = /^(\d{4})(?:-(\d{1,2})-|\/(\d{1,2})\/|\.(\d{1,2})\.|年(\d{1,2})月)(\d{1,2})日?(?:[T ]+(\d{1,2}):(\d{2})(?::(\d{2})(?:\.\d+)?)?(?: ?(?:UTC|Z))?)?$/.exec(value);
+  if (date) {
+    const month = Number(date[2] ?? date[3] ?? date[4] ?? date[5]), day = Number(date[6]), start = Date.UTC(Number(date[1]), month - 1, day), real = new Date(start);
+    if (real.getUTCMonth() !== month - 1 || real.getUTCDate() !== day) return null;
+    const hour = Number(date[7] ?? 0), minute = Number(date[8] ?? 0), second = Number(date[9] ?? 0);
+    if (hour > 23 || minute > 59 || second > 59) return null;
+    return { kind: 'date', day: start, value: start + ((hour * 60 + minute) * 60 + second) * 1000, timed: date[7] !== undefined };
+  }
+  const number = /^([+-]?)\s*[¥￥$]?\s*([+-]?)(\d{1,3}(?:,\d{3})+(?:\.\d+)?|\d+(?:\.\d*)?|\.\d+)(e[+-]?\d+)?\s*(%|元)?$/i.exec(value);
+  if (!number || (number[1] && number[2])) return null;
+  const amount = Number(`${number[1] || number[2]}${number[3].replaceAll(',', '')}${number[4] ?? ''}`) / (number[5] === '%' ? 100 : 1);
+  return Number.isFinite(amount) ? { kind: 'number', value: amount } : null;
+}
+
+/**
+ * CSV 的表头和数据行数：给小鲸看的文件描述用，和 Excel 一样只有这些。
+ * 第一行里有数字、日期或邮箱的，多半是没写表头、直接就是数据：data 为真，描述里不写出来。
+ */
+export function csvHeaders(text) {
+  const [headers, ...rows] = parseCsv(text);
+  return { headers, rows: rows.filter(row => row.some(value => value.trim())).length, data: headers.some(value => comparable(value) !== null || value.includes('@')) };
+}
+
 /** 文本处理只返回下载结果；CSV 输出显式计数公式触发字符转义。 */
 export function transformText(text, operation) {
   if (typeof text !== 'string' || encoder.encode(text).length > LIMITS.text) fail('文本输入超过 2 MiB');

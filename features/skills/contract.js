@@ -133,7 +133,9 @@ export function skillLibraryContract(z) {
       update: z.strictObject({ version: text, same: z.boolean() }).optional(),
       skills: z.array(packSkill.extend({ conflict: z.literal(true).optional() })), skipped, issues: z.array(text),
       // kept：原来就装好的 MCP，更新时沿用原来的设置和密钥，不用再填。
-      mcp: z.array(z.strictObject({ key: text, title: text, transport: z.enum(['stdio', 'streamable-http']), target: text, fields: z.array(field), blocked: text.optional(), hint: text.optional(), ready: z.boolean(), kept: z.literal(true).optional() })),
+      mcp: z.array(z.strictObject({ key: text, title: text, transport: z.enum(['stdio', 'streamable-http']), target: text, fields: z.array(field), blocked: text.optional(), hint: text.optional(), ready: z.boolean(), kept: z.literal(true).optional(),
+        // details：装上后的完整配置，一项一行（命令、参数、工作目录、环境变量；地址、请求头），预览里点开看。
+        details: z.array(z.strictObject({ label: text, value: text })).optional() })),
     }) }),
     z.strictObject({ pack: packView, failed: z.array(z.strictObject({ key: text, reason: text })), updated: z.literal(true).optional(), removedMcp: z.array(text).optional() }),
     z.strictObject({ pack: packView }),

@@ -1,6 +1,7 @@
 import { requireExactProjection } from '../../src/session-projection.js';
 import { observeAutomation, automationIdentity, automationClaim } from '../../src/identity.js';
 import { z } from 'zod';
+import { createHash } from 'node:crypto';
 import { abort, fail } from '../../src/vault.js';
 import { workspaceScopeContract } from './contract.js';
 import { runResult } from './runs.js';
@@ -83,6 +84,31 @@ const builtInTasks = {
 };
 /** 内置任务当前版本的名称和指令；自建任务和资讯没有。 */
 export const builtInTask = purpose => builtInTasks[purpose];
+
+// 鲸翼发布过的旧版内置指令（整条指令的 SHA-256，不含处理范围那一段）。升级前建的任务还带着旧版指令，
+// 员工没点“换成新版”之前照样算鲸翼自己的指令。改 knowledgeTaskPrompt / thinkingTaskPrompt 时，把改之前那一版的指纹加进来。
+const earlierBuiltInPrompts = {
+  knowledge: ['4aff983ea8ba52803d9927b1837c15125a25a1313018b55badeeccadb7365b1d'], // 2026-10-19 “DSH 工作知识整理”
+  thinking: [
+    '030653e51719d6c143e5aeb8c57890bfbe77712f1cd70ff26e4e5a20106e92d2', // 2026-11-01
+    '7bde530f01ce2be0236ee67f3bfbb7f7461b82b472ab672753304578f1ec313c', // 2026-11-02
+  ],
+};
+const promptDigest = text => createHash('sha256').update(text).digest('hex');
+
+/**
+ * 这条指令是不是鲸翼给内置任务写的（当前版或发布过的旧版）。DSH 的 schedule_edit 能让任何会话的模型改任何任务的指令，
+ * 所以每日记忆、每周思考的免审批和读会话不能只认“这是任务会话”，还要认送来的指令没被改过。
+ * 处理范围那一段格式要对；每周思考不带处理范围。范围里选了哪些工作区这里核对不了。
+ */
+export function trustedBuiltInPrompt(purpose, prompt) {
+  const current = builtInTasks[purpose];
+  if (!current || typeof prompt !== 'string') return false;
+  let presentation;
+  try { presentation = automationPresentation(prompt); } catch { return false; }
+  if (purpose === 'thinking' && presentation.workspaceScope) return false;
+  return presentation.displayPrompt === current.prompt || earlierBuiltInPrompts[purpose].includes(promptDigest(presentation.displayPrompt));
+}
 
 /** 两个内置任务默认打开（2026-11-02 用户定）时用的时间和处理范围，和员工在页面上手动开启时的默认值一样。 */
 export const builtInDefaults = Object.freeze({

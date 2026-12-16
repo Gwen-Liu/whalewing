@@ -2,7 +2,7 @@
 import ExcelJS from 'exceljs';
 import { Document, Packer, Paragraph, TextRun } from 'docx';
 import { zipSync } from 'fflate';
-import { LIMITS, readWorkbook, excelText, inspectOffice } from './core.js';
+import { LIMITS, readWorkbook, excelText, inspectOffice, comparable } from './core.js';
 
 export const safeBase = name => String(name).replace(/\.[^.]+$/, '').replace(/[<>:"/\\|?*\x00-\x1f]/g, '_').slice(0, 100) || '结果';
 export function resultFile(name, mime, bytes, summary) {
@@ -73,6 +73,27 @@ async function workbookOutput(sheets, name, summary) {
     sheet.getRow(1).font = { bold: true }; sheet.views = [{ state: 'frozen', ySplit: 1 }];
   }
   return resultFile(name, 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet', await book.xlsx.writeBuffer(), summary + '；全部导出为保存值，不迁移公式、格式或图表');
+}
+const compares = { gt: (a, b) => a > b, gte: (a, b) => a >= b, lt: (a, b) => a < b, lte: (a, b) => a <= b };
+/**
+ * 条件筛选：等于、包含、不为空按文字比；大于、小于这几种按数字或日期比（2026-12-16 真模型试出来缺这个）。
+ * 拿来比的是日期，就只和日期比；没写几点的按整天算，“不晚于 12-31”包括 12-31 当天。空的、认不出的行不算进来，数出来告诉员工。
+ */
+function filterRows(data, index, match, value) {
+  if (match === 'not-empty') return { rows: data.filter(row => row[index].trim() !== '') };
+  if (match === 'equals') return { rows: data.filter(row => row[index] === value) };
+  if (match === 'contains') return { rows: data.filter(row => row[index].includes(value)) };
+  const target = comparable(value);
+  if (!target) throw new Error('比大小要写一个数字或日期，比如 10000、2024-01-31');
+  const noun = target.kind === 'date' ? '日期' : '数字', size = item => target.kind === 'date' && !target.timed ? item.day : item.value;
+  let skipped = 0;
+  const rows = data.filter(row => {
+    const item = comparable(row[index]);
+    if (item?.kind !== target.kind) { skipped += 1; return false; }
+    return compares[match](size(item), size(target));
+  });
+  if (data.length && skipped === data.length) throw new Error(`这一列里没有能比大小的${noun}`);
+  return { rows, note: skipped ? `；另有 ${skipped} 行这一列是空的或不是${noun}，没算进来` : '' };
 }
 /** 按关键列把查找表的列补到主表（类似 VLOOKUP）：查找表重复关键值按第一条匹配，未匹配与重复行各自单列一张表。 */
 async function joinTables(books, options) {
@@ -193,7 +214,7 @@ export async function officeTask(tool, files, options = {}, text = '') {
   if (tool === 'excel-join') return joinTables(books, options);
   const sheet = books[0].getWorksheet(options.sheetName);
   if (!options.sheetName || !sheet) throw new Error('请先读取并选择工作表');
-  const [header, ...data] = tableValues(sheet); headerCheck([header]); let rows;
+  const [header, ...data] = tableValues(sheet); headerCheck([header]); let rows, note = '';
   const columns = String(options.columns || '').split(',').map(s => s.trim()).filter(Boolean);
   const index = header.indexOf(columns[0]);
   if (tool === 'excel-split-by') return splitByColumn(sheet, header, data, columns, options, safeBase(inputs[0].name));
@@ -202,12 +223,14 @@ export async function officeTask(tool, files, options = {}, text = '') {
     if (!columns.length || columns.some(c => !header.includes(c))) throw new Error('请输入现有表头名称，以英文逗号分隔');
     const seen = new Set(); rows = data.filter(row => { const key = JSON.stringify(columns.map(c => row[header.indexOf(c)])); if (seen.has(key)) return false; seen.add(key); return true; });
   } else if (tool === 'excel-filter') {
-    if (columns.length !== 1 || index < 0 || !['equals', 'contains', 'not-empty'].includes(options.match)) throw new Error('请选择有效列名和筛选条件');
-    rows = data.filter(row => options.match === 'not-empty' ? row[index].trim() !== '' : options.match === 'equals' ? row[index] === String(options.value || '') : row[index].includes(String(options.value || '')));
+    const match = options.match || 'equals';
+    if (columns.length !== 1 || index < 0 || !['equals', 'contains', 'not-empty', ...Object.keys(compares)].includes(match)) throw new Error('请选择有效列名和筛选条件');
+    ({ rows, note = '' } = filterRows(data, index, match, String(options.value ?? '')));
   } else if (tool === 'excel-sort') {
-    if (columns.length !== 1 || index < 0 || !['text', 'number'].includes(options.sortType) || !['asc', 'desc'].includes(options.order)) throw new Error('请选择有效列名与排序方式');
-    if (options.sortType === 'number' && data.some(row => !row[index].trim() || !Number.isFinite(Number(row[index])))) throw new Error('数值排序列含空值或非数字，请先清理或改用文本排序');
-    rows = [...data].sort((a, b) => (options.sortType === 'number' ? Number(a[index]) - Number(b[index]) : a[index].localeCompare(b[index], 'zh-CN')) * (options.order === 'desc' ? -1 : 1));
+    const { sortType, order } = { sortType: options.sortType || 'text', order: options.order || 'asc' };
+    if (columns.length !== 1 || index < 0 || !['text', 'number'].includes(sortType) || !['asc', 'desc'].includes(order)) throw new Error('请选择有效列名与排序方式');
+    if (sortType === 'number' && data.some(row => !row[index].trim() || !Number.isFinite(Number(row[index])))) throw new Error('数值排序列含空值或非数字，请先清理或改用文本排序');
+    rows = [...data].sort((a, b) => (sortType === 'number' ? Number(a[index]) - Number(b[index]) : a[index].localeCompare(b[index], 'zh-CN')) * (order === 'desc' ? -1 : 1));
   } else throw new Error('未知 Office 功能项');
-  return workbookOutput([{ name: sheet.name, rows: [header, ...rows] }], `${safeBase(inputs[0].name)}-整理.xlsx`, `${data.length} 行输入，${rows.length} 行输出`);
+  return workbookOutput([{ name: sheet.name, rows: [header, ...rows] }], `${safeBase(inputs[0].name)}-整理.xlsx`, `${data.length} 行输入，${rows.length} 行输出${note}`);
 }

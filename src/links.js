@@ -2,6 +2,7 @@ import path from 'node:path';
 import { fromMarkdown } from 'mdast-util-from-markdown';
 import { gfmFromMarkdown } from 'mdast-util-gfm';
 import { gfm } from 'micromark-extension-gfm';
+import { wikiLinks, backslashesBefore, withoutClosingHashes } from './linear-scan.js';
 
 const key = value => value.normalize('NFC').trim().toLocaleLowerCase();
 const plain = node => node.value ?? (node.children || []).map(plain).join('');
@@ -22,7 +23,7 @@ export function parseLinks(body, lineOffset = 0) {
     links.push({ target, label, kind, start, end, parentStart: node.position.start.offset, line: lineOffset + node.position.start.line + body.slice(node.position.start.offset, start).split('\n').length - 1 });
   };
   const visit = node => {
-    if (node.type === 'heading') anchors.push({ kind: 'heading', value: plain(node).replace(/\s+#+\s*$/, '').trim(), line: node.position.start.line + lineOffset });
+    if (node.type === 'heading') anchors.push({ kind: 'heading', value: withoutClosingHashes(plain(node)).trim(), line: node.position.start.line + lineOffset });
     if (node.type === 'paragraph') {
       const raw = body.slice(node.position.start.offset, node.position.end.offset);
       const block = /(?:^|\s)\^([\w-]+)\s*$/.exec(raw);
@@ -39,11 +40,10 @@ export function parseLinks(body, lineOffset = 0) {
     }
     if (node.type === 'text') {
       const raw = body.slice(node.position.start.offset, node.position.end.offset);
-      for (const match of raw.matchAll(/!?\[\[([^\]\n]+)\]\]/g)) {
-        const before = raw.slice(0, match.index).match(/\\+$/)?.[0].length || 0;
-        if (before % 2) continue;
-        const [target, ...alias] = match[1].split('|');
-        add(node, target.trim(), alias.join('|').trim() || target.trim(), 'wiki', node.position.start.offset + match.index, node.position.start.offset + match.index + match[0].length);
+      for (const match of wikiLinks(raw)) {
+        if (backslashesBefore(raw, match.index) % 2) continue;
+        const [target, ...alias] = match.inner.split('|');
+        add(node, target.trim(), alias.join('|').trim() || target.trim(), 'wiki', node.position.start.offset + match.index, node.position.start.offset + match.index + match.whole.length);
       }
       return;
     }

@@ -4,6 +4,7 @@ import { parseMarkup, markupToMarkdown, byTag, firstTag, textOf, local, textPara
 import { decodeBookText, decodeMarkup, utf16Order, textBook, splitMarkdown, splitLong, plainTitle } from './text.js';
 import { isZip, openZip, resolvePath } from './zip.js';
 import { bookLimits, BookError } from './limits.js';
+import { stripMarkdownImages, looksLikeSvg } from '../../../src/linear-scan.js';
 
 export { bookLimits, bookExtensions, BookError } from './limits.js';
 
@@ -30,7 +31,7 @@ export function imageType(bytes) {
   if (ascii(bytes, 0, 4) === 'RIFF' && ascii(bytes, 8, 12) === 'WEBP') return ['image/webp', 'webp'];
   if (bytes[0] === 0x42 && bytes[1] === 0x4d) return ['image/bmp', 'bmp'];
   if (ascii(bytes, 4, 12) === 'ftypavif') return ['image/avif', 'avif'];
-  if (/^\s*(?:<\?xml[^>]*>\s*)?(?:<!--[\s\S]*?-->\s*)*(?:<!DOCTYPE svg[^>]*>\s*)?<svg[\s>]/i.test(ascii(bytes, 0, 1024))) return ['image/svg+xml', 'svg'];
+  if (looksLikeSvg(ascii(bytes, 0, 1024))) return ['image/svg+xml', 'svg'];
   return null;
 }
 
@@ -55,7 +56,7 @@ const dataImage = (images, src) => {
   const match = /^data:image\/[\w.+-]+;base64,([\s\S]+)$/i.exec(String(src || '').trim());
   return match ? images.add(`data:${images.list.length}:${match[1].length}:${match[1].slice(0, 64)}`, () => new Uint8Array(Buffer.from(match[1].replace(/\s+/g, ''), 'base64'))) : null;
 };
-const imageText = markdown => markdown.replace(/!\[[^\]]*\]\([^)]*\)/g, '').replace(/[#>*_\\\s-]/g, '');
+const imageText = markdown => stripMarkdownImages(markdown).replace(/[#>*_\\\s-]/g, '');
 function chapterTitle(markdown, index) {
   const heading = /^#{1,6}[ \t]+(.+)$/m.exec(markdown)?.[1];
   if (heading && plainTitle(heading)) return plainTitle(heading).slice(0, 80);

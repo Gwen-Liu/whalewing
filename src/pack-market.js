@@ -4,6 +4,7 @@ import { fileURLToPath } from 'node:url';
 import { abort, fail } from './vault.js';
 import { skillArea } from './skill-files.js';
 import { filesFromZip, readPack } from './plugin-packs.js';
+import { readBounded } from './bounded-read.js';
 
 // 插件包的“发现”：鲸翼精选（随鲸翼一起发的），以及员工自己加的 GitHub 插件包市场。
 // 市场就是 Claude 插件市场的格式：仓库里 .claude-plugin/marketplace.json 列出每个包和它放在哪。鲸翼只从 GitHub 下载，
@@ -14,7 +15,7 @@ export const builtinMarkets = [
   { id: 'whalewing', title: '鲸翼精选', kind: 'local' },
 ];
 const marketsFile = `${skillArea}/pack-markets.json`;
-const maxZipBytes = 80 * 1024 * 1024;
+const maxZipBytes = 80 * 1024 * 1024, maxMarketBytes = 4 * 1024 * 1024;
 const local = value => String(value ?? '').replaceAll('\\', '/').replace(/^\.\//, '').replace(/^\/+|\/+$/g, '');
 const clip = (value, size) => typeof value === 'string' ? value.trim().slice(0, size) : '';
 
@@ -77,12 +78,15 @@ export class PackMarket {
     if (response.status === 403 || response.status === 429) fail('PACK_BUSY', 'GitHub 说请求太频繁，请过几分钟再试');
     if (!response.ok) fail('PACK_NETWORK', `GitHub 暂时没响应（${response.status}），请稍后重试`);
     if (kind === 'market') {
-      try { return JSON.parse(await response.text()); } catch { abort(signal); fail('PACK_REPLY', '市场清单不是合法的 JSON'); }
+      let text;
+      try { text = await readBounded(response, maxMarketBytes); } catch (error) { abort(signal); fail('PACK_NETWORK', `市场清单没下载完：${error?.message || error}`); }
+      if (!text) fail('PACK_REPLY', '市场清单太大了（超过 4 MB），鲸翼不读');
+      try { return JSON.parse(Buffer.from(text).toString('utf8')); } catch { abort(signal); fail('PACK_REPLY', '市场清单不是合法的 JSON'); }
     }
-    const length = Number(response.headers?.get?.('content-length') ?? 0);
-    if (length > maxZipBytes) fail('PACK_SIZE', '这个仓库太大了（超过 80 MB），鲸翼不下载');
-    const bytes = new Uint8Array(await response.arrayBuffer());
-    if (bytes.length > maxZipBytes) fail('PACK_SIZE', '这个仓库太大了（超过 80 MB），鲸翼不下载');
+    // 边下边数：对方不报长度时也不会先把整个文件读进内存再量。
+    let bytes;
+    try { bytes = await readBounded(response, maxZipBytes); } catch (error) { abort(signal); fail('PACK_NETWORK', `没下载完：${error?.message || error}；国内网络可能要开代理`); }
+    if (!bytes) fail('PACK_SIZE', '这个仓库太大了（超过 80 MB），鲸翼不下载');
     return bytes;
   }
 

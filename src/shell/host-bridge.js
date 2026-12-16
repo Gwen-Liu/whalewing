@@ -136,7 +136,8 @@ export function createHostBridge(ctx, t, explainError) {
     // 回到鲸翼页面并切到指定页签：左侧栏“鲸翼”那一行就是选中同名的主区面板。
     // DSH 自带的文件动作（保存、另存为、复制图片），办公工坊保存结果用；没装这个插件时为空。
     fileActions: () => ctx.get('fileActions'),
-    revealPath: async path => { const reply = await ctx.remote.session.openWorkspacePath({ path, action: 'reveal' }); if (!reply?.ok) throw new Error('文件位置打不开'); },
+    // DSH 0.3.0 起本机文件操作从 session 挪到 desktopFiles（只有桌面版有，网页版没有就打不开）。
+    revealPath: async path => { const files = ctx.get('remote.desktopFiles'); if (typeof files?.open !== 'function') throw new Error('文件位置打不开'); const reply = await files.open({ path, action: 'reveal' }); if (!reply?.ok) throw new Error('文件位置打不开'); },
     showWorkbench: tab => {
       (ctx.get('layout') || ctx.layout)?.selectPanel('whalewing');
       if (tab) setTimeout(() => ctx.get('whalewingWorkbench')?.openTab(tab), 0);

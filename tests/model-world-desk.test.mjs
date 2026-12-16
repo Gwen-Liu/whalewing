@@ -19,7 +19,8 @@ async function desk({ chunks, list = [] } = {}) {
   const root = await fs.mkdtemp(path.join(os.tmpdir(), 'whalewing-desk-')), calls = { saved: [], selected: [], prepared: [], prompts: [] };
   let current = { ...catalog.default };
   const services = () => ({
-    sessionController: { modelCatalog: async () => catalog, list: async () => ({ items: list }), resolveAgent: async id => ({ agent: { model: { select: value => calls.selected.push([id, value]) } } }) },
+    modelController: { catalog: async () => catalog },
+    sessionController: { list: async () => ({ items: list }), resolveAgent: async id => ({ agent: { model: { select: value => calls.selected.push([id, value]) } } }) },
     agentDefaultModel: { currentSelection: () => current, saveSelection: async value => { calls.saved.push(value); current = value; } },
     // DSH 的设置服务只有 describe()（没有 get）：每节一项，value 是这一节能在设置页改的配置；渠道在哪一节、哪条路径由 llm 的渠道目录给出。
     settings: { describe: () => [{ ns: 'ui-settings', value: {} }, { ns: 'llm-pi-ai', value: { providers: { relay: { baseURL: 'https://relay.example.com/v1', apiKeyEnv: 'SECRET_NAME' }, direct: { baseURL: 'https://api.deepseek.com' } } } }] },

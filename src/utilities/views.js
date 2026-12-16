@@ -397,7 +397,7 @@ export function createUtilityViews(React, workerSource, services = {}) {
       item.id === 'pdf-rotate' && select('angle', '顺时针旋转', [['90', '90°'], ['180', '180°'], ['270', '270°']]),
       item.id === 'pdf-watermark' && input('watermark', '水印文字', '1–60 字'),
       ['excel-dedupe', 'excel-filter', 'excel-sort'].includes(item.id) && input('columns', item.id === 'excel-dedupe' ? '关键列名称' : '列名称', item.id === 'excel-dedupe' ? '多列用英文逗号分隔' : '与表头一致'),
-      item.id === 'excel-filter' && h('div', { className: 'ww-row' }, select('match', '筛选条件', [['equals', '等于'], ['contains', '包含'], ['not-empty', '非空']]), settings.match !== 'not-empty' && input('value', '筛选值')),
+      item.id === 'excel-filter' && h('div', { className: 'ww-row' }, select('match', '筛选条件', [['equals', '等于'], ['contains', '包含'], ['not-empty', '非空'], ['gt', '大于'], ['gte', '大于等于'], ['lt', '小于'], ['lte', '小于等于']]), settings.match !== 'not-empty' && input('value', '筛选值', ['equals', 'contains'].includes(settings.match) ? undefined : '数字或日期，如 10000、2024-01-31')),
       item.id === 'excel-sort' && h('div', { className: 'ww-row' }, select('sortType', '比较方式', [['text', '文本'], ['number', '数值']]), select('order', '顺序', [['asc', '升序'], ['desc', '降序']])),
       item.id === 'text-replace' && h('div', { className: 'ww-row' }, input('find', '查找文字'), input('replacement', '替换为', '可留空')),
       ['qr-make', 'qr-batch'].includes(item.id) && h('div', { className: 'ww-row' }, number('size', '图片尺寸（像素）', 128, 2048), select('level', '容错等级', [['L', '低（7%）'], ['M', '中（15%）'], ['Q', '较高（25%）'], ['H', '高（30%，可加 Logo）']])),

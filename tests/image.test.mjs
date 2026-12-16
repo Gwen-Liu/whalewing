@@ -49,10 +49,12 @@ async function setup(t, { mode = 'workspace-write', approval = 'allowed-once', p
   let reply = () => new Response(JSON.stringify({ created: 1, output_format: 'png', size: '1024x1024', quality: 'low', data: [{ b64_json: pixel, revised_prompt: '一只小蓝鲸' }] }), { status: 200, headers: { 'content-type': 'application/json' } });
   const fetch = async (url, init = {}) => { calls.push({ url, init, body: init.body ? JSON.parse(init.body) : undefined }); return reply(url, init); };
   const now = () => new Date('2026-11-17T08:30:05Z');
-  const tool = imageDefinition(services, { fetch, now });
+  // 图片地址的域名解析也用假的，测试不查真的 DNS；默认解析到一个公网地址。
+  let lookup = async () => [{ address: '93.184.216.34', family: 4 }];
+  const tool = imageDefinition(services, { fetch, now, lookup: (...args) => lookup(...args) });
   const exec = { signal: new AbortController().signal, agent: { session: { id: 'fixture' } }, callId: 'call-1' };
   const run = async args => JSON.parse(await tool.execute(args, exec));
-  return { cwd, calls, approvals, reads, services, tool, exec, run, setReply: value => { reply = value; } };
+  return { cwd, calls, approvals, reads, services, tool, exec, run, setReply: value => { reply = value; }, setLookup: value => { lookup = value; } };
 }
 
 test('认生图模型：只按名字认，默认挑 GPT Image 版本最高、不带后缀的', () => {
@@ -246,23 +248,33 @@ test('没配 key、没有生图模型时说清楚怎么补', async t => {
   assert.deepEqual((await some.run({ action: 'models' })).default, 'relay/gpt-image-2.6');
 });
 
-test('DSH 里没有生图模型时工具不出现，有了才出现', async t => {
+// DSH 0.3.0 删了 register(tool, { when })：改成按会话添加的工具，会话建好、每一步开始后查一次有没有生图模型。
+test('DSH 里没有生图模型时工具不给会话，有了才给', async t => {
   const { services } = await setup(t);
-  const registered = [];
   let models = ['gpt-6-astra'];
   services.llm.listModels = async () => models.map(id => ({ id, name: id }));
   services.llm.listProviders = () => [{ id: 'relay', name: '中转站' }];
-  const ctx = { get: key => services[key], fs: services.fs, workingDirectory: services.workingDirectory, sandboxPolicy: services.sandboxPolicy, tools: { register: (definition, options) => registered.push({ definition, options }) } };
+  const included = [], handlers = new Map(), cleanups = [];
+  const ctx = {
+    get: key => key === 'agents' ? { list: () => [] } : services[key], fs: services.fs, workingDirectory: services.workingDirectory, sandboxPolicy: services.sandboxPolicy,
+    tools: { include: registry => { included.push(registry); return () => {}; } },
+    effect: fn => cleanups.push(fn()), on: (name, fn) => handlers.set(name, fn),
+  };
   applyImage(ctx);
-  assert.equal(registered.length, 1);
-  assert.equal(registered[0].definition.name, imageToolName);
-  const when = registered[0].options.when;
-  assert.equal(await when({ signal: new AbortController().signal }), false);
+  assert.equal(included.length, 1);
+  const registry = included[0], agent = { id: 'fixture' };
+  assert.deepEqual(registry.getAll().map(tool => tool.name), [imageToolName]);
+  const names = () => registry.getAll(agent).map(tool => tool.name);
+  await handlers.get('agent/created')({ agent });
+  assert.deepEqual(names(), []);
   models = ['gpt-image-2'];
-  assert.equal(await when({ signal: new AbortController().signal }), false, '30 秒内用上次的结果');
+  await handlers.get('agent/created')({ agent });
+  assert.deepEqual(names(), [], '30 秒内用上次的结果');
   const realNow = Date.now;
   Date.now = () => realNow() + 31000;
-  try { assert.equal(await when({ signal: new AbortController().signal }), true); } finally { Date.now = realNow; }
+  try { await handlers.get('agent/created')({ agent }); } finally { Date.now = realNow; }
+  assert.deepEqual(names(), [imageToolName]);
+  for (const cleanup of cleanups) cleanup();
 });
 
 test('渠道配置从 DSH 设置的 describe() 里读：按渠道目录给的位置找，列不出目录时读 pi-ai 一节；读不到、出错都当没有', async () => {
@@ -279,4 +291,54 @@ test('渠道配置从 DSH 设置的 describe() 里读：按渠道目录给的位
   assert.deepEqual([...providerProfiles({ settings, llm: { listConfigurableProviders() { throw new Error('没有'); } } }).keys()], ['relay', 'extra']);
   assert.equal(providerProfiles({ settings: { describe() { throw new Error('坏了'); } }, llm }).size, 0);
   assert.equal(providerProfiles({ settings: { get: () => ({ providers: { relay: {} } }) }, llm }).size, 0, 'DSH 的设置服务没有 get，不靠它');
+});
+
+test('接口给的图片地址不是给什么取什么：本机和内网的不取，跳转每一步都查，不是图片不存，太大就停（2026-12-11 安全审查）', async t => {
+  const { cwd, calls, run, setReply, setLookup } = await setup(t);
+  const image = () => new Response(Buffer.from(pixel, 'base64'), { status: 200 });
+  const answer = url => new Response(JSON.stringify({ data: [{ url }] }), { status: 200 });
+  const api = url => url.startsWith('https://relay.example/images/');
+  const saved = async () => (await fs.readdir(path.join(cwd, '图片')).catch(() => [])).length;
+  // 一、直接写本机、内网、云主机元数据地址，或带账号密码：一次都不去连。
+  for (const target of ['http://127.0.0.1:8080/admin', 'http://localhost/x.png', 'http://[::1]/x.png', 'http://10.0.0.8/x.png', 'http://192.168.1.1/x.png', 'http://172.20.3.4/x.png', 'http://169.254.169.254/latest/meta-data/', 'http://100.100.100.200/x', 'http://[::ffff:127.0.0.1]/x', 'http://[fd00::1]/x', 'http://nas.local/x.png', 'https://user:pw@cdn.example/x.png', 'http://0.0.0.0/x']) {
+    calls.length = 0;
+    setReply(url => api(url) ? answer(target) : image());
+    await assert.rejects(run({ action: 'generate', prompt: 'x' }), /鲸翼不去下载/, target);
+    assert.equal(calls.length, 1, `${target} 没有被请求`);
+  }
+  // 二、域名解析到内网的也不取；解析不出来（靠代理上网）照常取；代理“假 IP”那一段照常取。
+  calls.length = 0;
+  setReply(url => api(url) ? answer('https://inner.example/x.png') : image());
+  setLookup(async () => [{ address: '93.184.216.34', family: 4 }, { address: '10.1.2.3', family: 4 }]);
+  await assert.rejects(run({ action: 'generate', prompt: 'x' }), /指向本机或内网/);
+  assert.equal(calls.length, 1);
+  setLookup(async () => { throw Object.assign(new Error('getaddrinfo ENOTFOUND'), { code: 'ENOTFOUND' }); });
+  await run({ action: 'generate', prompt: 'x' });
+  setLookup(async () => [{ address: '198.18.0.12', family: 4 }]);
+  await run({ action: 'generate', prompt: 'x' });
+  setLookup(async () => [{ address: '93.184.216.34', family: 4 }]);
+  // 三、跳转一步一步跟：跳到内网的在那一步停下；跳三次以内照常；跳个没完不跟。
+  calls.length = 0;
+  setReply((url, init) => api(url) ? answer('https://cdn.example/a.png') : url === 'https://cdn.example/a.png' ? new Response(null, { status: 302, headers: { location: 'http://169.254.169.254/latest/meta-data/' } }) : image());
+  await assert.rejects(run({ action: 'generate', prompt: 'x' }), /指向本机或内网/);
+  assert.deepEqual(calls.map(call => call.url), ['https://relay.example/images/generations', 'https://cdn.example/a.png']);
+  assert.equal(calls[1].init.redirect, 'manual', '不让 fetch 自己跟跳转');
+  setReply(url => api(url) ? answer('https://cdn.example/a.png') : url === 'https://cdn.example/a.png' ? new Response(null, { status: 302, headers: { location: '/b.png' } }) : url === 'https://cdn.example/b.png' ? new Response(null, { status: 307, headers: { location: 'https://oss.example/c.png' } }) : image());
+  assert.ok((await run({ action: 'generate', prompt: 'x' })).relative);
+  setReply(url => api(url) ? answer('https://cdn.example/0') : new Response(null, { status: 302, headers: { location: `https://cdn.example/${Number(url.split('/').pop()) + 1}` } }));
+  await assert.rejects(run({ action: 'generate', prompt: 'x' }), /跳转次数太多/);
+  // 四、下到的不是图片（比如一个网页、一段 JSON）不存；超过上限的不存。
+  const before = await saved();
+  setReply(url => api(url) ? answer('https://cdn.example/a.png') : new Response('<html>内网页面</html>', { status: 200 }));
+  await assert.rejects(run({ action: 'generate', prompt: 'x' }), /不是 PNG、JPG 或 WebP 图片/);
+  setReply(url => api(url) ? answer('https://cdn.example/a.png') : new Response(new ReadableStream({ pull(controller) { controller.enqueue(new Uint8Array(8 * 1024 * 1024)); } }), { status: 200 }));
+  await assert.rejects(run({ action: 'generate', prompt: 'x' }), /太大了/);
+  assert.equal(await saved(), before, '这两次都没有存文件');
+  // 五、和接口同一个来源的照常取：员工自己在本机跑的中转站把图片放在自己那里。
+  const local = await setup(t);
+  local.services.settings.describe = () => [{ ns: 'llm-pi-ai', value: { providers: { relay: { apiKeyEnv: 'RELAY_API_KEY', api: 'openai-completions', baseURL: 'http://127.0.0.1:3000/v1' } } } }];
+  local.setReply(url => url.endsWith('/images/generations') ? answer('http://127.0.0.1:3000/files/a.png') : image());
+  assert.ok((await local.run({ action: 'generate', prompt: 'x' })).relative);
+  local.setReply(url => url.endsWith('/images/generations') ? answer('http://127.0.0.1:9000/other') : image());
+  await assert.rejects(local.run({ action: 'generate', prompt: 'x' }), /鲸翼不去下载/, '同一台机器的别的端口不算同一个来源');
 });

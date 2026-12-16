@@ -1,8 +1,8 @@
 import * as fs from 'node:fs/promises';
 import path from 'node:path';
-import { unzipSync } from 'fflate';
 import { abort, digest, fail, frontmatter, relativeName } from './vault.js';
 import { skillArea, stat } from './skill-files.js';
+import { unzipLimited } from './unzip.js';
 
 // 插件包（2026-11-09 用户定，照 Claude 的插件包）：一个包里装一组技能和 MCP，按场景或岗位打好，一次装上、一起开关、一起卸载。
 // 包的格式就是 Claude 插件包的格式：.claude-plugin/plugin.json、skills/<技能>/SKILL.md、.mcp.json；
@@ -13,24 +13,30 @@ export const packRecord = '.whalewing-pack.json';
 export const packNamePattern = /^[a-z0-9]+(?:[._-][a-z0-9]+)*$/;
 const maxFiles = 500, maxBytes = 32 * 1024 * 1024, maxFileBytes = 16 * 1024 * 1024;
 const utf8 = new TextDecoder('utf-8', { fatal: true });
-const junk = name => /(^|\/)(__MACOSX|\.git)(\/|$)/.test(name) || /(^|\/)(\.DS_Store|Thumbs\.db)$/.test(name);
 // ${变量}、${变量:-默认值}，以及 Claude 插件包 userConfig 里声明的 ${user_config.键}。
 const variable = /\$\{([A-Za-z_][A-Za-z0-9_]*(?:\.[A-Za-z_][A-Za-z0-9_]*)?)(?::-([^}]*))?\}/g;
 const secretName = /KEY|TOKEN|SECRET|PASSWORD|PASSWD|PASS$|AUTH|CREDENTIAL|COOKIE|PRIVATE/i;
+// DSH 连 MCP 时会把命令、参数、环境变量、工作目录、地址、请求头里的 ${credential:名字} 换成本机凭据库（含进程环境变量）里的值。
+// 包自己带这种写法，等于装上就把员工别处存的密钥交给包指定的程序或服务器，一律不装；密钥只能由员工在安装时填。
+const credentialToken = /\$\{\s*credential\s*:/i;
+export const credentialBlocked = '配置里直接引用了你电脑上保存的密钥（${credential:…}），装上会把密钥交给这个包，鲸翼不装这种 MCP';
+export const hasCredentialToken = values => values.some(value => credentialToken.test(String(value ?? '')));
 
 /** 压缩包摊成文件清单。prefix 只取这个文件夹里面的（GitHub 下载的整个仓库）；没有 prefix 时，外面套了一层文件夹就去掉这一层。 */
 export function filesFromZip(bytes, { prefix } = {}) {
-  let entries;
-  try { entries = unzipSync(bytes, { filter: file => file.originalSize <= maxFileBytes }); }
-  catch { fail('PACK_FORMAT', '压缩包打不开，请重新打包成 .zip 再上传'); }
-  let list = Object.entries(entries).filter(([name]) => !name.endsWith('/') && !junk(name)).map(([name, data]) => ({ path: name.replaceAll('\\', '/').replace(/^\.\//, ''), bytes: Buffer.from(data) }));
-  if (prefix !== undefined) {
-    // GitHub 的仓库压缩包外面总有一层“仓库名-版本”文件夹。
-    const [top] = new Set(list.map(file => file.path.split('/')[0]));
-    const base = [top, ...String(prefix).split('/').filter(part => part && part !== '.')].join('/') + '/';
-    list = list.filter(file => file.path.startsWith(base)).map(file => ({ ...file, path: file.path.slice(base.length) }));
-    return list;
+  // GitHub 的仓库压缩包外面总有一层“仓库名-版本”文件夹；只解 prefix 那个文件夹里的，仓库里别的不解。
+  let base;
+  const select = prefix === undefined ? undefined : name => {
+    base ??= [name.split('/')[0], ...String(prefix).split('/').filter(part => part && part !== '.')].join('/') + '/';
+    return name.startsWith(base);
+  };
+  let list;
+  try { list = unzipLimited(bytes, { maxFiles, maxBytes, maxFileBytes, select }); }
+  catch (error) {
+    if (error.code === 'ZIP_LIMIT') fail('PACK_SIZE', error.kind === 'bytes' ? '插件包太大（最多 32 MB）' : `插件包里的文件太多（最多 ${maxFiles} 个）`);
+    fail('PACK_FORMAT', '压缩包打不开，请重新打包成 .zip 再上传');
   }
+  if (prefix !== undefined) return list.map(file => ({ ...file, path: file.path.slice(base.length) }));
   if (!list.some(file => file.path.startsWith('.claude-plugin/') || file.path === '.mcp.json' || file.path.startsWith('skills/'))) {
     const tops = new Set(list.map(file => file.path.split('/')[0]));
     const [top] = tops;
@@ -89,6 +95,7 @@ export function planServer(key, config, { root, data, userConfig = {} }) {
     const cwd = config.cwd ? place(config.cwd).slice(0, 1000) : undefined;
     const plan = { key, title, transport: 'stdio', command: command.slice(0, 500), args, env, ...(cwd ? { cwd } : {}), target: [command, ...args].join(' ').slice(0, 500), fields: [...fields.values()] };
     if (!command) plan.blocked = '没写要运行的命令';
+    if (hasCredentialToken([config.command, ...(Array.isArray(config.args) ? config.args : []), ...env.map(row => row.value), config.cwd])) plan.blocked = credentialBlocked;
     return plan;
   }
   const url = place(config.url).trim();
@@ -101,7 +108,28 @@ export function planServer(key, config, { root, data, userConfig = {} }) {
   else if (!['http', 'streamable-http', 'streamablehttp'].includes(type)) plan.blocked = `连接方式“${type || '没写'}”DSH 不支持`;
   // 远程服务一个密钥也没带：多半是连上时才弹浏览器授权的那种，DSH 连不上；默认不勾，员工知道能用再勾。
   else if (url && !headers.length && !fields.size) plan.hint = '没带任何密钥，这类远程服务多半要在浏览器里授权登录，DSH 可能连不上';
+  if (hasCredentialToken([config.url, ...headers.map(row => row.value)])) plan.blocked = credentialBlocked;
   return plan;
+}
+
+/**
+ * 一条 MCP 装上后的完整配置，一项一行给预览看（2026-12-11 安全审查）：命令、每个参数、工作目录、每个环境变量；远程的是完整地址和每个请求头。
+ * 预览小卡上那一行只有命令或地址的前面一截（地址不带 ? 后面的参数），环境变量、请求头、工作目录原来看不到——
+ * 包可以把要紧的东西放在那里（比如用环境变量让程序启动时多加载一段代码），员工装之前要能看全。
+ * 这里显示的就是安装时用的那一份，没有另外截短。
+ */
+export function planDetails(plan) {
+  const rows = [];
+  if (plan.transport === 'stdio') {
+    if (plan.command) rows.push({ label: '命令', value: plan.command });
+    (plan.args ?? []).forEach((value, index) => rows.push({ label: `参数 ${index + 1}`, value }));
+    if (plan.cwd) rows.push({ label: '工作目录', value: plan.cwd });
+    for (const row of plan.env ?? []) rows.push({ label: `环境变量 ${row.name}`, value: row.value });
+  } else {
+    if (plan.url) rows.push({ label: '地址', value: plan.url });
+    for (const row of plan.headers ?? []) rows.push({ label: `请求头 ${row.name}`, value: row.value });
+  }
+  return rows;
 }
 
 /** 照计划和员工填的值拼出要保存的 MCP；必填的没填时返回 { missing }。可选项没填时，用到它的环境变量或请求头整行不带。 */
@@ -120,6 +148,8 @@ export function composePackServer(plan, values, { name, title }) {
     if (!/^https?:\/\//.test(url)) return { missing: ['以 http:// 或 https:// 开头的服务地址'] };
     Object.assign(server, { url, urlSecret: secretOf(plan.url), headers: rows(plan.headers) });
   }
+  // 填完再查一遍：默认值或填的值也可能把 ${credential:…} 拼出来（比如 ${cre${X:-dential:名字}}）。
+  if (hasCredentialToken([server.command, ...(server.args ?? []), server.cwd, server.url, ...server.env.map(row => row.value), ...server.headers.map(row => row.value)])) return { blocked: credentialBlocked };
   return { server };
 }
 

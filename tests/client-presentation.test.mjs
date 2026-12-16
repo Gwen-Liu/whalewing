@@ -39,6 +39,7 @@ const sorted = value => Object.fromEntries(Object.entries(value).sort(([a], [b])
 // 2026-11-05 扩展可以给小鲸改名（企业版要用）：写着“小鲸助手”“小鲸”的 10 个词条改成占位符 {assistant}、{assistantShort}，
 // 没有扩展改名时显示的文字和原来一样；交接失败“原因见助手的回复”、扩展笔记“不能引用给助手”两条罕见报错改成通称（这两条不在快照里）；
 // 新增 1 个词条：编辑小鲸时名字由扩展定着的说明。样式不变。
+// 2026-12-11：插件包预览的 MCP 小卡加了“完整配置”（.ww-kit-config，安全审查：装之前能看全环境变量、请求头、工作目录）。
 test('全栏改版后的双语词条与样式快照', () => {
   // 2026-11-06 适配 DSH 0.2.2：加“自定义规则”（rule_rrule），显示 DSH「自动化任务」设的 RRULE 任务。
   // 2026-11-08 专家的定时任务：新建任务时选“交给哪位专家”、说明，任务属于哪位专家，共 4 个词条，样式不变。
@@ -112,7 +113,7 @@ test('全栏改版后的双语词条与样式快照', () => {
   // 定时任务列表右边的边框换成那条线；知识积累目录旁 8px 的旧分隔条换成那条线，右栏前也加一条。
   // 2026-11-18 小鲸悬浮球默认离右下角 12px（原来 28px，在专家对话里压住“发送”按钮），--ww-fab-safe 跟着改；每日阅读当天没出的说明块（ww-read-today）；
   // 模型世界综合条上标榜首分数的竖线（ww-mw-dim i u）和生图模型卡片的底色。
-  assert.equal(hash(css), 'e6cd17cf40eb3d1f2a149baf16b29e304d196f6d2edc6c401c6754cd247cc89f');
+  assert.equal(hash(css), 'f4ccba696e63e162aede59611291fb9d4256207980ffb7721722525b2ca8448c');
   assert.ok(css.includes('.ww-book-scroll{--dsh-scrollbar-width:14px;--dsh-scrollbar-thumb-border:4px;'), '正文滚动条够宽好拖');
   assert.equal(zh.newsHeadline, '来源标题'); assert.equal(en.newsHeadline, 'Source headline'); assert.equal(zh.newsViewSource, '查看来源');
   assert.equal(zh.library, '书架'); assert.equal(zh.learningTip, 'AI 使用技巧'); assert.equal(zh.libraryAll, '全部'); assert.equal(zh.libraryDailyBadge, '常看');

@@ -6,6 +6,8 @@
 import { utilityCatalog } from './catalog.js';
 import { modelFunctions } from './model-specs.js';
 import { createExecutor, tidyName } from './workshop-exec.js';
+import { createReadGate, headerOnly, readLine, readWhere } from './read-gate.js';
+import { outline, plainError, sheetByOrder } from './result-outline.js';
 import { recipeOf, readRecent, saveRecent, forgetRecent, planReplay, replayHint, stepCall, whenText } from './recipes.js';
 
 const examples = ['把这些发票合成一个 PDF，加上页码，要能发邮件', '证件照改成一寸，JPG，50 KB 以内', '对一下这两份名单，看谁还没交', '把截图里的手机号打上码', '把这个链接做成二维码，要印在海报上：'];
@@ -29,7 +31,7 @@ export const findPath = text => {
   return value.length > 3 ? value.replace(/\\+$/, '') : value;
 };
 const statusText = {
-  answered: '问过你了', framed: '框好了，交给小鲸接着做', sending: '正在交给小鲸…', thinking: '小鲸在看你的要求和文件…', asking: '小鲸有个问题要问你', need: '等你框一下要处理的位置',
+  answered: '问过你了', framed: '框好了，交给小鲸接着做', sending: '正在交给小鲸…', thinking: '小鲸在看你的要求和文件…', asking: '小鲸有个问题要问你', permit: '等你点头', need: '等你框一下要处理的位置',
   done: '做完了 · 原文件没动', error: '出错了', interrupted: '被停下了', incomplete: '没做完（小鲸的输出写满了）', unknown: '结果不明',
 };
 
@@ -64,10 +66,11 @@ export function createWorkshopView(React, { workerSource, ToolboxView, RegionPic
     '.ww-ws-stool{font-weight:600;white-space:nowrap}.ww-ws-sarg{font-size:12.5px;color:var(--ww-ink-2);min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.ww-ws-smeta{font-size:12px;color:var(--ww-ink-2);white-space:nowrap}.ww-ws-step[data-state=wait] .ww-ws-stool{font-weight:500;color:var(--ww-ink-2)}.ww-ws-step.open .ww-ws-chev{transform:rotate(90deg)}.ww-ws-chev{transition:transform .15s;color:var(--ww-ink-2)}',
     '.ww-ws-sdet{margin:0 10px 0 38px;padding:2px 0 12px;display:flex;flex-direction:column;gap:8px;font-size:12.5px}.ww-ws-kv{display:grid;grid-template-columns:auto minmax(0,1fr);column-gap:14px;row-gap:4px;margin:0}.ww-ws-kv dt{color:var(--ww-ink-2);white-space:nowrap}.ww-ws-kv dd{margin:0;overflow-wrap:anywhere}',
     '.ww-ws-seen{display:flex;gap:6px;font-size:12px;color:var(--ww-ink-2);padding:2px 12px 8px}.ww-ws-seen.read{color:var(--ww-ink)}',
-    '.ww-ws-box{margin:4px 10px 10px;border:1px solid var(--ww-line-2);border-radius:12px;padding:10px 12px;display:flex;flex-direction:column;gap:8px}.ww-ws-box.warn{border-color:var(--ww-warn)}.ww-ws-box p{margin:0;white-space:pre-wrap;overflow-wrap:anywhere}.ww-ws-choices{display:flex;flex-wrap:wrap;gap:8px}',
+    '.ww-ws-box{margin:4px 10px 10px;border:1px solid var(--ww-line-2);border-radius:12px;padding:10px 12px;display:flex;flex-direction:column;gap:8px}.ww-ws-box.warn{border-color:var(--ww-warn)}.ww-ws-box p{margin:0;white-space:pre-wrap;overflow-wrap:anywhere}.ww-ws-choices{display:flex;flex-wrap:wrap;align-items:center;gap:8px}',
     '.ww-ws-results{display:grid;grid-template-columns:repeat(auto-fill,minmax(min(100%,16rem),1fr));gap:10px;margin:0 10px 10px}.ww-ws-result{border:1px solid var(--ww-line);border-radius:12px;padding:10px;display:flex;flex-direction:column;gap:8px;min-width:0}.ww-ws-result img{max-width:100%;max-height:12rem;object-fit:contain;border-radius:8px;align-self:flex-start;background:var(--ww-tint)}.ww-ws-result .ww-ws-bar{gap:6px}',
     '.ww-ws-skel{display:flex;gap:8px;padding:8px 10px 12px}.ww-ws-skel i{flex:1;height:40px;border-radius:10px;background:var(--ww-tint);animation:ww-ws-pulse 1.2s ease-in-out infinite alternate}@keyframes ww-ws-pulse{to{opacity:.45}}',
-    '.ww-ws-dock{position:sticky;bottom:0;padding-top:8px;background:linear-gradient(transparent,var(--ww-page,var(--dsw-alias-bg-layer-1)) 40%)}',
+    // 底部输入框原来也叫 ww-ws-dock，和上面的胶囊重名，“交给小鲸”被套上胶囊里按钮的样子（没有边距和圆角），2026-12-16 改名。
+    '.ww-ws-foot{position:sticky;bottom:0;padding-top:8px;background:linear-gradient(transparent,var(--ww-page,var(--dsw-alias-bg-layer-1)) 40%)}',
     '.ww-ws-drawer{position:fixed;z-index:1100;top:var(--dsh-frame-top-clearance,0px);right:0;bottom:0;width:min(100%,24rem);background:var(--ww-raised);border-left:1px solid var(--ww-line-2);box-shadow:var(--dsw-elevation-prominent);display:flex;flex-direction:column}.ww-ws-drawer header{display:flex;align-items:center;gap:8px;padding:14px 16px;border-bottom:1px solid var(--ww-line)}.ww-ws-drawer header b{flex:1}.ww-ws-drawer .body{flex:1;overflow:auto;padding:14px 16px;display:flex;flex-direction:column;gap:12px}.ww-ws-drawer footer{padding:12px 16px;border-top:1px solid var(--ww-line);display:flex;flex-direction:column;gap:8px}.ww-ws-drawer label{display:flex;flex-direction:column;gap:4px;font-size:12.5px}.ww-ws-drawer label small{color:var(--ww-ink-2)}',
     '.ww-ws-scrim{position:fixed;inset:0;z-index:1099;background:color-mix(in srgb,var(--dsw-alias-label-primary) 18%,transparent)}',
     '.ww-ws-toast{position:fixed;z-index:1101;top:calc(var(--dsh-frame-top-clearance,0px) + 12px);right:16px;max-width:min(calc(100% - 32px),22rem);padding:10px 14px;border-radius:12px;background:var(--ww-raised);border:1px solid var(--ww-line-2);box-shadow:var(--dsw-elevation-prominent);font-size:13px}',
@@ -161,6 +164,10 @@ export function createWorkshopView(React, { workerSource, ToolboxView, RegionPic
     if (!store.current) store.current = { turns: [], statuses: new Map(), handled: new Set() };
     const [, setVersion] = React.useState(0);
     const refresh = () => setVersion(value => value + 1);
+    // 小鲸看文件内容之前先问员工（2026-12-16 用户选的方案二），规矩都在 read-gate.js。
+    const gateRef = React.useRef(null);
+    if (!gateRef.current) gateRef.current = createReadGate({ setTimer: (run, ms) => platform.setTimeout(run, ms), clearTimer: timer => platform.clearTimeout(timer), onChange: refresh });
+    const gate = gateRef.current;
     const [shelf, setShelf] = React.useState(false), [dock, setDock] = React.useState(null);
     const [draft, setDraft] = React.useState({ text: '', files: [] });
     const [fresh, setFresh] = React.useState(false);
@@ -186,11 +193,14 @@ export function createWorkshopView(React, { workerSource, ToolboxView, RegionPic
       try {
         if (imageTypes.has(type) && typeof platform.createImageBitmap === 'function') { const bitmap = await platform.createImageBitmap(file); meta.width = bitmap.width; meta.height = bitmap.height; bitmap.close?.(); }
         if (type === 'xlsx') meta.sheets = (await exec.headers([file])).slice(0, 50).map(table => ({ name: table.label.slice(0, 64), ...(Number.isInteger(table.rows) && table.rows >= 0 ? { rows: table.rows } : {}), headers: table.headers.slice(0, 200).map(value => String(value).slice(0, 120)) }));
+        // CSV 和 Excel 一样给表头；第一行看着就是数据的（没写表头）不给，小鲸要看得先问员工。
+        if (type === 'csv') { const table = await exec.csvHeaders(file); meta.rows = table.rows; if (!table.data) meta.headers = table.headers.slice(0, 200).map(value => String(value).slice(0, 120)); }
       } catch { /* 描述读不出来不影响交给小鲸，功能项处理时会说清楚。 */ }
       return meta;
     }
 
     async function submit(text, files, job, from) {
+      gate.reset(job, turns);
       const entries = files.map(file => ({ id: `f${++job.fileSeq}`, file }));
       const turn = { key: ++keys, job, ask: { text, files, from }, steps: [], reads: [], open: new Set(), state: 'sending' };
       turns.push(turn); refresh();
@@ -213,16 +223,26 @@ export function createWorkshopView(React, { workerSource, ToolboxView, RegionPic
       void submit(text, draft.files, job);
     }
     const followUp = (turn, text) => { void submit(text, [], turn.job); };
+    // 员工点了“小鲸想看……”的卡片。小鲸已经停下时，发一条消息叫它接着做；这一句还是“不给看”的话，接着做的时候照样不给看。
+    function permitRead(turn, permit, kind) {
+      const message = gate.decide(turn.job, turn, permit, kind);
+      if (message === undefined) return;
+      if (kind === 'deny') turn.reads.push({ name: permit.name, where: permit.where, how: 'deny' });
+      if (message) followUp(turn, message);
+      if (message && kind === 'deny') gate.deny(turn.job, permit.file);
+      refresh();
+    }
 
     // 处理一个结果文件：生成编号，表格再读一次表头，给小鲸看的只有这些描述。
-    async function keep(job, run, file, index, inputName) {
+    // from：这个结果是用哪些文件做出来的，交给小鲸的描述要看它（result-outline.js）。
+    async function keep(job, run, file, index, inputName, from) {
       const id = `r${run}-${index + 1}`, name = tidyName(file.name, inputName);
       const blob = new (platform.File ?? File)([file.bytes], name, { type: file.mime });
-      job.files.set(id, { name, file: blob, meta: await describe(blob, id) });
+      job.files.set(id, { name, file: blob, meta: await describe(blob, id), from });
       return id;
     }
 
-    async function perform(turn, action, args) {
+    async function perform(turn, action, args, request) {
       const job = turn.job;
       if (action === 'plan') {
         turn.steps = args.steps.map(step => ({ tool: step.tool, note: step.note, state: 'wait' })); turn.final = null; turn.question = null;
@@ -240,29 +260,37 @@ export function createWorkshopView(React, { workerSource, ToolboxView, RegionPic
           validateResult(raw);
           const run = ++job.runSeq;
           const outputs = [];
-          for (const [index2, file] of raw.files.entries()) outputs.push(await keep(job, run, file, index2, inputs.length === 1 ? inputs[0].name : undefined));
+          for (const [index2, file] of raw.files.entries()) outputs.push(await keep(job, run, file, index2, inputs.length === 1 ? inputs[0].name : undefined, args.inputs));
           const seconds = Math.round(((platform.performance ?? performance).now() - started) / 100) / 10;
           step.state = 'done'; step.result = { outputs, summary: raw.summary, seconds, failed: (raw.failed ?? []).map(i => inputs[i]?.name).filter(Boolean) };
           if (turn.needs?.step === args.step) turn.needs = null;
-          return { outputs: outputs.map(id => job.files.get(id).meta), summary: raw.summary, seconds, failed: step.result.failed };
-        } catch (error) { step.state = 'error'; step.error = error?.message || '这一步没做成'; throw error; }
+          // 交给小鲸的这一份，没见过的工作表名和表头只给个数（result-outline.js）；页面上照旧写真名字。
+          return { outputs: outputs.map(id => outline(job, id)), summary: raw.summary, seconds, failed: (raw.failed ?? []).map(i => args.inputs[i] && outline(job, args.inputs[i]).name).filter(Boolean) };
+        } catch (error) { step.state = 'error'; step.error = error?.message || '这一步没做成'; throw new Error(plainError(job, args.inputs, step.error)); }
       }
       if (action === 'read') {
         const entry = job.files.get(args.file);
         if (!entry) throw new Error(`没有编号 ${args.file} 的文件`);
+        if (headerOnly(args.rows) && !['xlsx', 'csv'].includes(entry.meta.type)) throw new Error('只有 Excel 和 CSV 能只看表头');
+        // 卡片是给员工看的：小鲸写“第 2 张工作表”时，这里写出真名字。
+        const where = readWhere({ ...args, sheet: args.sheet && sheetByOrder(args.sheet, (entry.meta.sheets ?? []).map(sheet => sheet.name)) }, entry.meta.type);
+        const how = await gate.ask(job, turn, { request, file: args.file, name: entry.name, told: outline(job, args.file).name, where, reason: args.reason });
+        if (how === 'deny') return { denied: true };
+        if (how === 'later') return { later: true };
+        if (how === 'gone') throw new Error('这次要看内容的请求已经撤回');
         const value = await exec.read(entry.file, entry.meta.type, { sheet: args.sheet, rows: args.rows });
-        turn.reads.push({ name: entry.name, reason: args.reason, where: [args.sheet && `工作表「${args.sheet}」`, args.rows && `第 ${args.rows} ${entry.meta.type === 'pdf' ? '页' : '行'}`].filter(Boolean).join('，') });
+        turn.reads.push({ name: entry.name, where, how });
         return value;
       }
       if (action === 'ask') { turn.question = { text: args.question, choices: args.choices ?? [] }; return {}; }
-      if (action === 'finish') { turn.final = { message: args.message, results: args.results ?? [] }; turn.question = null; return {}; }
+      if (action === 'finish') { turn.final = { message: args.message, results: args.results ?? [] }; turn.question = null; gate.finish(turn); return {}; }
       throw new Error('页面不认识这个动作');
     }
 
     async function handle(request) {
       const turn = latest(request.sessionId);
       if (!turn) return;
-      try { const value = await perform(turn, request.action, request.args); await api.reply({ id: request.id, ok: true, value }); }
+      try { const value = await perform(turn, request.action, request.args, request.id); await api.reply({ id: request.id, ok: true, value }); }
       catch (error) { await api.reply({ id: request.id, ok: false, error: String(error?.message || error || '没能处理').slice(0, 2000) }).catch(() => {}); }
       refresh();
     }
@@ -278,6 +306,8 @@ export function createWorkshopView(React, { workerSource, ToolboxView, RegionPic
             for await (const frame of api.watch(controller.signal)) {
               if (stopped) return;
               for (const job of frame.jobs ?? []) store.current.statuses.set(job.sessionId, job);
+              const waiting = new Set((frame.requests ?? []).map(request => request.id));
+              for (const turn of turns) gate.sweep(turn, waiting);
               for (const request of frame.requests ?? []) {
                 if (store.current.handled.has(request.id) || !latest(request.sessionId)) continue;
                 store.current.handled.add(request.id);
@@ -314,13 +344,14 @@ export function createWorkshopView(React, { workerSource, ToolboxView, RegionPic
       drain();
       return api.subscribeInbox(drain);
     }, [api]);
-    React.useEffect(() => () => { for (const turn of turns) for (const entry of turn.job.files.values()) if (entry.url) platform.URL.revokeObjectURL(entry.url); }, []);
+    React.useEffect(() => () => { gate.close(turns); for (const turn of turns) for (const entry of turn.job.files.values()) if (entry.url) platform.URL.revokeObjectURL(entry.url); }, []);
 
     function stateOf(turn) {
       if (turn.error) return 'error';
       if (turn.local) return turn.finished ? 'done' : 'running';
       if (turn.state === 'sending') return 'sending';
       if (turn.needs && !turn.needs.done) return 'need';
+      if (turn.permits?.length) return 'permit';
       if (turn.answer) return 'answered';
       if (turn.needs?.done) return 'framed';
       if (turn.steps.some(step => step.state === 'run')) return 'running';
@@ -363,7 +394,7 @@ export function createWorkshopView(React, { workerSource, ToolboxView, RegionPic
           if (raw?.needs) throw new Error('这一步要框位置，换了文件请交给小鲸重新做');
           validateResult(raw);
           const runNo = ++job.runSeq, made = [];
-          for (const [k, file] of raw.files.entries()) made.push(await keep(job, runNo, file, k, call.inputs.length === 1 ? job.files.get(call.inputs[0])?.name : undefined));
+          for (const [k, file] of raw.files.entries()) made.push(await keep(job, runNo, file, k, call.inputs.length === 1 ? job.files.get(call.inputs[0])?.name : undefined, call.inputs));
           outputs.push(made);
           const seconds = Math.round(((platform.performance ?? performance).now() - started) / 100) / 10;
           step.state = 'done'; step.result = { outputs: made, summary: raw.summary, seconds, failed: (raw.failed ?? []).map(i => job.files.get(call.inputs[i])?.name).filter(Boolean) };
@@ -416,8 +447,8 @@ export function createWorkshopView(React, { workerSource, ToolboxView, RegionPic
           const outputs = [];
           for (const [k, file] of raw.files.entries()) {
             const id = step.result.outputs[k];
-            if (id) { const old = job.files.get(id); if (old?.url) platform.URL.revokeObjectURL(old.url); const name = tidyName(file.name, step.call.inputs.length === 1 ? job.files.get(step.call.inputs[0])?.name : undefined); const blob = new (platform.File ?? File)([file.bytes], name, { type: file.mime }); job.files.set(id, { name, file: blob, meta: await describe(blob, id) }); outputs.push(id); }
-            else outputs.push(await keep(job, ++job.runSeq, file, k, step.call.inputs.length === 1 ? job.files.get(step.call.inputs[0])?.name : undefined));
+            if (id) { const old = job.files.get(id); if (old?.url) platform.URL.revokeObjectURL(old.url); const name = tidyName(file.name, step.call.inputs.length === 1 ? job.files.get(step.call.inputs[0])?.name : undefined); const blob = new (platform.File ?? File)([file.bytes], name, { type: file.mime }); job.files.set(id, { name, file: blob, meta: await describe(blob, id), from: step.call.inputs }); outputs.push(id); }
+            else outputs.push(await keep(job, ++job.runSeq, file, k, step.call.inputs.length === 1 ? job.files.get(step.call.inputs[0])?.name : undefined, step.call.inputs));
             changed.add(outputs.at(-1));
           }
           step.result = { ...step.result, outputs, summary: raw.summary };
@@ -463,12 +494,28 @@ export function createWorkshopView(React, { workerSource, ToolboxView, RegionPic
     }
 
     // 从哪段对话转过来：标题从会话列表实时读（转过来时对话往往还没起标题）。
+    // “小鲸想看某个文件的内容”：和“小鲸有个问题要问你”同一种框。原因是小鲸自己写的，所以标成“它说的原因”。
+    function PermitCard({ turn, permit, more }) {
+      const pick = kind => () => permitRead(turn, permit, kind);
+      return h('div', { key: `permit-${permit.request}`, className: 'ww-ws-box warn', role: 'group', 'aria-label': `小鲸想看「${permit.name}」的内容` },
+        h('p', null, h('b', null, `小鲸想看「${permit.name}」的内容`)),
+        h('dl', { className: 'ww-ws-kv' },
+          h('dt', null, '看哪里'), h('dd', null, permit.where),
+          h('dt', null, '它说的原因'), h('dd', null, permit.reason),
+          h('dt', null, '内容会到哪'), h('dd', null, '只发给你在 DSH 里配的模型，不发到别处；看了什么会写在这一单上。')),
+        h('div', { className: 'ww-ws-choices' },
+          h('button', { type: 'button', className: 'ww-primary', onClick: pick('file') }, '这一单里这个文件都可以'),
+          h('button', { type: 'button', className: 'ww-chip', onClick: pick('once') }, '只这一次'),
+          h('button', { type: 'button', className: 'ww-chip', onClick: pick('deny') }, '不给看')),
+        h('p', { className: 'ww-ws-hint' }, `${more > 0 ? `后面还有 ${more} 个要问你。` : ''}不点的话，这一单停在这里等你，原文件不动。`));
+    }
+
     const fromLine = from => { const title = api?.sessionTitle?.(from.sessionId) || from.title; return title ? `从和小鲸的对话「${title}」转过来` : '从和小鲸的对话转过来'; };
     function Turn({ turn }) {
       const job = turn.job, state = stateOf(turn);
       const status = store.current.statuses.get(job.sessionId);
       const statusLine = state === 'running' ? `在这台电脑上处理${turn.steps.length ? ` · 第 ${Math.min(turn.steps.filter(step => step.state === 'done').length + 1, turn.steps.length)} / ${turn.steps.length} 步` : ''}` : statusText[state] ?? '';
-      const tone = state === 'done' ? 'ok' : ['asking', 'need'].includes(state) ? 'warn' : ['error', 'interrupted', 'incomplete'].includes(state) ? 'err' : '';
+      const tone = state === 'done' ? 'ok' : ['asking', 'need', 'permit'].includes(state) ? 'warn' : ['error', 'interrupted', 'incomplete'].includes(state) ? 'err' : '';
       const results = turn.final?.results?.length ? turn.final.results : state === 'done' && !turn.final ? (turn.steps.filter(step => step.result).at(-1)?.result.outputs ?? []) : [];
       const message = turn.final?.message ?? (state === 'done' && latest(job.sessionId) === turn ? status?.reply : '');
       const own = turn.ask.files.length > 0;
@@ -478,8 +525,9 @@ export function createWorkshopView(React, { workerSource, ToolboxView, RegionPic
           h('div', { className: 'ww-ws-work-head' }, h('b', null, turn.local ? '照上次的做法' : '小鲸的做法'), h('span', { className: `ww-ws-status ${tone}` }, statusLine)),
           ['sending', 'thinking'].includes(state) && !turn.steps.length && h('div', { className: 'ww-ws-skel', 'aria-hidden': true }, h('i'), h('i'), h('i')),
           turn.steps.length > 0 && h('ol', { className: 'ww-ws-steps' }, turn.steps.map((step, index) => h(React.Fragment, { key: index }, StepRow({ turn, step, index })))),
-          turn.local ? h('div', { className: 'ww-ws-seen' }, '这一单没经过小鲸：照上次的做法直接交给功能项，文件没离开这台电脑。') : h('div', { className: 'ww-ws-seen' }, own ? '小鲸看了：这些文件的名字、类型、大小、尺寸和表头这类描述，没看内容。文件没离开这台电脑。' : turns.find(item => item.job === job) === turn ? '小鲸看了：你写的这句话。' : '小鲸看了：你写的这句话和前面结果的名字、大小。'),
-          !turn.local && turn.reads.map((read, index) => h('div', { key: index, className: 'ww-ws-seen read' }, `按你的要求（${read.reason}），小鲸读了「${read.name}」${read.where ? `的${read.where}` : ''}的内容。`)),
+          turn.local ? h('div', { className: 'ww-ws-seen' }, '这一单没经过小鲸：照上次的做法直接交给功能项，文件没离开这台电脑。') : h('div', { className: 'ww-ws-seen' }, own ? (turn.reads.some(read => read.how !== 'deny') ? '小鲸先看了：这些文件的名字、类型、大小、尺寸和表头这类描述。看过内容的写在下面，别的没看。' : '小鲸看了：这些文件的名字、类型、大小、尺寸和表头这类描述，没看内容。文件没离开这台电脑。') : turns.find(item => item.job === job) === turn ? '小鲸看了：你写的这句话。' : '小鲸看了：你写的这句话和前面结果的名字、大小。'),
+          !turn.local && turn.reads.map((read, index) => h('div', { key: index, className: 'ww-ws-seen read' }, readLine(read))),
+          !turn.local && turn.permits?.length > 0 && PermitCard({ turn, permit: turn.permits[0], more: turn.permits.length - 1 }),
           turn.error && h('div', { className: 'ww-ws-box warn' }, h('p', null, turn.error)),
           turn.question && (state === 'asking' || turn.answer) && h('div', { className: `ww-ws-box${turn.answer ? '' : ' warn'}` }, h('p', null, turn.question.text),
             turn.answer ? h('p', { className: 'ww-ws-hint' }, `你选了「${turn.answer}」`)
@@ -527,7 +575,7 @@ export function createWorkshopView(React, { workerSource, ToolboxView, RegionPic
             h('button', { type: 'button', className: 'ww-chip', onClick: () => setReplay({ recipe, files: [], error: '' }) }, '换文件再做一遍'),
             h('button', { type: 'button', className: 'ww-ws-recent-x', title: '从最近做过里去掉', 'aria-label': `从最近做过里去掉「${recipe.title}」`, onClick: () => setRecent(forgetRecent(storageOf(), recipe.id)) }, '×')))))
         : h(React.Fragment, null, h('div', { className: 'ww-ws-list' }, turns.map(turn => h(React.Fragment, { key: turn.key }, Turn({ turn })))),
-          h('div', { className: 'ww-ws-dock' }, h(Composer, { draft, setDraft, onSend: send, api, placeholder: fresh ? '新的一单：放文件、说要做什么' : '接着说，比如“去掉第 3 页”，或者放新文件进来' }))),
+          h('div', { className: 'ww-ws-foot' }, h(Composer, { draft, setDraft, onSend: send, api, placeholder: fresh ? '新的一单：放文件、说要做什么' : '接着说，比如“去掉第 3 页”，或者放新文件进来' }))),
       replay && h(React.Fragment, null, h('div', { className: 'ww-ws-scrim', onClick: () => setReplay(null) }),
         h('aside', { className: 'ww-ws-drawer', role: 'dialog', 'aria-label': '换文件再做一遍' },
           h('header', null, h('b', null, '换文件再做一遍'), h('button', { type: 'button', className: 'ww-chip', onClick: () => setReplay(null) }, '关闭')),

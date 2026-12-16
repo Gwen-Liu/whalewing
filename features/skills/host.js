@@ -8,7 +8,7 @@ import { SkillMarket } from '../../src/skill-market.js';
 import { unpackUpload } from '../../src/skills.js';
 import { McpServers, metaDomain, legacyDomain, serverNamePattern } from '../../src/mcp-servers.js';
 import { PackMarket } from '../../src/pack-market.js';
-import { composePackServer } from '../../src/plugin-packs.js';
+import { composePackServer, planDetails } from '../../src/plugin-packs.js';
 import { freeName } from './mcp-catalog.js';
 import { fail } from '../../src/vault.js';
 
@@ -145,16 +145,20 @@ export default class Skills extends Service {
         stage, hash: pack.hash, name: pack.name, title: pack.title, description: pack.description, version: pack.version, author: pack.author, homepage: pack.homepage, source, installed: Boolean(old),
         ...(old ? { update: { version: old.version ?? '', same: old.hash === pack.hash } } : {}),
         skills: pack.skills.map(skill => ({ name: skill.name, description: skill.description, ...(taken.has(skill.name) ? { conflict: true } : {}) })), skipped: pack.skipped, issues: pack.issues,
-        // 本机程序装好就会在员工电脑上运行：鲸翼精选以外的都提醒一句，市场里的默认不勾。
+        // 本机程序装好就会在员工电脑上运行：鲸翼精选以外的都提醒一句、默认不勾。
         mcp: pack.mcp.map(plan => {
           const runs = plan.transport === 'stdio' && source.kind !== 'curated';
-          const hint = plan.hint || (runs ? '装好后会在你的电脑上运行这条命令；不认识作者的话先看看包里的内容' : '');
+          // 完整配置：小卡那一行之外还有东西（参数、环境变量、请求头、工作目录、地址参数）时给出来，员工点开看。
+          const rows = planDetails(plan), details = rows.length > 1 || rows[0]?.value !== plan.target ? rows : [];
+          const extras = [plan.env?.length && `${plan.env.length} 个环境变量`, plan.cwd && '工作目录'].filter(Boolean).join('和');
+          const hint = plan.hint || (runs ? `装好后会在你的电脑上运行这条命令${extras ? `，还设了 ${extras}` : ''}；不认识作者的话先点开“完整配置”看看` : '');
           if (!plan.blocked && kept.has(plan.key)) return { key: plan.key, title: plan.title, transport: plan.transport, target: plan.target, fields: [], ready: true, kept: true };
           return {
             key: plan.key, title: plan.title, transport: plan.transport, target: plan.target,
             fields: plan.fields.map(({ fallback, ...field }) => ({ ...field, ...(fallback !== undefined && !field.help ? { help: fallback ? `不填就用 ${fallback}` : '可以不填' } : {}) })),
-            ...(plan.blocked ? { blocked: plan.blocked } : {}), ...(hint ? { hint } : {}),
-            ready: !plan.blocked && !plan.hint && !plan.fields.some(field => field.id === '__url') && !(runs && source.kind === 'market'),
+            ...(plan.blocked ? { blocked: plan.blocked } : {}), ...(hint ? { hint } : {}), ...(details.length ? { details } : {}),
+            // 本机程序只有鲸翼精选里的默认勾上；市场里的和上传的都要员工自己勾（2026-12-11：上传的包也可能是别人发来的）。
+            ready: !plan.blocked && !plan.hint && !plan.fields.some(field => field.id === '__url') && !runs,
           };
         }),
       } };
@@ -210,6 +214,7 @@ export default class Skills extends Service {
       const name = freeName(plan.key, taken); taken.add(name);
       const composed = composePackServer(plan, pick.values, { name, title: plan.title });
       if (composed.missing) fail('PACK_MCP_MISSING', `MCP「${plan.title}」还没填：${composed.missing.join('、')}`);
+      if (composed.blocked) fail('PACK_MCP_CREDENTIAL', `MCP「${plan.title}」没装，整个包也先不装：${composed.blocked}`);
       chosen.push({ plan, server: composed.server });
     }
     if (mcp && !mcp.credentials && chosen.some(({ server }) => server.urlSecret || server.env.some(row => row.secret) || server.headers.some(row => row.secret))) fail('MCP_NO_CREDENTIALS', 'DSH 的凭据库没有加载，带密钥的 MCP 暂时存不了；可以先不勾这些 MCP');

@@ -66,7 +66,8 @@ DSH 桌面版在 Windows 上，窗口最上面 40px 是拖动窗口的区域，�
 
 ## 目录
 
-- `specs/*.test.mjs`：按页签分的用例，一个文件一套 DSH：`workbench`（页头、功能开关、按需加载）、`titlebar`（桌面版标题栏：各种弹层在小窗大窗都让出窗口顶部）、`experts`、`assistant`、`ai-web`、`knowledge`、`skills`、`schedules`、`toolbox`、`cards`、`model-world`。
+- `specs/*.test.mjs`：按页签分的用例，一个文件一套 DSH：`workbench`（页头、功能开关、按需加载）、`titlebar`（桌面版标题栏：各种弹层在小窗大窗都让出窗口顶部）、`experts`、`assistant`、`ai-web`、`knowledge`、`skills`、`schedules`、`toolbox`、`toolbox-read`（小鲸看文件内容前先问员工，用假模型）、`cards`、`model-world`。
 - `support/dsh.mjs`：临时 DSH 的启动和清理。
+- `support/fake-model.mjs`：假模型，本机起一个 OpenAI 兼容接口，测试写好它每次怎么回，收到的请求都留着核对；用法写在文件开头。不联网、不花钱。
 - `support/browser.mjs`：找 Playwright、开页面、进鲸翼、切页签、提示和弹窗定位、桌面版标题栏检查、失败截图。
 - `support/*-fixture.mjs`：各功能的测试数据和回读磁盘的函数。

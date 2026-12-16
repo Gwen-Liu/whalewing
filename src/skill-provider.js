@@ -1,7 +1,7 @@
 import path from 'node:path';
 import { FileSystemSkillProvider } from '@deepseek-ai/dsh-skill-filesystem';
 import { fail } from './vault.js';
-import { isInside } from './skill-roots.js';
+import { isInside, localSkillContext } from './skill-roots.js';
 
 
 
@@ -68,7 +68,7 @@ export class WhalewingSkillProvider extends FileSystemSkillProvider {
       if (this.closed || !this.extensionRoots().has(directory)) continue;
       let provider = this.extensions.get(directory);
       if (!provider) {
-        provider = new FileSystemSkillProvider(this.ctx, this.control, { providerName: 'whalewing', includeDefaultRoots: false, bundledSkillDir: directory, watchFollowSymlinks: false });
+        provider = new FileSystemSkillProvider(localSkillContext(this.ctx), this.control, { providerName: 'whalewing', includeDefaultRoots: false, bundledSkillDir: directory, watchFollowSymlinks: false });
         this.extensions.set(directory, provider);
       }
       const found = await provider.list(options);

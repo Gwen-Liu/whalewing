@@ -6,12 +6,13 @@ import os from 'node:os';
 import { mkdtemp, readFile, rm } from 'node:fs/promises';
 import { Context } from '@deepseek-ai/cordis';
 import LlmRuntime, { LlmAdapter, createUserMessage } from '@deepseek-ai/dsh-llm';
-import Sessions from '@deepseek-ai/dsh-session';
+import Sessions from '@deepseek-ai/dsh-session-store';
+import SessionDataPersisted from '@deepseek-ai/dsh-session-data-persisted';
 import Projections from '@deepseek-ai/dsh-session-projection';
 import Commands from '@deepseek-ai/dsh-commands';
 import SystemPrompt from '@deepseek-ai/dsh-system-prompt';
 import Tools from '@deepseek-ai/dsh-tools';
-import * as NativeExecutor from '@deepseek-ai/dsh-tool-executor-native';
+import * as NativeExecutor from '@deepseek-ai/dsh-tool-registry-native';
 import Agents from '@deepseek-ai/dsh-agent';
 import Loop from '@deepseek-ai/dsh-agent-loop';
 import * as JsonlModule from '@deepseek-ai/dsh-session-persistence-jsonl';
@@ -65,7 +66,7 @@ async function harness(t) {
   });
   new TypertRegistry(ctx);
   await ctx.plugin(Storage); await ctx.plugin(StorageJson, { root: path.join(directory, 'storage') }); await ctx.plugin(StorageDomain, { backend: 'json' });
-  for (const plugin of [LlmRuntime, Sessions, Projections, Commands]) await ctx.plugin(plugin);
+  for (const plugin of [LlmRuntime, Sessions, SessionDataPersisted, Projections, Commands]) await ctx.plugin(plugin);
   await ctx.plugin(SystemPrompt, { includeHarnessIdentity: false, includeRuntimeContext: false });
   // DSH 0.2.2 起工具注册表和执行器分开，原生函数调用要单独挂执行器。
   for (const plugin of [Tools, NativeExecutor, Agents]) await ctx.plugin(plugin);
@@ -220,7 +221,7 @@ for (const mode of ['false', 'throw', 'unknown']) test(`跳过说明持久化${m
   agent.inject(message('schedule', '恢复定时输入'));
   agent.followup(message('user', '恢复人工输入')); await agent.whenIdle();
   assert.equal(adapter.requests.length, 0); assert.equal(checkpoints, 1); assert.ok(errors.length);
-  const pending = ctx.sessionProjections.stateOf(agent.session, 'inbox')['next-step'];
+  const pending = ctx.sessionProjections.stateOf(agent.session, 'inbox').queues['next-step'];
   assert.deepEqual(pending.map(input => input.source.kind), ['schedule', 'user']);
   ctx.sessions.flush = flush;
   agent.followup(message('user', '员工明确重试')); await agent.whenIdle();
@@ -246,7 +247,7 @@ for (const mode of ['unload', 'cancel', 'keepInbox']) test(`跳过检查点在�
   }
   release.resolve(); await agent.whenIdle(); await disposal;
   assert.equal(adapter.requests.length, 0);
-  const pending = ctx.sessionProjections.stateOf(agent.session, 'inbox')['next-step'];
+  const pending = ctx.sessionProjections.stateOf(agent.session, 'inbox').queues['next-step'];
   if (mode === 'unload') assert.deepEqual(pending.map(input => input.source.kind), ['schedule', 'user']);
   else if (mode === 'cancel') assert.equal(pending.length, 0);
   else { assert.equal(pending.length, 1); assert.ok(JSON.stringify(pending).includes('后续输入')); }
@@ -279,7 +280,7 @@ test('说明追加失败退还输入，原生上游拒绝和人工伪造跳过�
   const input = message('schedule', '待恢复说明的输入'); agent.followup(input); await agent.whenIdle();
   assert.equal(adapter.requests.length, 0); assert.equal(notices(agent.session.snapshotEvents()).length, 0);
   assert.ok(errors.some(error => /说明追加失败/.test(error.message)));
-  assert.equal(ctx.sessionProjections.stateOf(agent.session, 'inbox')['next-step'][0].id, input.id);
+  assert.equal(ctx.sessionProjections.stateOf(agent.session, 'inbox').queues['next-step'][0].id, input.id);
   ctx.commands.execute = execute;
   const other = await h.create('already-rejected');
   const stop = ctx.on('agent/pre-step', async () => ({ kind: 'reject' }));

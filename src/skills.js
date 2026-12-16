@@ -2,9 +2,9 @@ import * as fs from 'node:fs/promises';
 import yaml from 'js-yaml';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { unzipSync } from 'fflate';
 import { SkillFiles, skillArea, stat } from './skill-files.js';
 import { PluginPacks } from './plugin-packs.js';
+import { unzipLimited } from './unzip.js';
 import { abort, digest, fail, frontmatter } from './vault.js';
 import { isSkillIdentifier } from '../features/skills/contract.js';
 
@@ -20,10 +20,12 @@ const utf8 = new TextDecoder('utf-8', { fatal: true });
 export function unpackUpload(bytes) {
   const zipped = bytes.length > 4 && bytes[0] === 0x50 && bytes[1] === 0x4b && bytes[2] === 0x03 && bytes[3] === 0x04;
   if (!zipped) return [{ path: 'SKILL.md', bytes: Buffer.from(bytes) }];
-  let entries;
-  try { entries = unzipSync(bytes, { filter: file => file.originalSize <= 16 * 1024 * 1024 }); }
-  catch { fail('SKILL_FORMAT', '压缩包打不开，请重新打包成 .zip 再上传'); }
-  let list = Object.entries(entries).filter(([name]) => !name.endsWith('/') && !/(^|\/)(__MACOSX|\.git)(\/|$)/.test(name) && !/(^|\/)(\.DS_Store|Thumbs\.db)$/.test(name)).map(([name, data]) => ({ path: name.replaceAll('\\', '/').replace(/^\.\//, ''), bytes: Buffer.from(data) }));
+  let list;
+  try { list = unzipLimited(bytes, { maxFiles: 500, maxBytes: 32 * 1024 * 1024, maxFileBytes: 16 * 1024 * 1024 }); }
+  catch (error) {
+    if (error.code === 'ZIP_LIMIT') fail('SKILL_SIZE', error.kind === 'bytes' ? '技能太大了（解开后最多 32 MB）' : '技能里的文件太多（最多 500 个）');
+    fail('SKILL_FORMAT', '压缩包打不开，请重新打包成 .zip 再上传');
+  }
   if (!list.some(file => file.path === 'SKILL.md')) {
     const tops = new Set(list.map(file => file.path.split('/')[0]));
     const [top] = tops;

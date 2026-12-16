@@ -235,7 +235,9 @@ export class ExpertRegistry extends Service {
     signal?.throwIfAborted();
     const agent = sessionId ? this.ctx.agents.get(sessionId) : undefined;
     if (sessionId && !agent) throw expertError('SESSION_UNAVAILABLE', '当前会话未激活，请从原生会话打开后重试');
-    const catalog = await observed(this.ctx.sessionController.modelCatalog(), signal);
+    // DSH 0.3.0 起模型目录由设置控制器的 modelController 给；没挂设置控制器时如实说列不出模型。
+    const models = this.ctx.get('modelController');
+    const catalog = typeof models?.catalog === 'function' ? await observed(models.catalog(), signal) : { groups: [], failures: [{ message: '宿主没有提供模型目录' }] };
     const skills = [...await observed(this.ctx.skills.list({ ...(agent ? { cwd: agent.session.header.cwd, scope: agent } : {}), signal }), signal)];
     const issues = (catalog.failures ?? []).map(item => item.message);
     if (!agent) {
@@ -386,13 +388,18 @@ export async function apply(ctx, config) {
     // 前缀仅识别未获得归属证明的工具并拒绝，绝不用于推断连接身份。
     return !name.startsWith('mcp__');
   }
-  function verifyAssembly(agent, role, policy) {
-    const current = facts(agent, role);
-    if (!current) return;
-    const isMcp = name => current.owner.has(name) || name.startsWith('mcp__') || resources.has(name);
-    const visible = ctx.tools.schemas(agent).map(tool => tool.name).filter(isMcp).sort();
-    const assembled = policy.assembledCapabilities.filter(isMcp).sort();
-    if (policy.assembled.some(name => !allowed(name, role, current)) || JSON.stringify(visible) !== JSON.stringify(assembled)) throw expertError('MCP_CHANGED', 'MCP 目录在请求组装期间发生变化，请从原会话重试以更新工具');
+  /**
+   * 要藏的工具名从鲸翼自己知道的来源拼出来：原生根注册表列得到的工具、MCP 目录里各连接的工具、MCP 资源工具。
+   * DSH 0.3.0 起工具注册表不再给出某一步实际组装的工具（schemas、toolSet 都删了），PTC 下 getAll 只有 run_code；
+   * 按“跟上 DSH 为先”（2026-12-16 用户定）不再核对组装结果和目录是否一致，名字交给 restrict({deny})（还没出现的名字也收），执行前的守卫照旧把关。
+   */
+  function knownNames(agent, current) {
+    const names = new Set(resources);
+    for (const scope of [undefined, agent]) {
+      try { for (const tool of ctx.tools.getAll(scope)) names.add(tool.name); } catch { /* 根注册表不可用时只按 MCP 目录藏 */ }
+    }
+    if (current) for (const name of current.owner.keys()) names.add(name);
+    return names;
   }
   function refresh(agent) {
     const policy = policies.get(agent);
@@ -409,7 +416,7 @@ export async function apply(ctx, config) {
         policy.servers = new Set(role.mcpServers);
       } else { policy.approved.clear(); policy.servers.clear(); }
       // 列不出 MCP 归属时不做 MCP 过滤，只藏这位专家不带的工具。
-      const deny = ctx.tools.schemas().map(tool => tool.name).filter(name => current ? !allowed(name, role, current) : hiddenFor(name, role));
+      const deny = [...knownNames(agent, current)].filter(name => current ? !allowed(name, role, current) : hiddenFor(name, role));
       const key = JSON.stringify(deny.sort());
       if (key !== policy.key) {
         policy.restrict?.(); policy.restrict = undefined;
@@ -417,13 +424,12 @@ export async function apply(ctx, config) {
         if (deny.length) policy.restrict = agent.ctx.tools.restrict({ deny });
         policy.key = key;
       }
-      if (current && ctx.tools.schemas(agent).some(tool => !hiddenFor(tool.name, role) && !allowed(tool.name, role, current))) throw expertError('MCP_MODE_CONFLICT', '当前模式包含不可隐藏的未绑定 MCP 工具，请调整模式、连接或专家绑定后重试');
     } catch (error) { policy.error = error; policy.approved.clear(); }
     finally { policy.refreshing = false; }
   }
   function attach(agent) {
     if (policies.has(agent)) return;
-    const policy = { approved: new Set(), servers: new Set(), assembled: [], assembledCapabilities: [], refreshing: false };
+    const policy = { approved: new Set(), servers: new Set(), refreshing: false };
     policies.set(agent, policy);
     policy.dispose = agent.ctx.effect(() => {
       const guard = agent.ctx.tools.guard(exec => {
@@ -440,25 +446,7 @@ export async function apply(ctx, config) {
           if (resources.has(exec.name) && (!role.mcpServers.includes(exec.arguments.server) || !policy.servers.has(exec.arguments.server))) return '当前专家未绑定此 MCP 资源连接';
         } catch (error) { return error.message; }
       });
-      // 只记录实际组装结果；工具变更发生在组装之后时，pre-step 拒绝旧目录而不改写请求。
-      const observe = agent.ctx.on('system-prompt/assemble', async (_input, context, next) => {
-        // PTC 在 wire 上只有 run_code，能力目录仍由同一工具注册表持有。
-        policy.assembledCapabilities = ctx.tools.schemas(agent).map(tool => tool.name);
-        // DSH 0.2.2 起组装 waterfall 不再携带工具，工具在 waterfall 之后按这一步准入的工具集合补上。
-        policy.assembled = ctx.tools.schemas(agent, context?.toolSet).map(tool => tool.name);
-        return next();
-      });
-      const request = agent.ctx.on('agent/request', async (_input, next) => {
-        const result = await next();
-        const id = read(agent.session)?.view.expertId;
-        if (id) {
-          refresh(agent);
-          if (policy.error) throw policy.error;
-          verifyAssembly(agent, registry.get(id), policy);
-        }
-        return result;
-      });
-      return () => { guard(); observe(); request(); policy.restrict?.(); policies.delete(agent); };
+      return () => { guard(); policy.restrict?.(); policies.delete(agent); };
     }, 'whalewing expert tool scope');
     refresh(agent);
   }
@@ -572,9 +560,6 @@ export async function apply(ctx, config) {
     refresh(agent);
     const policy = policies.get(agent);
     if (policy?.error) throw policy.error;
-    if (role) {
-      verifyAssembly(agent, role, policy);
-    }
     if (lastTurn.get(agent) === turn) return decision;
     const skills = [];
     for (const name of role?.skills ?? []) {

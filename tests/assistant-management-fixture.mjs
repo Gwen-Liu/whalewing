@@ -2,12 +2,14 @@ import { mountFeatures } from './feature-fixture.mjs';
 import assert from 'node:assert/strict';
 import { Context } from '@deepseek-ai/cordis';
 import LlmRuntime, { LlmAdapter } from '@deepseek-ai/dsh-llm';
-import SessionStore from '@deepseek-ai/dsh-session';
+import SessionStore from '@deepseek-ai/dsh-session-store';
+import SessionDataPersisted from '@deepseek-ai/dsh-session-data-persisted';
+import LocalFileSystem from '@deepseek-ai/dsh-fs-local';
 import SessionProjections from '@deepseek-ai/dsh-session-projection';
 import CommandRuntime from '@deepseek-ai/dsh-commands';
 import SystemPrompt from '@deepseek-ai/dsh-system-prompt';
 import ToolRuntime from '@deepseek-ai/dsh-tools';
-import * as NativeExecutor from '@deepseek-ai/dsh-tool-executor-native';
+import * as NativeExecutor from '@deepseek-ai/dsh-tool-registry-native';
 import AgentRegistry from '@deepseek-ai/dsh-agent';
 import AgentLoop from '@deepseek-ai/dsh-agent-loop';
 import * as JsonlModule from '@deepseek-ai/dsh-session-persistence-jsonl';
@@ -58,7 +60,7 @@ export async function managementHarness(t) {
   ctx.provide('skills', { async list() { return []; }, async get(name) { return { name, description: '测试基础技能', content: '测试正文' }; } });
   await ctx.plugin(DefaultModel, { provider: 'fixture', model: 'fixture' });
   ctx.agentDefaultModel.saveSelection = () => { throw new Error('禁止写全局默认'); };
-  for (const plugin of [LlmRuntime, SessionStore, SessionProjections, CommandRuntime]) await ctx.plugin(plugin);
+  for (const plugin of [LlmRuntime, SessionStore, SessionDataPersisted, SessionProjections, CommandRuntime]) await ctx.plugin(plugin);
   await ctx.plugin(SystemPrompt, { includeHarnessIdentity: false, includeRuntimeContext: false });
   // DSH 0.2.2 起工具注册表和执行器分开，原生函数调用要单独挂执行器。
   for (const plugin of [ToolRuntime, NativeExecutor, AgentRegistry]) await ctx.plugin(plugin);
@@ -68,14 +70,15 @@ export async function managementHarness(t) {
   await ctx.plugin(Workspace);
   ctx.provide('attachments', { imageLimits: { maxImageBytes: 1024, maxImagesPerMessage: 1, maxMessageImageBytes: 1024, maxImagePixels: 1024, maxImageDimension: 1024, mediaTypes: ['image/png'] } });
   ctx.provide('fileUploads', { registerAgentResolver() { return () => {}; } });
-  ctx.provide('fs', {}); ctx.provide('remoteAccess', { allows: () => true });
+  // DSH 0.3.0 起建会话前要用文件服务把工作目录规范成真实路径，挂真实的本机文件服务。
+  await ctx.plugin(LocalFileSystem); ctx.provide('remoteAccess', { allows: () => true });
   await ctx.plugin(Loader, { baseUrl: import.meta.url });
   await ctx.plugin(Presets, { default: 'standard' });
   // 这是无模式工具的局部装配夹具；不冒充官方 standard 预设的端到端验收。
   await ctx.agentPresets.register({ id: 'standard', plugins: [] });
   // DSH 0.2.2 起会话控制器要读 Gateway 暂存的转发事件。
   await ctx.plugin(Gateway);
-  await ctx.plugin(Controller, { nativeOpen: false });
+  await ctx.plugin(Controller);
   const adapter = new Adapter();
   ctx.llm.registerAdapter(['fixture'], adapter);
   const mounted = await mountFeatures(ctx, directory, {}, false);

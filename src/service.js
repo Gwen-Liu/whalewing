@@ -22,9 +22,9 @@ export function conversationText(events) {
   for (const event of events) {
     if (event.type !== 'user/message' && event.type !== 'assistant/message') continue;
     const message = event.type === 'user/message' ? event.data : event.data.message;
-    // 宿主和鲸翼注入的上下文（专家身份、小鲸插件管理等，来源都以 whalewing- 开头）虽使用 user 载体，但不是员工原话，也不结束定时轮次的省略区间。
+    // 宿主和鲸翼注入的上下文（DSH 的运行环境、模型切换、当前时间，鲸翼的专家身份、小鲸插件管理等，鲸翼的来源都以 whalewing- 开头）虽使用 user 载体，但不是员工原话，也不结束定时轮次的省略区间。
     const kind = message?.source?.kind;
-    if (event.type === 'user/message' && (['runtime-context', 'model-selection'].includes(kind) || typeof kind === 'string' && kind.startsWith('whalewing-'))) continue;
+    if (event.type === 'user/message' && (['runtime-context', 'model-selection', 'time-context'].includes(kind) || typeof kind === 'string' && kind.startsWith('whalewing-'))) continue;
     const text = (message?.content || []).filter(block => block.type === 'text').map(block => block.text).join('\n');
     if (event.type === 'user/message') scheduled = message?.source?.kind === 'schedule' || text.startsWith(schedulePrefix);
     if (scheduled || !text) continue;

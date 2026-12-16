@@ -35,7 +35,7 @@ async function loader(transport) {
   const row = { id: packageId, url: 'plugins/??dsh-whalewing/client.js&rev=first', rev: 'first', inject: [], external: [] };
   const system = kernel.createClientModuleSystem(target, { id: native.id, exports: kernel }, {
     boot: { rev: 'first', entries: [row], batches: [{ phase: 'application', url: row.url, rev: row.rev, entries: [row.id] }] },
-    staticModules: { react: {} },
+    staticModules: [{ id: 'react', factory: () => ({}) }],
     async loadBundle(url) {
       requests.push(url);
       const name = url.includes('/??') ? 'client.js' : new URL(url, 'http://fixture/').pathname.split('/').at(-1);

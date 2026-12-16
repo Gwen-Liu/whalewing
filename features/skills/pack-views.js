@@ -165,6 +165,8 @@ export function createPackViews(kit) {
       usable.length > 0 && h('ul', { className: 'ww-kit-picks' }, ...usable.map(item => h('li', { key: item.key },
         h('label', { className: 'ww-choice' }, h('input', { type: 'checkbox', checked: Boolean(item.kept || picked[item.key]), disabled: Boolean(busy || item.kept), onChange: event => setPicked(current => ({ ...current, [item.key]: event.target.checked })) }), h('strong', null, item.title), h('small', null, transportText(item.transport))),
         h('small', { className: 'ww-kit-target', title: item.target }, item.target),
+        item.details?.length > 0 && h('details', { className: 'ww-kit-config' }, h('summary', null, `完整配置（${item.details.length} 项）`),
+          h('dl', null, ...item.details.map((row, index) => h(React.Fragment, { key: index }, h('dt', null, row.label), h('dd', null, row.value))))),
         item.kept && h('small', { className: 'ww-kit-why' }, '已经装好，沿用原来的设置和密钥'),
         item.hint && h('small', { className: 'ww-kit-why', 'data-tone': 'warn' }, item.hint),
         picked[item.key] && item.fields.map(field => h('label', { key: field.id }, `${field.label}${field.required ? '' : '（可不填）'}`,

@@ -149,7 +149,7 @@ test('随包技能按活动功能过滤list与缓存get，关闭不删文件，�
   const vault = new Vault(path.join(directory, 'vault')), library = new SkillLibrary(vault, path.join(directory, 'skills'));
   let features = [{ id: 'knowledge', package: 'dsh-whalewing', skills: [path.join(directory, 'whalewing-knowledge')] }, { id: 'cards', package: 'dsh-whalewing', skills: [path.join(directory, 'whalewing-news')] }];
   const changes = new Set();
-  const ctx = { logger: { warn() {} }, get() {}, on(_name, fn) { changes.add(fn); return () => changes.delete(fn); } }, controller = new AbortController();
+  const ctx = { logger: { warn() {} }, inject() {}, get() {}, on(_name, fn) { changes.add(fn); return () => changes.delete(fn); } }, controller = new AbortController();
   const provider = new WhalewingSkillProvider(ctx, { signal: controller.signal, invalidate() {} }, library, () => ({ features }));
   t.after(async () => { await provider.dispose(); await rm(directory, { recursive: true, force: true }); });
   const options = { signal: controller.signal }, rows = value => Array.isArray(value) ? value : value.candidates;
@@ -187,7 +187,7 @@ test('扩展技能目录按联接路径登记、技能位置是真实路径时�
   const library = new SkillLibrary(new Vault(path.join(directory, 'vault')), path.join(directory, 'skills'));
   const features = [{ id: 'team', kind: 'extension', package: 'fixture', skills: [linked] }];
   const control = { signal: new AbortController().signal, invalidate() {} };
-  const provider = new WhalewingSkillProvider({ logger: { warn() {} }, get() {}, on() { return () => {}; } }, control, library, () => ({ features }));
+  const provider = new WhalewingSkillProvider({ logger: { warn() {} }, inject() {}, get() {}, on() { return () => {}; } }, control, library, () => ({ features }));
   t.after(async () => {
     await provider.dispose();
     // 先只删联接本身，再清临时目录，免得顺着联接删到目标里。
@@ -208,7 +208,7 @@ test('外部发现迟到返回不恢复已关闭技能，核心dispose后不新�
   await writeFile(path.join(root, 'SKILL.md'), '---\nname: late-method\ndescription: 延迟返回的扩展方法\n---\n扩展正文。\n');
   let features = [{ id: 'late', kind: 'extension', package: 'fixture', skills: [root] }];
   const listeners = new Set(), control = { signal: new AbortController().signal, invalidate() {} };
-  const provider = new WhalewingSkillProvider({ logger: { warn() {} }, get() {}, on(_, fn) { listeners.add(fn); return () => listeners.delete(fn); } }, control, library, () => ({ features }));
+  const provider = new WhalewingSkillProvider({ logger: { warn() {} }, inject() {}, get() {}, on(_, fn) { listeners.add(fn); return () => listeners.delete(fn); } }, control, library, () => ({ features }));
   t.after(async () => { await provider.dispose(); await rm(directory, { recursive: true, force: true }); });
   await provider.list(control);
   const extension = provider.extensions.get(root), original = extension.list.bind(extension), entered = Promise.withResolvers(), release = Promise.withResolvers();

@@ -4,6 +4,7 @@ import { createHash, randomUUID } from 'node:crypto';
 import { fileURLToPath } from 'node:url';
 import yaml from 'js-yaml';
 import { parseLinks, resolveLinks } from './links.js';
+import { wikiLinks } from './linear-scan.js';
 
 export const zones = ['00-系统', '10-收件箱', '20-项目', '30-领域', '40-知识', '50-来源', '60-时间线', '70-作品', '80-外部索引', '90-归档'];
 export const digest = value => createHash('sha256').update(value).digest('hex');
@@ -76,6 +77,23 @@ export function fail(code, message) {
 
 export function abort(signal) { signal?.throwIfAborted(); }
 
+/**
+ * 属性里有没有用 YAML 锚点和别名（&名字、*名字）。别名读进来是同一个对象被引用多次：
+ * 引用自己会让之后每一次转 JSON（索引、图谱、校验、传给界面）都抛错；一层套一层地引用，几百字节就能展开成上亿个节点卡住主进程。
+ * 笔记属性用不着这种写法，一律不收。只走不重复的节点，耗时和属性区大小成正比。
+ */
+function sharesNodes(root) {
+  const seen = new Set(), stack = [root];
+  while (stack.length) {
+    const node = stack.pop();
+    if (!node || typeof node !== 'object') continue;
+    if (seen.has(node)) return true;
+    seen.add(node);
+    for (const value of Array.isArray(node) ? node : Object.values(node)) stack.push(value);
+  }
+  return false;
+}
+
 export function frontmatter(content) {
   // 入口拒绝孤立代理码元，避免 UTF-8 落盘时静默替换后才发现原文已丢失。
   if (typeof content !== 'string' || content.includes('\uFFFD') || content.includes('\0') || Buffer.from(content, 'utf8').toString('utf8') !== content) fail('INVALID_TEXT', '内容必须是有效 UTF-8 文本');
@@ -86,6 +104,7 @@ export function frontmatter(content) {
   try { data = yaml.load(match[1], { schema: yaml.JSON_SCHEMA, json: false }); }
   catch (error) { fail('METADATA', `属性格式错误：${error.message}`); }
   if (!data || typeof data !== 'object' || Array.isArray(data)) fail('METADATA', '属性必须是对象');
+  if (sharesNodes(data)) fail('METADATA', '属性里不能用 YAML 的锚点和别名（&名字、*名字），请把内容直接写出来');
   return { data, body: normalized.slice(match[0].length), normalized };
 }
 
@@ -183,14 +202,14 @@ function propertyLinks(fm, start) {
     for (const item of Array.isArray(raw) ? raw : [raw]) {
       const text = show(item);
       let last = 0;
-      for (const match of text.matchAll(/!?\[\[([^\]\n]+)\]\]/g)) {
-        const [target, ...alias] = match[1].split('|');
+      for (const match of wikiLinks(text)) {
+        const [target, ...alias] = match.inner.split('|');
         if (!target.trim()) continue;
         const label = alias.join('|').trim() || target.trim();
         if (match.index > last) values.push({ text: text.slice(last, match.index) });
         values.push({ text: label, link: start + links.length });
-        links.push({ target: target.trim(), label, kind: 'wiki', line: lineOf(match[0]), property: key });
-        last = match.index + match[0].length;
+        links.push({ target: target.trim(), label, kind: 'wiki', line: lineOf(match.whole), property: key });
+        last = match.index + match.whole.length;
       }
       if (last < text.length) values.push({ text: text.slice(last) });
     }
@@ -698,7 +717,8 @@ export class Vault {
           metadata = { title: path.posix.basename(name, '.md'), type: 'invalid', status: '待修复', issue: error.message };
         }
         const position = tokens.length ? Math.max(0, record.content.toLocaleLowerCase().indexOf(tokens[0]) - 50) : 0;
-        notes.push({ path: name, ...metadata, excerpt: record.content.slice(position, position + 240), hash: record.hash, readOnly: record.readOnly });
+        // 路径放在属性后面：笔记属性里写一个 path 盖不掉真实路径。
+        notes.push({ ...metadata, path: name, excerpt: record.content.slice(position, position + 240), hash: record.hash, readOnly: record.readOnly });
       }
     }
     return { notes, truncated: total > notes.length, total };

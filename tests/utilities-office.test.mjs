@@ -9,7 +9,7 @@ import { utilityCatalog, utilityTools } from '../src/utilities/catalog.js';
 import { pageSelection, pageLayout, compressPdf, fontCodePoints } from '../src/utilities/pdf.js';
 import { subsetCodePoints } from '../scripts/noto-subset.mjs';
 import sharp from 'sharp';
-import { inspectOffice, LIMITS } from '../src/utilities/core.js';
+import { comparable, inspectOffice, LIMITS } from '../src/utilities/core.js';
 const require = createRequire(new URL('../src/utilities/core.js', import.meta.url));
 const ExcelJS = require('exceljs');
 const { Document, Packer, Paragraph, Table, TableRow, TableCell, ImageRun } = require('docx');
@@ -109,6 +109,31 @@ test('Excel合并拆分去重核对筛选排序清理都可回读', async () => 
     if (tool === 'excel-filter') assert.equal(read.worksheets[0].rowCount, 3);
     if (tool === 'excel-sort') assert.equal(read.worksheets[0].getCell('A2').value, '002');
   }
+});
+test('条件筛选能比大小：数字认千分位和 ¥、日期按天算；空的和认不出的行不算进来并说有几行；没写条件和排序方式时用默认的', async () => {
+  const rows = [['姓名', '工资', '入职'], ['甲', '9000', '2021-03-01'], ['乙', '12,602', '2024/12/31'], ['丙', '¥15804.50', '2024年12月31日 09:30'], ['丁', '', '待定'], ['戊', '面议', '2025-01-01']];
+  const source = file('工资.xlsx', await excel('数据', rows));
+  const run = async options => {
+    const result = await runUtility({ tool: 'excel-filter', files: [source], options: { sheetName: '数据', ...options } });
+    const book = new ExcelJS.Workbook(); await book.xlsx.load(result.files[0].bytes);
+    const names = []; book.worksheets[0].eachRow((row, number) => { if (number > 1) names.push(row.getCell(1).value); });
+    return { names: names.join(''), summary: result.summary };
+  };
+  const pay = (match, value) => run({ columns: '工资', match, value }), since = (match, value) => run({ columns: '入职', match, value });
+  assert.equal((await pay('gt', 9000)).names, '乙丙', '小鲸写的是数字也行');
+  assert.equal((await pay('gte', '9,000')).names, '甲乙丙');
+  assert.equal((await pay('lt', '12602')).names, '甲'); assert.equal((await pay('lte', '12602元')).names, '甲乙');
+  assert.match((await pay('gt', '9000')).summary, /5 行输入，2 行输出；另有 2 行这一列是空的或不是数字，没算进来/);
+  assert.equal((await since('lte', '2024-12-31')).names, '甲乙丙', '没写几点的按整天算'); assert.equal((await since('gt', '2024-12-31')).names, '戊');
+  assert.match((await since('gt', '2024-12-31')).summary, /另有 1 行这一列是空的或不是日期/);
+  assert.match((await pay('gt', '99999')).summary, /5 行输入，0 行输出/);
+  await assert.rejects(pay('gt', '很多'), /要写一个数字或日期/); await assert.rejects(pay('gt', ''), /要写一个数字或日期/);
+  await assert.rejects(run({ columns: '姓名', match: 'gt', value: '1' }), /没有能比大小的数字/);
+  await assert.rejects(pay('greater', '1'), /筛选条件/);
+  assert.equal((await run({ columns: '姓名', value: '甲' })).names, '甲', '不写条件就是等于');
+  await runUtility({ tool: 'excel-sort', files: [source], options: { sheetName: '数据', columns: '姓名' } });
+  for (const [text, value] of [['-5', -5], ['10%', 0.1], ['1e3', 1000], ['+¥1,000.5元', 1000.5]]) assert.equal(comparable(text)?.value, value, text);
+  for (const text of ['', '1,00', '12a', '2024-02-30', '2024-1', '--5', '0x10', '2024-01-01 25:00']) assert.equal(comparable(text), null, text);
 });
 test('Office正文提取、正文对照和字面替换均处理真实输入', async () => {
   const bytes = await word();

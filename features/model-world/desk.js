@@ -18,7 +18,7 @@ const emptyState = today => ({ version: 1, mapping: {}, ledger: { since: today, 
  */
 export class ModelDesk {
   /**
-   * root：放账本和测智记录的目录。services()：现取 DSH 服务 { sessionController, agentDefaultModel, llm, settings }，
+   * root：放账本和测智记录的目录。services()：现取 DSH 服务 { sessionController, modelController, agentDefaultModel, llm, settings }，
    * DSH 重载插件后不留旧引用。stored：契约里的落盘校验。
    */
   constructor({ root, services, stored, fileSystem = fsPromises, now = () => Date.now(), flushMs = 5000 }) {
@@ -98,9 +98,10 @@ export class ModelDesk {
 
   // ---- 配好的模型 ----
   async catalog() {
-    const { sessionController } = this.services();
-    if (typeof sessionController?.modelCatalog !== 'function') return null;
-    return sessionController.modelCatalog();
+    // DSH 0.3.0 起模型目录由设置控制器的 modelController 给（原来在会话控制器上）。
+    const { modelController } = this.services();
+    if (typeof modelController?.catalog !== 'function') return null;
+    return modelController.catalog();
   }
   /** 渠道的接口地址只用来判断是官方、转发站还是本机；读不到就算不知道。 */
   bases() {
@@ -111,8 +112,8 @@ export class ModelDesk {
     return out;
   }
   async mine(signal) {
-    const { sessionController, agentDefaultModel, llm } = this.services();
-    const supported = { catalog: typeof sessionController?.modelCatalog === 'function', setDefault: typeof agentDefaultModel?.saveSelection === 'function' && typeof agentDefaultModel?.currentSelection === 'function', probe: typeof llm?.prepareCall === 'function', selectModel: typeof sessionController?.resolveAgent === 'function' };
+    const { sessionController, modelController, agentDefaultModel, llm } = this.services();
+    const supported = { catalog: typeof modelController?.catalog === 'function', setDefault: typeof agentDefaultModel?.saveSelection === 'function' && typeof agentDefaultModel?.currentSelection === 'function', probe: typeof llm?.prepareCall === 'function', selectModel: typeof sessionController?.resolveAgent === 'function' };
     let groups = [], defaultModel = null, issues = [];
     if (supported.catalog) {
       const catalog = await this.catalog(); signal?.throwIfAborted();

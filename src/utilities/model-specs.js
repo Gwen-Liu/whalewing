@@ -9,7 +9,7 @@ const imageOut = [
   ['quality', 'JPEG、WebP 的质量，0.1 到 1 的小数，默认 0.9'],
   ['maxEdge', '可选，结果最长边不超过多少像素（1 到 10000）'],
 ];
-const sheet = ['sheetName', '工作表名，照文件清单里写的抄，必填'];
+const sheet = ['sheetName', '工作表名，照文件清单里写的抄，必填；名字没写出来的写“第 2 张工作表”这样'];
 const pages = ['pages', '哪些页：空着是全部；否则写 1-3,5 这样的页码，按写的顺序输出，最多 200 页'];
 
 export const modelFunctions = Object.freeze({
@@ -38,7 +38,7 @@ export const modelFunctions = Object.freeze({
   'excel-join': { inputs: '1 到 2 个 Excel', options: [['main', '主表：{"file":"f1","sheet":"工作表名"}，主表的行都保留'], ['lookup', '查找表：{"file":"f2","sheet":"工作表名"}'], ['leftKey', '主表里用来对的列名'], ['rightKey', '查找表里用来对的列名'], ['joinColumns', '要从查找表补过来的列名数组'], ['joinType', 'left（主表全留，没匹配的留空，默认）或 inner（只留两边都有的）'], ['ignoreCase', '对的时候忽略大小写，默认 false'], ['numericKey', '001 和 1 算同一个，默认 false']], makes: '关联好的 Excel，没匹配上的单列一张表' },
   'excel-dedupe': { inputs: '1 个 Excel', options: [sheet, ['columns', '按哪几列判断重复，表头名用英文逗号隔开']], makes: '去重后的 Excel，留第一条' },
   'excel-compare': { inputs: '两张表：1 个文件里有两张工作表，或 2 个文件各一张；表头要一样，第一张当原表', options: [], makes: '核对结果：只在原表的、只在新表的、两边都有的各一张表（按整行比）' },
-  'excel-filter': { inputs: '1 个 Excel', options: [sheet, ['columns', '按哪一列筛，写一个表头名'], ['match', 'equals（等于，默认）、contains（包含）、not-empty（不为空）'], ['value', '要比的值']], makes: '筛好的 Excel' },
+  'excel-filter': { inputs: '1 个 Excel', options: [sheet, ['columns', '按哪一列筛，写一个表头名'], ['match', 'equals（等于，默认）、contains（包含）、not-empty（不为空）、gt（大于）、gte（大于等于，“以上”用它）、lt（小于）、lte（小于等于，“以下”用它）'], ['value', '要比的值；比大小写数字或日期，比如 10000、2024-01-31']], makes: '筛好的 Excel；比大小时空的和不是数字、日期的行不算进来，会说有几行。要筛一段范围就接着再筛一次' },
   'excel-sort': { inputs: '1 个 Excel', options: [sheet, ['columns', '按哪一列排，写一个表头名'], ['sortType', 'text（按文字，默认）或 number（按数字，这一列不能有空的或非数字）'], ['order', 'asc（从小到大，默认）或 desc']], makes: '排好的 Excel' },
   'excel-clean': { inputs: '1 个 Excel', options: [sheet], makes: '去掉首尾空格和整行空行的 Excel' },
   image: { inputs: '1 到 20 张图片', options: [['mode', 'convert（转格式，默认）、compress（压体积）、resize（改尺寸）'], ['format', 'convert：keep/png/jpeg/webp/ico，默认 png；compress：jpeg（默认）或 webp；resize：keep/png/jpeg/webp，默认 keep'], ['target', 'compress 时：quality（按质量，默认）或 size（压到指定大小）'], ['targetKB', 'target 是 size 时：不超过多少 KB，整数 10 到 25600'], ['resizeWidth', 'resize 时：宽，像素'], ['resizeHeight', 'resize 时：高，像素；宽高可只写一个'], ['keepRatio', 'resize 时保持比例，默认 true'], imageOut[1], imageOut[2]], makes: '每张一个文件；压不到目标大小时会再缩小并说明' },

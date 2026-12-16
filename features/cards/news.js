@@ -8,6 +8,7 @@ import { newsContract, newsFieldLimit, newsSubmitLimit, newsCategories, newsExce
 import { newsExcerpt, headlineBrief } from './news-evidence.js';
 import { beijingDate, tipIndex } from './tip-index.js';
 import { abort, fail } from '../../src/vault.js';
+import { stripAngles } from '../../src/linear-scan.js';
 
 const contract = newsContract(z), day = 86400000;
 export const newsDomain = defineDomain({ name: 'whalewing_news', version: 1, tables: { fields: domainTable(contract.field), reports: domainTable(contract.report), lifecycle: domainTable(z.union([z.strictObject({ aiProtected: z.literal(true) }), z.strictObject({ accepted: z.literal(true) }), z.strictObject({ sessionId: z.string().regex(/^[\w-]{1,100}$/) }), z.strictObject({ sourcesVersion: z.number().int().positive() })])) } });
@@ -145,7 +146,7 @@ function published(value) {
   return new Date(local.getTime() - offset * 60000).toISOString();
 }
 const hash = value => createHash('sha256').update(value).digest('hex');
-const plain = value => value.replace(/<[^>]*>/g, ' ').replace(/\s+/g, ' ').trim();
+const plain = value => stripAngles(value).replace(/\s+/g, ' ').trim();
 // 分享按钮、评论页等不是来源的链接。
 const linkNoise = /(?:^|\.)(?:news\.ycombinator\.com|reddit\.com|redd\.it|facebook\.com|linkedin\.com|t\.me|feedburner\.com|feeds\.feedburner\.com|gravatar\.com|wp\.com)$|^(?:twitter|x)\.com$/;
 /** 从条目正文 HTML 里取出指向其他网站的链接（最多 6 条），供挑选一手来源；与条目同站、分享和评论链接不算。 */

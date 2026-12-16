@@ -26,7 +26,7 @@ async function setup(t) {
   await vault.initialize();
   await seedBundledSkills(path.join(directory, 'skills'));
   const library = new SkillLibrary(vault, path.join(directory, 'skills'));
-  const ctx = { logger: { warn() {} }, get: () => undefined, on() { return () => {}; } };
+  const ctx = { logger: { warn() {} }, inject() {}, get: () => undefined, on() { return () => {}; } };
   const provider = new WhalewingSkillProvider(ctx, { signal: new AbortController().signal, invalidate() {} }, library, allSkills);
   t.after(() => provider.dispose());
   const note = await vault.write(notePath, noteText(), '');
@@ -76,7 +76,7 @@ test('知识库换了位置时标 otherVault，技能仍可用', async t => {
   const other = new Vault(path.join(s.directory, 'other-vault'));
   await other.initialize();
   const switched = new SkillLibrary(other, s.library.root);
-  const ctx = { logger: { warn() {} }, get: () => undefined, on() { return () => {}; } };
+  const ctx = { logger: { warn() {} }, inject() {}, get: () => undefined, on() { return () => {}; } };
   const provider = new WhalewingSkillProvider(ctx, { signal: new AbortController().signal, invalidate() {} }, switched, allSkills);
   t.after(() => provider.dispose());
   const observed = await provider.list({ cwd: other.root, signal: signal() });

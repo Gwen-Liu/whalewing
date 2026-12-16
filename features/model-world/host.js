@@ -43,7 +43,7 @@ export default class ModelWorldHost extends Service {
       const desk = new ModelDesk({
         root: path.join(directory, 'whalewing-model-world'), stored: contract.desk.stored,
         // DSH 的服务每次现取：重载相关插件后不留旧引用。
-        services: () => ({ sessionController: this.ctx.get('sessionController'), agentDefaultModel: this.ctx.get('agentDefaultModel'), llm: this.ctx.get('llm'), settings: this.ctx.get('settings') }),
+        services: () => ({ sessionController: this.ctx.get('sessionController'), modelController: this.ctx.get('modelController'), agentDefaultModel: this.ctx.get('agentDefaultModel'), llm: this.ctx.get('llm'), settings: this.ctx.get('settings') }),
       });
       await desk.load();
       for (const [session, event] of this.early.splice(0)) desk.observe(session, event);

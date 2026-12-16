@@ -1,9 +1,12 @@
 import path from 'node:path';
 import { mkdir, realpath, writeFile } from 'node:fs/promises';
 import { defineTool } from '@deepseek-ai/dsh-tools';
+import { AgentToolRegistry } from '@deepseek-ai/dsh-tools/pipeline';
 import { approveEscalation } from '@deepseek-ai/dsh-sandbox';
 import { providerProfile } from '../../src/llm-profiles.js';
 import { isImageModel } from '../../src/image-models.js';
+import { downloadable } from '../../src/public-url.js';
+import { readBounded } from '../../src/bounded-read.js';
 
 /**
  * 鲸翼生图（2026-11-17 用户定：鲸翼自带生图工具）。DSH 本身没有生图工具，模型只会出文字；
@@ -266,17 +269,37 @@ function chatImage(value) {
   return markdown ? asItem(markdown[1]) : null;
 }
 
-/** 拿到图片字节：接口给 base64 就直接解，给链接就下载（限大小）。 */
-async function bytesOf(item, fetcher, signal) {
+/**
+ * 拿到图片字节：接口给 base64 就直接解，给链接就下载。
+ * 链接是接口（对话出图时是模型）写的，不能给什么取什么（2026-12-11 安全审查）：不取指向本机和内网的地址
+ * （和接口同一个来源的除外，比如本机跑的中转站）；跳转一步一步跟、每一步都再查，最多 3 次；
+ * 边下边数，超过上限就停；下到的不是 PNG、JPG、WebP 不存——免得把内网页面或别的文件当“图片”存进工作目录再被读走。
+ */
+async function bytesOf(item, fetcher, signal, { sameOrigin, lookup } = {}) {
   if (typeof item?.b64_json === 'string' && item.b64_json) return Buffer.from(item.b64_json, 'base64');
-  if (typeof item?.url === 'string' && /^https?:\/\//.test(item.url)) {
-    const response = await fetcher(item.url, { signal });
+  if (typeof item?.url !== 'string' || !/^https?:\/\//.test(item.url)) fail('IMAGE_FAILED', '生图接口没有返回图片');
+  let target = item.url;
+  for (let hop = 0; hop <= 3; hop += 1) {
+    const url = await downloadable(target, { sameOrigin, lookup });
+    if (typeof url === 'string') fail('IMAGE_FAILED', `图片生成了，但接口给的图片地址鲸翼不去下载：${url}`);
+    let response;
+    try { response = await fetcher(url.href, { signal, redirect: 'manual' }); }
+    catch (error) { if (signal?.aborted) throw error; fail('IMAGE_FAILED', `图片生成了，但下载没成功：${String(error?.message ?? error).slice(0, 200)}`); }
+    if ([301, 302, 303, 307, 308].includes(response.status)) {
+      const location = response.headers?.get?.('location');
+      try { await response.body?.cancel?.(); } catch { /* 连接已经断了 */ }
+      if (!location) fail('IMAGE_FAILED', `图片生成了，但下载没成功（${response.status}）`);
+      try { target = new URL(location, url).href; } catch { fail('IMAGE_FAILED', '图片生成了，但下载地址跳转到了一个不对的地址'); }
+      continue;
+    }
     if (!response.ok) fail('IMAGE_FAILED', `图片生成了，但下载没成功（${response.status}）`);
-    const bytes = Buffer.from(await response.arrayBuffer());
-    if (bytes.byteLength > imageLimits.resultBytes) fail('IMAGE_FAILED', '生成的图片太大了');
+    const read = await readBounded(response, imageLimits.resultBytes);
+    if (!read) fail('IMAGE_FAILED', '生成的图片太大了');
+    const bytes = Buffer.from(read.buffer, read.byteOffset, read.byteLength);
+    if (!sniff(bytes)) fail('IMAGE_FAILED', '图片生成了，但接口给的地址下载到的不是 PNG、JPG 或 WebP 图片，没有保存');
     return bytes;
   }
-  fail('IMAGE_FAILED', '生图接口没有返回图片');
+  fail('IMAGE_FAILED', '图片生成了，但下载地址跳转次数太多');
 }
 
 /** 一次出一张：调接口、存文件，返回给模型的说明里写明存在哪、下一步用 present 交给员工。 */
@@ -304,9 +327,12 @@ export async function generateImage(services, request, exec, options = {}) {
   }
   const place = await destination(cwd, request.path, now());
   const started = Date.now();
+  // 下载接口给的图片地址时：和接口同一个来源的照常取，别的要过一遍检查。
+  let sameOrigin; try { sameOrigin = new URL(channel.root).origin; } catch { /* 渠道地址不是网址时不放例外 */ }
+  const download = { sameOrigin, lookup: options.lookup };
   if (method === 'dashscope') {
     const item = await dashscopeImage(channel, key, chosen, request, fetcher, exec.signal, options.sleep);
-    const bytes = await bytesOf(item, fetcher, exec.signal);
+    const bytes = await bytesOf(item, fetcher, exec.signal, download);
     const saved = await save(place, extensionOf(sniff(bytes) ?? 'png'), bytes);
     return {
       path: saved, relative: path.relative(place.root, saved).split(path.sep).join('/'), model: `${chosen.provider}/${chosen.model}`,
@@ -336,7 +362,7 @@ export async function generateImage(services, request, exec, options = {}) {
   let value;
   try { value = JSON.parse(text); } catch { fail('IMAGE_FAILED', '生图接口返回的不是 JSON'); }
   const item = method === 'chat' ? chatImage(value) : value?.data?.[0] ?? value?.images?.[0];
-  const bytes = await bytesOf(item, fetcher, exec.signal);
+  const bytes = await bytesOf(item, fetcher, exec.signal, download);
   // 扩展名跟着图片的真实格式走：对话接口和不少中转站不管 output_format，PNG 的内容不起 .jpg 的名字。
   const format = (method === 'chat' || !request.format ? sniff(bytes) : null) ?? request.format ??(typeof value?.output_format === 'string' && enums.format.includes(value.output_format) ? value.output_format : 'png');
   const saved = await save(place, extensionOf(format), bytes);
@@ -388,7 +414,8 @@ export function imageDefinition(services, options = {}) {
 
 /**
  * 随专家功能注册与撤销。只在 DSH 里真有生图模型时出现；查不到（没配、读不出来）就不出现，也不报错。
- * 每一步都会问一次，30 秒内用上次的结果，免得每步都去列模型。
+ * DSH 0.3.0 删了 register(tool, { when })，照升级指南改成按会话添加的工具（AgentToolRegistry）：
+ * 会话建好时、插件加载时（已有的会话）查一次；每一步开始后再查一次，结果从下一步起生效。30 秒内用上次的结果，免得每步都去列模型。
  */
 export function applyImage(ctx, options = {}) {
   const services = {
@@ -404,5 +431,20 @@ export function applyImage(ctx, options = {}) {
     cache = { at: Date.now(), value };
     return value;
   };
-  ctx.tools.register(imageDefinition(services, options), { when: available });
+  const definition = imageDefinition(services, options);
+  const perAgent = new AgentToolRegistry();
+  perAgent.register(definition);
+  let closed = false;
+  const update = async agent => {
+    const value = await available().catch(() => false);
+    if (closed) return;
+    try { perAgent.set(agent, value ? [definition.name] : []); } catch { /* 会话已经释放 */ }
+  };
+  ctx.effect(() => {
+    const release = ctx.tools.include(perAgent);
+    return () => { closed = true; release(); };
+  }, 'whalewing image tool');
+  ctx.on('agent/created', ({ agent }) => update(agent));
+  ctx.on('agent/pre-step', async (input, next) => { update(input.agent); return next(); });
+  for (const agent of ctx.get('agents')?.list() ?? []) update(agent);
 }

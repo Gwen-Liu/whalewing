@@ -8,12 +8,14 @@ import Storage from '@deepseek-ai/dsh-storage';
 import * as StorageJson from '@deepseek-ai/dsh-storage-json';
 import * as StorageDomain from '@deepseek-ai/dsh-storage-domain';
 import Llm from '@deepseek-ai/dsh-llm';
-import Sessions from '@deepseek-ai/dsh-session';
+import Sessions from '@deepseek-ai/dsh-session-store';
+import SessionDataPersisted from '@deepseek-ai/dsh-session-data-persisted';
+import LocalFileSystem from '@deepseek-ai/dsh-fs-local';
 import Projections from '@deepseek-ai/dsh-session-projection';
 import Commands from '@deepseek-ai/dsh-commands';
 import SystemPrompt from '@deepseek-ai/dsh-system-prompt';
 import Tools from '@deepseek-ai/dsh-tools';
-import * as NativeExecutor from '@deepseek-ai/dsh-tool-executor-native';
+import * as NativeExecutor from '@deepseek-ai/dsh-tool-registry-native';
 import Agents from '@deepseek-ai/dsh-agent';
 import Loop from '@deepseek-ai/dsh-agent-loop';
 import * as Jsonl from '@deepseek-ai/dsh-session-persistence-jsonl';
@@ -40,7 +42,7 @@ export async function controllerFixture(t) {
   new TypertRegistry(ctx);
   await ctx.plugin(Storage); await ctx.plugin(StorageJson, { root: path.join(root, 'storage') });
   await ctx.plugin(StorageDomain, { backend: 'json' });
-  for (const plugin of [Llm, Sessions, Projections, Commands]) await ctx.plugin(plugin);
+  for (const plugin of [Llm, Sessions, SessionDataPersisted, Projections, Commands]) await ctx.plugin(plugin);
   await ctx.plugin(SystemPrompt, { includeHarnessIdentity: false, includeRuntimeContext: false });
   // DSH 0.2.2 起工具注册表和执行器分开，原生函数调用要单独挂执行器。
   for (const plugin of [Tools, NativeExecutor, Agents]) await ctx.plugin(plugin);
@@ -49,7 +51,8 @@ export async function controllerFixture(t) {
   ctx.provide('agentDefaultModel', { currentSelection: () => ({ provider: 'fixture', model: 'fixture' }), saveSelection() {} });
   ctx.provide('attachments', { imageLimits: { maxImageBytes: 1024, maxImagesPerMessage: 1, maxMessageImageBytes: 1024, maxImagePixels: 1024, maxImageDimension: 1024, mediaTypes: ['image/png'] } });
   ctx.provide('fileUploads', { registerAgentResolver() { return () => {}; } });
-  ctx.provide('fs', {}); ctx.provide('remoteAccess', { allows: () => true });
+  // DSH 0.3.0 起建会话前要用文件服务把工作目录规范成真实路径，挂真实的本机文件服务。
+  await ctx.plugin(LocalFileSystem); ctx.provide('remoteAccess', { allows: () => true });
   ctx.provide('skills', { registerProvider() {}, async list() { return []; } });
   await ctx.plugin(Loader, { baseUrl: import.meta.url });
   await ctx.plugin(Presets, { default: 'standard' });
@@ -57,7 +60,7 @@ export async function controllerFixture(t) {
   restores.push(releasePreset);
   // DSH 0.2.2 起会话控制器要读 Gateway 暂存的转发事件。
   await ctx.plugin(Gateway);
-  await ctx.plugin(Controller, { nativeOpen: false });
+  await ctx.plugin(Controller);
   const mounted = await mountFeatures(ctx, root, {}, false);
   await ctx.plugin(Schedule, {});
   const directory = path.join(root, 'work'); await mkdir(directory);

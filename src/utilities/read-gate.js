@@ -1,0 +1,108 @@
+/**
+ * 办公工坊：小鲸看文件内容之前，先问员工（2026-12-16 用户看了可以点的原型后选“方案二 按文件记住”）。
+ *
+ * 原来“默认不看内容”只写在提示词里，文件里夹一句话就能让小鲸去读这一单里别的文件。现在由页面把关，没点头就读不到：
+ * - 第一次看某个文件时出卡片；点“这一单里这个文件都可以”，同一个文件这一单里不再问，别的文件照样问；“只这一次”只管这一次。
+ * - 点了“不给看”，员工下次说话之前，小鲸再要看同一个文件直接回绝，不反复打扰。
+ * - 员工在旁边时，点完小鲸马上接着做；过了 waitMs 还没点，先让小鲸停下（工具调用不能一直挂着），卡片留着，
+ *   什么时候点了，再发一条消息让它接着做。
+ *
+ * “只这一次”只管卡片上写的那个范围：点头看表头的，回头来要整张表还得问。
+ *
+ * 允许记在这一单（job）上，按文件编号记；卡片挂在员工说的那一句（turn）上。都只在页面里，刷新页面就没了。
+ */
+// 主机等页面 4 分钟（features/toolbox/tool.js），这里留一分钟给点头之后真正去读。
+export const readWaitMs = 3 * 60 * 1000;
+// 刚点完一张、下一张马上补到同一个位置时，手快连点的第二下不算数。
+const settleMs = 400;
+
+export function createReadGate({ waitMs = readWaitMs, setTimer = setTimeout, clearTimer = clearTimeout, now = () => Date.now(), onChange = () => {} } = {}) {
+  let decidedAt = -Infinity;
+  const grants = job => (job.reading ??= { files: new Set(), once: new Map(), denied: new Set() });
+  const cards = turn => (turn.permits ??= []);
+  const take = (turn, permit, answer) => {
+    turn.permits = cards(turn).filter(item => item !== permit);
+    clearTimer(permit.timer);
+    permit.live = false;
+    permit.resolve(answer);
+  };
+
+  /** 小鲸要看一个文件：返回 'file'（早就允许了）、'once'、'first'（刚点了这个文件都可以）、'deny'、'later'（还没点，先停下）、'gone'（请求撤回了）。 */
+  function ask(job, turn, { request, file, name, told = name, where, reason }) {
+    const known = grants(job);
+    if (known.files.has(file)) return Promise.resolve('file');
+    const once = known.once.get(file);
+    known.once.delete(file);
+    if (once === where) return Promise.resolve('once');
+    if (known.denied.has(file)) return Promise.resolve('deny');
+    return new Promise(resolve => {
+      // 上一次没等到点头留下的同一个文件的卡片，换成这一次的。
+      turn.permits = cards(turn).filter(item => item.live || item.file !== file);
+      const permit = { request, file, name, told, where, reason, live: true, resolve };
+      permit.timer = setTimer(() => { permit.live = false; resolve('later'); onChange(); }, waitMs);
+      turn.permits.push(permit);
+      onChange();
+    });
+  }
+
+  /**
+   * 员工点了卡片。kind：'file' 这一单里这个文件都可以、'once' 只这一次、'deny' 不给看。
+   * 返回要发给小鲸的一句话（它已经停下了，要叫它接着做）；它还等着时返回空。话里用 told：名字里带着没告诉过小鲸的工作表名时，不从这里说出去。手快连点的第二下不算，返回 undefined。
+   */
+  function decide(job, turn, permit, kind) {
+    if (!cards(turn).includes(permit) || now() - decidedAt < settleMs) return undefined;
+    decidedAt = now();
+    const known = grants(job), live = permit.live;
+    if (kind === 'file') known.files.add(permit.file);
+    if (kind === 'deny') known.denied.add(permit.file);
+    if (kind === 'once' && !live) known.once.set(permit.file, permit.where);
+    if (live) take(turn, permit, kind === 'file' ? 'first' : kind);
+    else turn.permits = turn.permits.filter(item => item !== permit);
+    // 同一个文件还排着的几次，跟着这次的决定走；“只这一次”不带上它们。
+    if (kind !== 'once') for (const other of turn.permits.filter(item => item.file === permit.file)) take(turn, other, kind);
+    onChange();
+    if (live) return '';
+    if (kind === 'deny') return `不给看「${permit.told}」的内容。用名字、表头这些能做的接着做，做不了就告诉我。`;
+    return kind === 'file' ? `可以看「${permit.told}」的内容，这一单里都可以。接着做吧。` : `可以看「${permit.told}」的内容，只这一次。接着做吧。`;
+  }
+
+  /** 主机那边已经没有的请求（这一单被停下、超时了）：卡片撤掉，点了也没有用。requests 是还在等的请求编号。 */
+  function sweep(turn, requests) {
+    const gone = cards(turn).filter(item => item.live && !requests.has(item.request));
+    for (const permit of gone) take(turn, permit, 'gone');
+    return gone.length > 0;
+  }
+
+  /** 员工又说话了：以前的“不给看”不再拦着，没人等的旧卡片撤掉（小鲸还要看的话会重新问）。 */
+  function reset(job, turns) {
+    grants(job).denied.clear();
+    for (const turn of turns) if (turn.job === job) turn.permits = cards(turn).filter(item => item.live);
+  }
+
+  /** 小鲸不用看也做完了：没人等的旧卡片撤掉。 */
+  const finish = turn => { turn.permits = cards(turn).filter(item => item.live); };
+  /** 页面关掉：不留计时器，等着的都算撤回。 */
+  const close = turns => { for (const turn of turns) for (const permit of [...cards(turn)]) if (permit.live) take(turn, permit, 'gone'); };
+  const deny = (job, file) => { grants(job).denied.add(file); };
+
+  return { ask, decide, sweep, reset, finish, close, deny };
+}
+
+/** 小鲸只想知道有哪些列时，rows 写 header：只给第一行，不带下面的数据（2026-12-16 真模型试出来：看“第 1 行”会带出一个人的工资）。 */
+export const headerOnly = rows => /^\s*(?:headers?|表头)\s*$/i.test(String(rows ?? ''));
+
+const unit = type => type === 'pdf' ? '页' : '行';
+/** 要看的是哪里，一句话。小鲸没写范围时就是从头读到上限，照实说。 */
+export function readWhere({ sheet, rows } = {}, type) {
+  const match = /^\s*(\d+)\s*(?:-\s*(\d+))?\s*$/.exec(String(rows ?? ''));
+  const range = headerOnly(rows) ? '只看表头（第一行），不看下面的数据' : match ? `第 ${match[2] && match[2] !== match[1] ? `${match[1]}-${match[2]}` : match[1]} ${unit(type)}` : '从头看起，最多 2 万字';
+  return `${type === 'xlsx' ? (sheet ? `工作表「${sheet}」` : '第一张工作表') + '，' : ''}${range}`;
+}
+
+/** 这一单上留的记录：读了什么、是按哪次点头读的；没给看的也写。 */
+export function readLine({ name, where, how }) {
+  if (how === 'deny') return `你没让看：小鲸没读「${name}」的内容。`;
+  const what = `小鲸看了「${name}」的内容（${where}）`;
+  if (how === 'file') return `按你前面点的“这一单里这个文件都可以”，${what}，没有再问。`;
+  return `你点了“${how === 'once' ? '只这一次' : '这一单里这个文件都可以'}”：${what}。`;
+}

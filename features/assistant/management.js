@@ -45,25 +45,30 @@ export function applyManagement(ctx) {
         // 撤注册不等待进行中的工具调用，避免自卸载形成自等。
         void record.fork?.dispose();
       }
+      // DSH 0.3.0 删了 tools.view：原生是否已经提供、是否被限制藏起来，只能从根注册表列得到的条目判断。
+      // 会话看得到就是已有；部署层有、会话却看不到就是被限制藏了，都不补入。PTC 下两边都列不到，照常补入。
+      const lookup = read => { try { return read(); } catch { return undefined; } };
       function sync(agent) {
         if (closing) return;
         const record = records.get(agent);
         if (ended.has(agent) || !selected(agent)) { stop(agent); return; }
-        const view = ready.tools.view(agent);
+        const visible = lookup(() => ready.tools.get(toolName, agent));
+        const deployed = Boolean(lookup(() => ready.tools.getAll().some(tool => tool.name === toolName)));
         if (record?.installing) {
           // 注册会同步发布 tools/change，先识别自有定义，覆盖插件就绪前的实际调用。
-          if (!view.restrictableNames.has(toolName)) record.definition ??= view.visible.get(toolName);
+          if (!deployed) record.definition ??= visible;
           return;
         }
         if (record) {
-          // 原生祖先层后来提供同名能力时撤回自己的覆盖，包括被限制隐藏的能力。
-          if (view.restrictableNames.has(toolName)) stop(agent);
+          // 原生祖先层后来提供同名能力时撤回自己的覆盖。
+          if (deployed) stop(agent);
           return;
         }
-        if (view.knownNames.has(toolName)) return;
+        if (visible || deployed) return;
         const own = { controller: new AbortController(), installing: true };
         records.set(agent, own);
-        const isOwn = exec => exec.name === toolName && ready.tools.get(toolName, exec.agent) === own.definition;
+        // 按这次调用实际运行的定义认自己的（DSH 0.3.0 起调用带 definition）；PTC 下取不到定义时按会话认。
+        const isOwn = exec => exec.name === toolName && (own.definition ? exec.definition === own.definition : exec.agent === agent);
         own.guard = agent.ctx.tools.guard(exec => {
           if (isOwn(exec) && (own.controller.signal.aborted || exec.agent !== agent || !selected(exec.agent))) return '助手的管理身份已变化，请从当前主会话重新核对';
         });
@@ -78,10 +83,10 @@ export function applyManagement(ctx) {
           if (records.get(agent) === own) { ended.add(agent); stop(agent); }
         }, 'whalewing assistant management lifetime');
         own.fork = agent.ctx.plugin(NativeManagerTools);
-        own.definition = ready.tools.get(toolName, agent);
+        own.definition = lookup(() => ready.tools.get(toolName, agent));
         Promise.resolve(own.fork).then(() => {
           if (records.get(agent) !== own) return;
-          own.definition = ready.tools.get(toolName, agent);
+          own.definition = lookup(() => ready.tools.get(toolName, agent));
           own.installing = false;
           sync(agent);
         }, () => { if (records.get(agent) === own) stop(agent); });

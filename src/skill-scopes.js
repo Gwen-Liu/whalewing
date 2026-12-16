@@ -2,6 +2,7 @@ import * as fs from 'node:fs/promises';
 import path from 'node:path';
 import { FileSystemSkillProvider } from '@deepseek-ai/dsh-skill-filesystem';
 import { abort, fail } from './vault.js';
+import { localSkillContext } from './skill-roots.js';
 
 // DSH 自己还会从两处发现技能，鲸翼的“个人”（~/.dsh/skills）之外要一起列出来（2026-11-09 用户要的“按项目分类”，照 Codex）：
 // ① 共用目录 ~/.agents/skills（DSH、Codex 等 AI 工具共读；可用 DSH_AGENTS_HOME 改位置）；
@@ -30,7 +31,7 @@ export async function listScopedSkills(ctx, { dshHome, agentsHome, workspaces, s
   abort(signal);
   const lifecycle = new AbortController();
   const config = { providerName: 'whalewing-scopes', includeDefaultRoots: true, ...(dshHome ? { dshHome } : {}), ...(agentsHome ? { agentsHome } : {}), watch: false, watchFollowSymlinks: false };
-  const provider = createProvider ? createProvider(config, lifecycle.signal) : new FileSystemSkillProvider(ctx, { signal: lifecycle.signal, invalidate() {} }, config);
+  const provider = createProvider ? createProvider(config, lifecycle.signal) : new FileSystemSkillProvider(localSkillContext(ctx), { signal: lifecycle.signal, invalidate() {} }, config);
   const candidatesOf = value => Array.isArray(value) ? value : value?.candidates ?? [];
   const entry = candidate => ({ name: String(candidate.name), description: String(candidate.description ?? ''), path: path.resolve(candidate.locator?.path ?? candidate.path ?? '') });
   const scopes = [], allowed = new Set();

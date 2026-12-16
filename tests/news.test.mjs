@@ -12,7 +12,9 @@ import * as StorageDomain from '@deepseek-ai/dsh-storage-domain';
 import Schedule from '@deepseek-ai/dsh-schedule';
 import SystemPrompt from '@deepseek-ai/dsh-system-prompt';
 import Tools, { validateJsonSchemaValue } from '@deepseek-ai/dsh-tools';
-import * as NativeExecutor from '@deepseek-ai/dsh-tool-executor-native';
+import * as NativeExecutor from '@deepseek-ai/dsh-tool-registry-native';
+import SessionDataPersisted from '@deepseek-ai/dsh-session-data-persisted';
+import SessionProjections from '@deepseek-ai/dsh-session-projection';
 import { TypertRegistry } from '@deepseek-ai/dsh-typert-registry';
 import { z } from 'zod';
 import { newsContract, newsItemLimit, newsSubmitLimit, newsExcerptLimit, newsTipsExcerptLimit } from '../features/cards/contract.js';
@@ -54,6 +56,8 @@ async function harness(t, overrides = {}, { tips = false } = {}) {
 test('实际原生工具注册与模型schema只声明最多8条，不凑数且允许空结果', async t => {
   const ctx = new Context();
   t.after(() => ctx.fiber.dispose());
+  // DSH 0.3.0 起系统提示词要靠会话投影（会话投影又要会话数据）记下各段的准入。
+  await ctx.plugin(SessionDataPersisted); await ctx.plugin(SessionProjections);
   await ctx.plugin(SystemPrompt, { includeHarnessIdentity: false, includeRuntimeContext: false });
   await ctx.plugin(Tools); await ctx.plugin(NativeExecutor);
   const fiber = await ctx.plugin({ inject: ['tools'], apply: NewsTool.apply });

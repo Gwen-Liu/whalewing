@@ -1,4 +1,5 @@
 import { textParagraph } from './html.js';
+import { stripMarkdownLinks } from '../../../src/linear-scan.js';
 
 const decoders = new Map();
 const decoder = label => { if (!decoders.has(label)) decoders.set(label, new TextDecoder(label)); return decoders.get(label); };
@@ -134,7 +135,7 @@ export function textBook(text, fallbackTitle) {
 }
 
 const headingPattern = /^(#{1,6})[ \t]+(.+?)[ \t]*#*[ \t]*$/;
-export const plainTitle = markdown => markdown.replace(/!\[[^\]]*\]\([^)]*\)/g, '').replace(/\[([^\]]*)\]\([^)]*\)/g, '$1').replace(/\\(.)/g, '$1').replace(/[*_`~]/g, '').replace(/\s+/g, ' ').trim();
+export const plainTitle = markdown => stripMarkdownLinks(markdown).replace(/\\(.)/g, '$1').replace(/[*_`~]/g, '').replace(/\s+/g, ' ').trim();
 
 /** Markdown 按标题分章：取出现两次以上的最高一级标题；只出现一次的一级标题当作书名。 */
 export function splitMarkdown(markdown, fallbackTitle) {

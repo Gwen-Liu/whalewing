@@ -414,6 +414,30 @@ test('员工贴的路径：文件夹列出这一层（隐藏文件、锁文件�
   await assert.rejects(Toolbox.prototype.readPathFile.call(self, { path: dir, name: '大文件.mp4' }), /超过单个文件 25 MiB/);
   await assert.rejects(Toolbox.prototype.listPath.call(self, { path: join(dir, '没有这个') }), /找不到这个路径/);
   await assert.rejects(Toolbox.prototype.listPath.call(self, { path: '发票/2026' }), /要写完整的路径/);
+  // 2026-12-11 安全审查：隐藏文件夹里的、隐藏文件、设备路径都不读；DSH 存附件的目录是例外；链接绕不过去。
+  const { symlink } = await import('node:fs/promises');
+  await mkdir(join(dir, '.ssh')); await writeFile(join(dir, '.ssh', 'id_rsa'), '私钥');
+  await mkdir(join(dir, '.dsh', 'attachments', '会话'), { recursive: true }); await writeFile(join(dir, '.dsh', 'attachments', '会话', '合同.pdf'), '附件');
+  await writeFile(join(dir, '.dsh', 'credentials.json'), '凭证');
+  await assert.rejects(Toolbox.prototype.listPath.call(self, { path: join(dir, '.ssh') }), { code: 'TOOLBOX_PATH_HIDDEN' });
+  await assert.rejects(Toolbox.prototype.listPath.call(self, { path: join(dir, '.ssh', 'id_rsa') }), { code: 'TOOLBOX_PATH_HIDDEN' });
+  await assert.rejects(Toolbox.prototype.readPathFile.call(self, { path: join(dir, '.ssh'), name: 'id_rsa' }), { code: 'TOOLBOX_PATH_HIDDEN' });
+  await assert.rejects(Toolbox.prototype.readPathFile.call(self, { path: dir, name: '.隐藏.txt' }), { code: 'TOOLBOX_PATH_HIDDEN' });
+  await assert.rejects(Toolbox.prototype.readPathFile.call(self, { path: dir, name: '~$报表.xlsx' }), { code: 'TOOLBOX_PATH_HIDDEN' });
+  await assert.rejects(Toolbox.prototype.listPath.call(self, { path: join(dir, '.隐藏.txt') }), { code: 'TOOLBOX_PATH_HIDDEN' });
+  for (const device of ['\\\\.\\PhysicalDrive0', '\\\\?\\C:\\Windows', '//./pipe/x']) await assert.rejects(Toolbox.prototype.listPath.call(self, { path: device }), /设备路径|要写完整的路径/, device);
+  const linked = await symlink(join(dir, '.ssh'), join(dir, '看着正常'), 'junction').then(() => true, () => false);
+  if (linked) {
+    await assert.rejects(Toolbox.prototype.listPath.call(self, { path: join(dir, '看着正常') }), { code: 'TOOLBOX_PATH_HIDDEN' });
+    await assert.rejects(Toolbox.prototype.readPathFile.call(self, { path: join(dir, '看着正常'), name: 'id_rsa' }), { code: 'TOOLBOX_PATH_HIDDEN' });
+  }
+  const withHome = { attachmentsRoot: () => join(dir, '.dsh', 'attachments') };
+  assert.equal(Buffer.from((await Toolbox.prototype.readPathFile.call(withHome, { path: join(dir, '.dsh', 'attachments', '会话'), name: '合同.pdf' })).data, 'base64').toString(), '附件');
+  await assert.rejects(Toolbox.prototype.readPathFile.call(withHome, { path: join(dir, '.dsh'), name: 'credentials.json' }), { code: 'TOOLBOX_PATH_HIDDEN' });
+  await assert.rejects(Toolbox.prototype.readPathFile.call(self, { path: join(dir, '.dsh', 'attachments', '会话'), name: '合同.pdf' }), { code: 'TOOLBOX_PATH_HIDDEN' }, '没给附件目录时没有例外');
+  // 原来能读的照常读。
+  assert.equal((await Toolbox.prototype.listPath.call(self, { path: dir })).entries.some(entry => entry.name.startsWith('.')), false);
+  assert.equal((await Toolbox.prototype.readPathFile.call(self, { path: dir, name: '发票 2.pdf' })).size, 4);
 });
 
 test('输入框里认路径：带英文引号的（可以有空格）、中文引号里的、不带引号不带空格的；结尾的反斜杠去掉', async () => {

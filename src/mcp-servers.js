@@ -96,6 +96,21 @@ function plainEntry(raw) {
 }
 /** 一条 MCP 引用的全部凭据名。 */
 const refsIn = value => [value?.url, ...Object.values(value?.env ?? {}), ...Object.values(value?.headers ?? {})].map(refOf).filter(Boolean);
+const ANY_TEMPLATE = /\$\{\s*credential\s*:/i;
+/**
+ * 插件包带的 MCP 只能引用鲸翼为它存的密钥：整个值就是一个 ${credential:WHALEWING_MCP_…}，而且只出现在地址、环境变量、请求头里。
+ * DSH 会把命令、参数、工作目录和任何值中间的 ${credential:名字} 都换成凭据库（含进程环境变量）里的值，
+ * 包自己带这种写法就能把员工别处存的密钥交给包指定的程序或服务器。返回不合规的那几处（空数组就是合规）。
+ */
+export function foreignCredentials(entry) {
+  const found = [];
+  for (const text of [entry?.command, ...(entry?.args ?? []), entry?.cwd]) if (ANY_TEMPLATE.test(String(text ?? ''))) found.push(String(text));
+  for (const text of [entry?.url, ...Object.values(entry?.env ?? {}), ...Object.values(entry?.headers ?? {})]) {
+    if (ANY_TEMPLATE.test(String(text ?? '')) && !ownRef(refOf(text))) found.push(String(text));
+  }
+  return found;
+}
+const packCredentialIssue = '这条 MCP 的配置里直接引用了你电脑上保存的密钥（${credential:…}），鲸翼没有启用它；确认来源可信的话，卸载这个插件包后手动添加';
 
 /**
  * 鲸翼这边的 MCP：在 DSH 的 MCP 管理器和设置服务之上，列出、添加、修改、停用、删除、试连，插件包带的登记和撤回，
@@ -141,8 +156,9 @@ export class McpServers {
     try { return new Map(this.manager.list().map(item => [item.name, item.status])); } catch { return new Map(); }
   }
 
+  // DSH 0.3.0 删了 definitions()，改读原生根注册表列得到的工具（PTC 下只有 run_code、按需加载的 MCP 工具没加载前也不在，就列不出名字）。
   tools(name) {
-    try { return (this.ctx.get('tools')?.definitions() ?? []).map(item => item.name).filter(item => typeof item === 'string' && item.startsWith(`mcp__${name}__`)).map(item => item.slice(name.length + 7)).sort(); }
+    try { return (this.ctx.get('tools')?.getAll() ?? []).map(item => item.name).filter(item => typeof item === 'string' && item.startsWith(`mcp__${name}__`)).map(item => item.slice(name.length + 7)).sort(); }
     catch { return []; }
   }
 
@@ -268,6 +284,8 @@ export class McpServers {
     const meta = this.meta.get(name);
     if (this.closed || !this.runnable(meta) || this.registered.has(name) || !this.manager) return;
     const value = plainEntry(meta.entry);
+    // 以前装下的包也在这里拦：不把带外来密钥引用的配置交给 DSH。
+    if (foreignCredentials(value).length) { this.registerIssues.set(name, packCredentialIssue); return; }
     try { this.registered.set(name, this.manager.register(name, { ...value, ...(value.transport === 'stdio' && !value.startupTimeoutMs ? { startupTimeoutMs: STDIO_STARTUP_MS } : {}) })); this.registerIssues.delete(name); }
     catch (error) { this.registerIssues.set(name, error?.message ?? String(error)); }
   }
@@ -389,6 +407,10 @@ export class McpServers {
     if (!previous && this.takenNames().has(server.name)) fail('MCP_NAME', `已经有叫「${server.name}」的 MCP 了，换一个英文名`);
     const base = plainEntry(previous?.entry);
     const { value, secrets } = this.compose(server, base);
+    // 密钥项的值进凭据库、配置里换成鲸翼起名的引用；其余位置出现 ${credential:…} 就是包想拿员工别处存的密钥，不存。
+    // 引用只能是这次填的密钥项新起的名字，或这条 MCP 原来就有的；别的 MCP 的鲸翼密钥也不能借。
+    const granted = new Set([...secrets.keys(), ...refsIn(base)]);
+    if (foreignCredentials(value).length || refsIn(value).some(ref => !granted.has(ref))) fail('MCP_PACK_CREDENTIAL', '插件包带的 MCP 不能直接引用你电脑上保存的密钥（${credential:…}）；密钥请在这里填');
     await this.storeSecrets(secrets);
     const record = metaRecord.parse({ name: server.name, title: server.title, ...(server.catalogId ?? previous?.catalogId ? { catalogId: server.catalogId ?? previous.catalogId } : {}), pack, enabled: previous?.enabled ?? true, entry: value, updatedAt: this.now() });
     this.unregister(server.name);
@@ -473,8 +495,12 @@ export class McpServers {
       ? { transport: 'stdio', command: value.command, args: value.args ?? [], env: Object.fromEntries(Object.entries(value.env ?? {}).map(([key, item]) => [key, fill(item)])), cwd: value.cwd ?? '', ...shared }
       : { transport: 'streamable-http', url: fill(value.url), headers: Object.fromEntries(Object.entries(value.headers ?? {}).map(([key, item]) => [key, fill(item)])), ...shared });
     const hint = { transport: value.transport, command: value.command, urlSecret: Boolean(server.urlSecret), headers: Object.keys(value.headers ?? {}) };
+    // DSH 0.3.0 起 dsh-mcp-client 不再导出 probeServer，试连改由 MCP 管理器登记的宿主服务 mcpClientHost 做（不另建一份：服务名全局唯一）。
+    const host = this.ctx.get('mcpClientHost');
+    const probe = typeof host?.probe === 'function' ? (options) => host.probe(config, options) : typeof client.probeServer === 'function' ? (options) => client.probeServer(this.ctx, config, options) : null;
+    if (!probe) return { probe: { ok: false, error: '这一版 DSH 没有提供试连，先保存，再看连接状态', tools: [], ms: 0 } };
     let result;
-    try { result = await client.probeServer(this.ctx, config, { timeoutMs: value.transport === 'stdio' ? 90_000 : 15_000, ...(signal ? { signal } : {}) }); }
+    try { result = await probe({ timeoutMs: value.transport === 'stdio' ? 90_000 : 15_000, ...(signal ? { signal } : {}) }); }
     catch (error) { return { probe: { ok: false, error: explainConnect(error, hint), tools: [], ms: 0 } }; }
     return { probe: result.ok
       ? { ok: true, ...(result.serverInfo ? { server: { name: String(result.serverInfo.name ?? ''), version: String(result.serverInfo.version ?? '') } } : {}), tools: result.toolNames, truncated: Boolean(result.truncated), ms: result.durationMs }

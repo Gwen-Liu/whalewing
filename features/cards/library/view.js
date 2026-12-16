@@ -1,6 +1,7 @@
 import { fromMarkdown } from 'mdast-util-from-markdown';
 import { gfmFromMarkdown } from 'mdast-util-gfm';
 import { gfm } from 'micromark-extension-gfm';
+import { stripMarkdownLinks } from '../../../src/linear-scan.js';
 
 const plain = node => node.value ?? (node.children || []).map(plain).join('');
 export const bookImageName = /^img-\d{4}\.(?:jpg|png|gif|webp|bmp|avif|svg)$/;
@@ -34,7 +35,7 @@ export function bookView(markdown) {
 
 /** 章节开头的一段纯文字，用于首页卡片摘要。 */
 export function bookExcerpt(markdown, length = 160) {
-  const text = markdown.split('\n').filter(line => !/^\s*(?:#{1,6}\s|!\[|\||```|~~~|-{3,}\s*$)/.test(line)).join(' ')
-    .replace(/!\[[^\]]*\]\([^)]*\)/g, '').replace(/\[([^\]]*)\]\([^)]*\)/g, '$1').replace(/\\(.)/g, '$1').replace(/[*_`~]/g, '').replace(/\s+/g, ' ').trim();
+  const text = stripMarkdownLinks(markdown.split('\n').filter(line => !/^\s*(?:#{1,6}\s|!\[|\||```|~~~|-{3,}\s*$)/.test(line)).join(' '))
+    .replace(/\\(.)/g, '$1').replace(/[*_`~]/g, '').replace(/\s+/g, ' ').trim();
   return text.length > length ? `${text.slice(0, length)}…` : text;
 }

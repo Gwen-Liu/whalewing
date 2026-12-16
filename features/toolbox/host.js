@@ -38,7 +38,21 @@ const collator = new Intl.Collator('zh-Hans-CN', { numeric: true });
 function cleanPath(raw) {
   const value = String(raw).trim().replace(/^["“”']+|["“”']+$/g, '').trim();
   if (!path.isAbsolute(value)) fail('TOOLBOX_PATH_RELATIVE', '要写完整的路径（比如从文件夹地址栏复制的那种）');
+  // 设备路径（\\.\、\\?\ 开头：磁盘、管道这些）不是员工会贴的文件路径，碰都不碰。
+  if (/^[\\/]{2}[.?][\\/]/.test(value)) fail('TOOLBOX_PATH_KIND', '这种设备路径办公工坊不读，请贴普通的文件或文件夹路径');
   return path.resolve(value);
+}
+
+/**
+ * 办公工坊不读隐藏文件夹（名字以 . 开头）里的东西（2026-12-11 安全审查）：.ssh、.dsh、.aws、.git 这些放的是密钥、登录凭证和程序配置，
+ * 不是要处理的办公文件；这两个接口谁贴路径就读哪里，至少不让它够到这些地方。先解开快捷方式和链接再看，绕不过去。
+ * 例外是 DSH 存附件的目录（在 DSH 家目录 .dsh 里）：员工在对话里发给小鲸的附件要从那里读。
+ */
+async function refuseHidden(target, attachmentsRoot) {
+  const real = await realpath(target).catch(() => target);
+  const root = attachmentsRoot && await realpath(attachmentsRoot).catch(() => path.resolve(attachmentsRoot));
+  if (root && (real === root || real.toLowerCase().startsWith(root.toLowerCase() + path.sep))) return;
+  if (real.split(/[\\/]/).some(part => part.startsWith('.') && part !== '.' && part !== '..')) fail('TOOLBOX_PATH_HIDDEN', '隐藏文件夹（名字以 . 开头）里的文件办公工坊不读；要处理的话，先把文件复制到别的文件夹再贴路径');
 }
 
 /**
@@ -58,7 +72,8 @@ export default class Toolbox extends Service {
     ctx.inject(['tools', 'agents', 'sessionProjections', 'commands'], scope => this.attach(scope));
     // 和小鲸的对话里接到处理文件的活，转给办公工坊（只在小鲸的主会话里有这个工具）。
     // 员工在小鲸对话里发的附件，DSH 原样存在家目录的 attachments 下；转过来时只认这里的文件。
-    applyToolboxHandoff(ctx, this.broker, () => this.host.dshHome && path.join(this.host.dshHome, 'attachments'));
+    this.attachmentsRoot = () => this.host.dshHome && path.join(this.host.dshHome, 'attachments');
+    applyToolboxHandoff(ctx, this.broker, this.attachmentsRoot);
     ctx.effect(() => () => this.broker.close());
   }
 
@@ -200,6 +215,8 @@ export default class Toolbox extends Service {
     try {
       const target = cleanPath(contract.pathInput.parse(input).path);
       const info = await stat(target).catch(() => fail('TOOLBOX_PATH_MISSING', '找不到这个路径，看看是不是复制完整了'));
+      await refuseHidden(target, this.attachmentsRoot?.());
+      if (info.isFile() && skipName(path.basename(target))) fail('TOOLBOX_PATH_HIDDEN', '隐藏文件和系统文件办公工坊不读');
       if (info.isFile()) return { path: path.dirname(target), kind: 'file', entries: [{ name: path.basename(target), size: info.size, folder: false }], truncated: false };
       if (!info.isDirectory()) fail('TOOLBOX_PATH_KIND', '这个路径既不是文件也不是文件夹');
       const items = (await readdir(target, { withFileTypes: true })).filter(item => !skipName(item.name) && (item.isFile() || item.isDirectory()));
@@ -221,10 +238,13 @@ export default class Toolbox extends Service {
       const parsed = contract.pathFileInput.parse(input);
       const folder = cleanPath(parsed.path);
       if (parsed.name !== path.basename(parsed.name) || parsed.name === '.' || parsed.name === '..') fail('TOOLBOX_PATH_NAME', '文件名不对');
+      // listPath 不列的（隐藏文件、锁文件、系统文件），这里也不读。
+      if (skipName(parsed.name)) fail('TOOLBOX_PATH_HIDDEN', '隐藏文件和系统文件办公工坊不读');
       const file = path.join(folder, parsed.name);
       const info = await stat(file).catch(() => fail('TOOLBOX_PATH_MISSING', `找不到「${parsed.name}」，可能刚被挪走或删掉了`));
       if (!info.isFile()) fail('TOOLBOX_PATH_KIND', `「${parsed.name}」不是文件`);
       if (info.size > pathFileLimit) fail('TOOLBOX_PATH_SIZE', `「${parsed.name}」超过单个文件 25 MiB 的上限`);
+      await refuseHidden(file, this.attachmentsRoot?.());
       signal?.throwIfAborted?.();
       const bytes = await readFile(file);
       return { name: parsed.name, size: bytes.length, data: bytes.toString('base64') };

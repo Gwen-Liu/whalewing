@@ -83,6 +83,8 @@ export function describeFile(file) {
   if (file.seconds !== undefined) facts.push(`${Math.round(file.seconds)} 秒`);
   if (file.pasted) facts.push('员工粘贴的截图');
   if (file.folder) facts.push(`在 ${file.folder}`);
+  if (file.rows !== undefined) facts.push(`数据 ${file.rows} 行`);
+  if (file.headers?.length) facts.push(`表头：${file.headers.join('、')}`);
   const sheets = (file.sheets ?? []).map(sheet => `工作表「${sheet.name}」${sheet.rows !== undefined ? `，数据 ${sheet.rows} 行` : ''}${sheet.headers.length ? `，表头：${sheet.headers.join('、')}` : ''}`);
   return `- ${file.id} ${file.name}（${facts.join('，')}${sheets.length ? `；${sheets.join('；')}` : ''}）`;
 }

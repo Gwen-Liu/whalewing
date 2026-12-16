@@ -41,3 +41,13 @@ function canonicalDirectory(directory) {
   directories.set(directory, { value, at: now });
   return value;
 }
+
+/**
+ * 给临时建的 DSH 文件技能发现器用的上下文：只读本机目录。
+ * DSH 0.3.0 起发现器一建好就向宿主登记一个执行主机（execHosts）注册，没有对应的注销；
+ * 鲸翼每列一次技能、每换一个扩展技能目录都会新建发现器，直接给插件上下文会越积越多。
+ * 这些目录都在本机，用不着执行主机，所以只把日志和服务查询转过去，登记这一步不做。
+ */
+export function localSkillContext(ctx) {
+  return { get logger() { return ctx.logger; }, get: name => ctx.get?.(name), inject() {} };
+}

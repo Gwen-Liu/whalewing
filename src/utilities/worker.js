@@ -1,5 +1,5 @@
 /** 每个任务一个独占 Worker；宿主终止是取消与 60 秒 deadline 的唯一执行动作。 */
-import { LIMITS, validateFiles, decodeText, wordToExcel, excelToWord, excelSheets, extractMedia, transformText, convertSpreadsheet, smallTextTool, fileTool } from './core.js';
+import { LIMITS, validateFiles, decodeText, csvHeaders, wordToExcel, excelToWord, excelSheets, extractMedia, transformText, convertSpreadsheet, smallTextTool, fileTool } from './core.js';
 import { convertImages } from './image.js';
 import { pdfTask } from './pdf.js';
 import { officeTask } from './office-tasks.js';
@@ -14,6 +14,10 @@ export async function runUtility(request, progress) {
   if (['image', 'image-rotate', 'image-crop', 'image-stitch', 'image-watermark'].includes(tool)) return convertImages(files, { ...options, action: tool }, progress);
   if (['line-compare', 'text-case', 'timestamp', 'base64', 'url-codec', 'uuid'].includes(tool)) return smallTextTool(tool, text, options);
   if (['hash', 'zip'].includes(tool)) return fileTool(tool, files, options);
+  if (tool === 'csv-headers') {
+    validateFiles(files, 'text');
+    return csvHeaders(decodeText(new Uint8Array(await files[0].arrayBuffer())));
+  }
   if (tool === 'text') {
     if (files?.length) {
       validateFiles(files, 'text');

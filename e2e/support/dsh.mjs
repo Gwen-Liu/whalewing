@@ -52,7 +52,7 @@ function writeProfile(home, profile, extensions = []) {
   fs.writeFileSync(path.join(root, 'pnpm-workspace.yaml'), 'packages:\n  - .\n\nnodeLinker: hoisted\nautoInstallPeers: false\n');
 }
 
-/** 关掉统计上报和自动起标题（会调用模型），知识库和文档目录指到临时目录，跳过欢迎提示。 */
+/** 关掉统计上报和自动起标题（会调用模型），知识库和文档目录指到临时目录，跳过欢迎提示和登录引导。 */
 const patchYaml = ({ vault, documents }) => [
   '- id: session-telemetry-otel\n  disabled: true',
   '- id: product-analytics\n  disabled: true',
@@ -61,6 +61,8 @@ const patchYaml = ({ vault, documents }) => [
   `- id: whalewing\n  config:\n    vaultRoot: ${slash(vault)}`,
   `- id: workspace-controller\n  config:\n    documentsDirectory: ${slash(documents)}`,
   '- id: ui-settings-general\n  config:\n    welcomeNoticeVersion: 2026-09-28.1',
+  // DSH 0.3.0 起没登录模型时弹“开始使用”登录引导并把整页设成不可点；功能测试不用模型，用 DSH 自己的开关关掉。
+  '- id: ui-settings-models\n  config:\n    credentialOnboarding: false',
 ].join('\n') + '\n';
 
 /** 临时 DSH 的环境变量：去掉本机的各种 Key、Token 和密钥（例如 WHALEWING_AA_API_KEY、DEEPSEEK_API_KEY），测试里不可能误用真凭据花钱。 */
@@ -80,6 +82,7 @@ function killTree(child) {
 
 /**
  * 启动临时 DSH，等到它打印出带口令的访问地址。
+ * patch 是另外要加的 DSH 配置（YAML 文本），比如接假模型（fake-model.mjs）。
  * seed(root) 在启动前调用，用来往临时知识库、文档目录里放这次测试要的数据。
  */
 export async function startDsh(options = {}) {
@@ -92,13 +95,13 @@ export async function startDsh(options = {}) {
   }
 }
 
-async function launch(root, { profile = 'e2e', seed, timeout = 90_000, port: fixedPort, extensions = [] }) {
+async function launch(root, { profile = 'e2e', seed, timeout = 90_000, port: fixedPort, extensions = [], patch: extraPatch = '' }) {
   // agents：DSH 和别的 AI 工具共读的技能目录（~/.agents）换成临时的，不读本机真实的那份。
   const dirs = { root, home: path.join(root, 'home'), vault: path.join(root, 'vault'), documents: path.join(root, 'documents'), agents: path.join(root, 'agents') };
   for (const dir of [dirs.home, dirs.vault, dirs.documents, dirs.agents]) fs.mkdirSync(dir, { recursive: true });
   writeProfile(dirs.home, profile, extensions);
   const patch = path.join(root, 'e2e.patch.yml');
-  fs.writeFileSync(patch, patchYaml(dirs));
+  fs.writeFileSync(patch, patchYaml(dirs) + extraPatch);
   await seed?.(dirs);
   const port = fixedPort ?? await freePort();
   const logPath = path.join(root, 'host.log'), log = fs.createWriteStream(logPath);

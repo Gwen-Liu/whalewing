@@ -25,6 +25,8 @@ export function fileMetaSchema(z) {
     width: z.number().int().min(0).max(100000).optional(), height: z.number().int().min(0).max(100000).optional(),
     seconds: z.number().min(0).max(360000).optional(),
     sheets: z.array(z.strictObject({ name: text.max(64), rows: z.number().int().min(0).max(10_000_000).optional(), headers: z.array(text.max(limits.header)).max(limits.headers) })).max(limits.sheets).optional(),
+    // CSV 没有工作表，表头和数据行数直接写在文件上。
+    rows: z.number().int().min(0).max(10_000_000).optional(), headers: z.array(text.max(limits.header)).max(limits.headers).optional(),
     folder: text.max(1000).optional(), pasted: z.boolean().optional(),
   });
 }

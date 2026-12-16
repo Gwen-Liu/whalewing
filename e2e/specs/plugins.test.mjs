@@ -49,9 +49,19 @@ test('上传插件包：预览里看技能和 MCP、填密钥再装；装好后�
       const preview = drawer(page).filter({ has: page.locator('header h2', { hasText: 'echo-pack' }) });
       await preview.waitFor();
       const text = await textOf(preview);
-      for (const part of ['echo-notes', '上传（echo-pack.zip）', '回声口令', '会在你的电脑上运行这条命令']) assert.ok(text.includes(part), `预览里有“${part}”`);
+      for (const part of ['echo-notes', '上传（echo-pack.zip）', '会在你的电脑上运行这条命令', '还设了 1 个环境变量']) assert.ok(text.includes(part), `预览里有“${part}”`);
       assert.ok(!text.includes('命令（') && !text.includes('个命令'), '包里给 Claude 用的命令 DSH 用不上，不写（用户定：用不了的就不写）');
-      assert.equal(await preview.locator('input[type=checkbox]').isChecked(), true, '自己上传的本机程序默认勾上，只提醒');
+      // 2026-12-11 安全审查：上传的包也可能是别人发来的，本机程序默认不勾；完整配置（参数、环境变量）点开能看全。
+      assert.equal(await preview.locator('input[type=checkbox]').isChecked(), false, '上传的本机程序默认不勾，员工看过再勾');
+      const config = preview.locator('details.ww-kit-config');
+      assert.match(await config.locator('summary').innerText(), /完整配置（3 项）/);
+      await config.locator('summary').click();
+      const rows = await config.locator('dl').innerText();
+      for (const part of ['命令', '参数 1', 'echo.mjs', '环境变量 TOKEN', '${user_config.token}']) assert.ok(rows.includes(part), `完整配置里有“${part}”`);
+      const box = await config.locator('dl').boundingBox(), frame = await preview.boundingBox();
+      assert.ok(box.x >= frame.x && box.x + box.width <= frame.x + frame.width + 1, '完整配置不撑出抽屉');
+      await preview.locator('input[type=checkbox]').check();
+      assert.ok((await textOf(preview)).includes('回声口令'), '勾上以后才出要填的项');
       await preview.getByRole('button', { name: '安装' }).click();
       await preview.getByRole('alert').filter({ hasText: '还没填：回声口令' }).waitFor();
       await preview.locator('input[type=password]').fill('SECRET-PACK-42');
@@ -113,6 +123,7 @@ test('插件包原地更新：再传新版，预览写“更新到这一版”�
       await openPlugins(page);
       const upload = async file => { await kit(page).locator('input[aria-label="上传插件包"]').setInputFiles(file); const preview = drawer(page).filter({ has: page.locator('header h2', { hasText: 'echo-pack' }) }).filter({ has: page.locator('footer') }); await preview.locator('footer .ww-primary').waitFor(); return preview; };
       let preview = await upload(v1);
+      await preview.locator('input[type=checkbox]').check();
       await preview.locator('input[type=password]').fill('SECRET-PACK-UPDATE');
       await preview.getByRole('button', { name: '安装' }).click();
       await toast(page, '已装好「echo-pack」', 'success').waitFor({ timeout: 60_000 });

@@ -48,7 +48,8 @@ export function fakeDsh({ base = {}, user = {}, statics = [], credentialValues =
     async readRecord(key) { return recordMap.get(key); },
     async deleteRecord(key) { recordMap.delete(key); },
   };
-  const tools = { definitions: () => manager.list().filter(item => item.status.state === 'connected').flatMap(item => ['read', 'search'].map(tool => ({ name: `mcp__${item.name}__${tool}` }))) };
+  // DSH 0.3.0 起列工具用根注册表的 getAll()（definitions() 已删）。
+  const tools = { getAll: () => manager.list().filter(item => item.status.state === 'connected').flatMap(item => ['read', 'search'].map(tool => ({ name: `mcp__${item.name}__${tool}` }))) };
   const loader = { *entries() { for (const item of statics) yield { options: { name: '@deepseek-ai/dsh-mcp-client', id: `mcp-${item.serverName}`, config: item } }; } };
   const configEditor = { entries: () => [{ options: { name: MCP_MANAGER, id: 'mcp-manager' } }] };
   const services = { settings, mcpManager: manager, credentials, tools, loader, configEditor };

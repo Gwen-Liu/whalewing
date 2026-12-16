@@ -3,12 +3,14 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { Context } from '@deepseek-ai/cordis';
 import LlmRuntime, { LlmAdapter, createUserMessage } from '@deepseek-ai/dsh-llm';
-import SessionStore from '@deepseek-ai/dsh-session';
+import SessionStore from '@deepseek-ai/dsh-session-store';
+import SessionDataPersisted from '@deepseek-ai/dsh-session-data-persisted';
+import LocalFileSystem from '@deepseek-ai/dsh-fs-local';
 import SessionProjections from '@deepseek-ai/dsh-session-projection';
 import CommandRuntime from '@deepseek-ai/dsh-commands';
 import SystemPrompt from '@deepseek-ai/dsh-system-prompt';
 import ToolRuntime, { defineTool } from '@deepseek-ai/dsh-tools';
-import * as NativeExecutor from '@deepseek-ai/dsh-tool-executor-native';
+import * as NativeExecutor from '@deepseek-ai/dsh-tool-registry-native';
 import AgentRegistry from '@deepseek-ai/dsh-agent';
 import AgentLoop from '@deepseek-ai/dsh-agent-loop';
 import * as JsonlModule from '@deepseek-ai/dsh-session-persistence-jsonl';
@@ -74,7 +76,7 @@ async function harness(t, persistence = true, expertConfig = {}, beforeMount = n
   ctx.provide('skills', { async list() { return []; }, async get(name) { return { name, description: '测试基础技能', content: '测试正文' }; } });
   await ctx.plugin(DefaultModel, { provider: 'fixture', model: 'fixture' });
   ctx.agentDefaultModel.saveSelection = () => { throw new Error('禁止写全局默认'); };
-  for (const plugin of [LlmRuntime, SessionStore, SessionProjections, CommandRuntime]) await ctx.plugin(plugin);
+  for (const plugin of [LlmRuntime, SessionStore, SessionDataPersisted, SessionProjections, CommandRuntime]) await ctx.plugin(plugin);
   await ctx.plugin(SystemPrompt, { includeHarnessIdentity: false, includeRuntimeContext: false });
   // DSH 0.2.2 起工具注册表和执行器分开，原生函数调用要单独挂执行器。
   for (const plugin of [ToolRuntime, NativeExecutor, AgentRegistry]) await ctx.plugin(plugin);
@@ -86,13 +88,14 @@ async function harness(t, persistence = true, expertConfig = {}, beforeMount = n
   else ctx.provide('workspaceRegistry', { list: () => [] });
   ctx.provide('attachments', { imageLimits: { maxImageBytes: 1024, maxImagesPerMessage: 1, maxMessageImageBytes: 1024, maxImagePixels: 1024, maxImageDimension: 1024, mediaTypes: ['image/png'] } });
   ctx.provide('fileUploads', { registerAgentResolver() { return () => {}; } });
-  ctx.provide('fs', {}); ctx.provide('remoteAccess', { allows: () => true });
+  // DSH 0.3.0 起建会话前要用文件服务把工作目录规范成真实路径，挂真实的本机文件服务。
+  await ctx.plugin(LocalFileSystem); ctx.provide('remoteAccess', { allows: () => true });
   await ctx.plugin(Loader, { baseUrl: import.meta.url });
   await ctx.plugin(Presets, { default: 'standard' });
   await ctx.agentPresets.register({ id: 'standard', plugins: [] });
   // DSH 0.2.2 起会话控制器要读 Gateway 暂存的转发事件。
   await ctx.plugin(Gateway);
-  await ctx.plugin(Controller, { nativeOpen: false });
+  await ctx.plugin(Controller);
   const adapter = new Adapter();
   ctx.llm.registerAdapter(['fixture'], adapter);
   const saved = new Map();
@@ -143,7 +146,8 @@ test('正式命令选择、非法输入、清除与持久化回读', async t => 
   }
   const status = await h.run({ action: 'status' });
   assert.equal(JSON.parse(status.result.text).expertId, 'development');
-  const restored = h.ctx.sessions.create('restored', { seed: h.saved.get('parent') });
+  // DSH 0.3.0 起建会话分两步：sessionData 建数据（带种子事件），会话存储 prepare 成会话。
+  const restored = h.ctx.sessions.prepare(await h.ctx.sessionData.create('restored', undefined, { seed: h.saved.get('parent') }), { mode: 'create' });
   assert.equal(h.ctx.sessionProjections.stateOf(restored, 'whalewingExpert').view.expertId, 'development');
   h.failFlush();
   assert.match((await h.run({ action: 'status' })).result.text, /persistence failure/);
@@ -513,13 +517,15 @@ test('内置迁移持久失败阻止启动就绪，重试不重复递增已恢�
 test('目录不广播固定默认模型缺失，实际提供者与模型错误仍保留', async t => {
   const h = await harness(t);
   const api = h.ctx.whalewingExperts;
-  h.ctx.sessionController.modelCatalog = async () => ({ groups: [{ id: 'other', name: '其它提供者', models: [{ id: 'available', name: '现有模型' }] }], failures: [] });
+  // DSH 0.3.0 起模型目录在设置控制器的 modelController 上。
+  const models = { catalog: async () => ({ groups: [{ id: 'other', name: '其它提供者', models: [{ id: 'available', name: '现有模型' }] }], failures: [] }) };
+  h.ctx.provide('modelController', models);
   assert.deepEqual((await api.manage({ action: 'catalog' })).issues, []);
   const created = (await api.manage({ action: 'save', expectedRevision: 0, expert: { ...draft(), model: { provider: 'other', model: 'available' } } })).expert;
   assert.equal((await api.manage({ action: 'save', expectedRevision: 0, expert: draft() })).expert.model, null);
   await assert.rejects(api.manage({ action: 'save', id: created.id, expectedRevision: 1, expert: { ...fieldsOf(created), model: { provider: 'other', model: 'missing' } } }), { code: 'MODEL_UNAVAILABLE' });
   assert.deepEqual(api.get(created.id), created);
-  h.ctx.sessionController.modelCatalog = async () => ({ groups: [], failures: [{ message: '实际模型提供者连接失败' }] });
+  models.catalog = async () => ({ groups: [], failures: [{ message: '实际模型提供者连接失败' }] });
   h.ctx.provide('mcpResources', { catalog: () => [{ name: 'offline', connected: false, tools: [] }] });
   assert.deepEqual((await api.manage({ action: 'catalog' })).issues, ['实际模型提供者连接失败', 'MCP 连接 offline 尚未连接']);
 });
@@ -599,21 +605,28 @@ test('MCP 按正式归属限制实际请求工具，切换和继承不泄漏', a
   await turn(h.ctx, child);
   assert.ok(!h.adapter.requests.at(-1).tools.some(tool => tool.name === 'mcp__other_read'));
   await h.run({ expertId: null });
-  assert.ok(h.ctx.tools.schemas(h.agent).some(tool => tool.name === 'mcp__other_read'));
+  assert.ok(h.ctx.tools.getAll(h.agent).some(tool => tool.name === 'mcp__other_read'));
   await h.run({ expertId: created.id });
   await turn(h.ctx, h.agent);
   assert.ok(!h.adapter.requests.at(-1).tools.some(tool => tool.name === 'mcp__other_read'));
 });
 
-test('同层 MCP 遮蔽拒绝模型请求，缺服务不阻断普通专家', async t => {
+// DSH 0.3.0 起 restrict 藏不住会话自己这一层注册的工具，也不再给出某一步实际组装的工具；
+// 按“跟上 DSH 为先”（2026-12-16 用户定）不再整轮拦下，这一轮照常发，模型真去调用时守卫拒绝。
+const callTool = (h, name, args = {}) => h.ctx.tools.execute({ calls: [{ id: `call-${name}`, name, arguments: JSON.stringify(args) }], agent: h.agent, signal: new AbortController().signal }).then(batch => batch.results[0].result);
+test('同层未绑定的 MCP 工具：回合照常，调用被守卫拒绝；缺服务不阻断普通专家', async t => {
   const h = await harness(t);
   await h.run({ expertId: 'development' });
   await turn(h.ctx, h.agent);
   assert.equal(h.adapter.requests.length, 1);
   h.ctx.provide('mcpResources', { catalog: () => [{ name: 'same-layer', connected: true, tools: ['mcp__local'] }] });
-  h.agent.ctx.tools.register(defineContentToolFixture({ name: 'mcp__local', description: '本层 MCP', parameters: {}, async execute() { return [{ type: 'text', text: 'ok' }]; } }));
+  let calls = 0;
+  h.agent.ctx.tools.register(defineContentToolFixture({ name: 'mcp__local', description: '本层 MCP', parameters: {}, async execute() { calls++; return [{ type: 'text', text: 'ok' }]; } }));
   await turn(h.ctx, h.agent);
-  assert.equal(h.adapter.requests.length, 1);
+  assert.equal(h.adapter.requests.length, 2);
+  const result = await callTool(h, 'mcp__local');
+  assert.equal(calls, 0);
+  assert.match(JSON.stringify(result), /未绑定此 MCP 连接/);
 });
 
 test('头像完整解码、持久失败和取消保留原配置', async t => {
@@ -674,7 +687,7 @@ test('MCP 资源守卫按 server 判断、断线阻断并在卸载时清理', as
   await execute('other'); assert.equal(calls, 2);
 });
 
-test('绑定技能缺失时照常对话，未证明归属的新 MCP 工具仍阻断回合', async t => {
+test('绑定技能缺失时照常对话，未证明归属的新 MCP 工具调用被拒', async t => {
   const h = await harness(t);
   await h.run({ expertId: 'development' });
   h.ctx.skills.get = async () => undefined;
@@ -683,10 +696,11 @@ test('绑定技能缺失时照常对话，未证明归属的新 MCP 工具仍阻
   const unknown = h.agent.ctx.tools.register(defineContentToolFixture({ name: 'mcp__unknown', description: '无归属证明', parameters: {}, async execute() { throw new Error('不应执行'); } }));
   h.ctx.skills.get = async name => ({ name, description: '恢复技能' });
   await turn(h.ctx, h.agent);
-  assert.equal(h.adapter.requests.length, 1);
+  assert.equal(h.adapter.requests.length, 2);
+  assert.match(JSON.stringify(await callTool(h, 'mcp__unknown')), /未绑定此 MCP 连接/);
   unknown();
   await turn(h.ctx, h.agent);
-  assert.equal(h.adapter.requests.length, 2);
+  assert.equal(h.adapter.requests.length, 3);
 });
 
 test('固定新建身份在回执丢失与并发重试时只保存一份，冲突不覆盖', async t => {

@@ -2,6 +2,8 @@
  * 办公工坊页面替小鲸执行功能项（2026-11-12 改版）：把小鲸写的功能项编号和 options 换成 Worker 请求，
  * 在这台电脑上处理；音频解码和视频截图要用页面主线程的能力，先在这里准备。只在员工要求时读文件内容。
  */
+import { sheetByOrder } from './result-outline.js';
+import { headerOnly } from './read-gate.js';
 import { decodeAudio, captureFrames } from './media-prep.js';
 import { modelFunctions } from './model-specs.js';
 import { officePdf, officeImagesRequest, officeUpgrade } from './office-items.js';
@@ -82,6 +84,15 @@ export function createExecutor({ workerSource, platform = globalThis, prepareAud
     return result.tables ?? [];
   }
 
+  /** CSV 的表头和数据行数；第一行看着就是数据的，data 为真。 */
+  const csvHeaders = file => worker({ tool: 'csv-headers', files: [file], options: {} });
+
+  /** 小鲸写的是“第 2 张工作表”时换成真名字（result-outline.js）；写的是名字就原样用，不多读一遍文件。 */
+  async function sheetNamed(file, value) {
+    if (!/^第\s*\d+\s*张/.test(String(value).trim())) return value;
+    return sheetByOrder(value, (await worker({ tool: 'excel-sheets', files: [file], options: {} })).sheets ?? []);
+  }
+
   async function run(id, files, options = {}, text, ids = []) {
     const spec = modelFunctions[id];
     if (!spec) throw new Error(`没有「${id}」这个功能项`);
@@ -97,12 +108,15 @@ export function createExecutor({ workerSource, platform = globalThis, prepareAud
     if (id === 'office-images') return worker(await officeImagesRequest(services, files[0], workerOptions('pdf-images', options)));
     if (id === 'office-upgrade') return officeUpgrade(services, files);
     const prepared = workerOptions(id, options);
+    if (prepared.sheetName) prepared.sheetName = await sheetNamed(files[0], prepared.sheetName);
     if (id === 'excel-join') {
       const tables = await headers(files);
       const table = (ref, role) => {
         const index = ids.indexOf(ref?.file);
         const own = tables.filter(item => item.id.startsWith(`${index < 0 ? 0 : index}/`));
-        const found = ref?.sheet ? own.find(item => item.label === ref.sheet || item.label.endsWith(` · ${ref.sheet}`)) : own[0];
+        // 工作表名没告诉过小鲸时，它写“第 2 张工作表”。
+        const named = own.find(item => item.label === ref?.sheet || item.label.endsWith(` · ${ref?.sheet}`));
+        const found = ref?.sheet ? named ?? own.find(item => item.label === sheetByOrder(ref.sheet, own.map(table => table.label))) : own[0];
         if (!found) throw new Error(`${role}找不到：${ref?.file ?? ''} ${ref?.sheet ?? ''}`.trim());
         return found.id;
       };
@@ -115,8 +129,16 @@ export function createExecutor({ workerSource, platform = globalThis, prepareAud
 
   /** 员工要求小鲸看内容时才调用：表格按行、PDF 按页、其余按行，最多两万字。 */
   async function read(file, type, { sheet, rows } = {}) {
+    if (headerOnly(rows)) {
+      if (type === 'csv') { const { headers: names, rows: count } = await csvHeaders(file); return { ...clip([`共 ${count} 行，只看了表头`, names.join('\t')]), truncated: false }; }
+      const tables = await headers([file]), name = sheet ? sheetByOrder(sheet, tables.map(table => table.label)) : tables[0]?.label;
+      const table = tables.find(item => item.label === name);
+      if (!table) throw new Error('找不到这张工作表');
+      // 员工只答应了看表头：工作表名照小鲸自己写的说，不把没告诉过它的名字带出去。
+      return { ...clip([`${sheet ? `工作表「${sheet}」` : '第一张工作表'}共 ${table.rows} 行，只看了表头`, table.headers.join('\t')]), truncated: false };
+    }
     if (type === 'xlsx') {
-      const sheetName = sheet || (await worker({ tool: 'excel-sheets', files: [file], options: {} })).sheets?.[0];
+      const sheetName = sheet ? await sheetNamed(file, sheet) : (await worker({ tool: 'excel-sheets', files: [file], options: {} })).sheets?.[0];
       const json = await worker({ tool: 'excel-json', files: [file], options: { sheetName } });
       const records = JSON.parse(textOf(json.files[0].bytes));
       const columns = records.length ? Object.keys(records[0]) : [];
@@ -137,5 +159,5 @@ export function createExecutor({ workerSource, platform = globalThis, prepareAud
     return { ...result, truncated: result.truncated || to < lines.length };
   }
 
-  return { run, headers, read };
+  return { run, headers, csvHeaders, read };
 }
