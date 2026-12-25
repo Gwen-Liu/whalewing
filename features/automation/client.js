@@ -162,7 +162,7 @@ export function createView(kit) {
       const runText = item => [short(item.scheduledAt), t('runStatus_' + item.status), item.late && t('runLate', { time: short(item.deliveredAt) })].filter(Boolean).join(' · ');
       const dotKind = run => !run ? 'idle' : run.status === 'completed' ? 'ok' : ['error', 'interrupted', 'incomplete'].includes(run.status) ? 'err' : ['waiting', 'running', 'skipped'].includes(run.status) ? 'warn' : 'idle';
       const statusDot = run => { const kind = dotKind(run); return h('span', { className: `ww-dot ww-dot-${kind}`, 'aria-hidden': true }, kind === 'ok' ? '✓' : kind === 'err' ? '×' : kind === 'warn' ? '!' : ''); };
-      const preview = draft => { try { const rule = taskTiming(draft), next = nextRuns(rule, Date.now(), 3); return [describeSchedule(rule), next.length > 0 && `之后三次：${next.map(short).join('、')}`].filter(Boolean).join(' · '); } catch { return ''; } };
+      const preview = draft => { try { const rule = taskTiming(draft), next = nextRuns(rule, Date.now(), 3); return [describeSchedule(rule), next.length > 0 && `之后三次：${next.map(short).join('、')}`].filter(Boolean).join(' · '); } catch { /* 草稿输入未完整时不展示预览 */ return ''; } };
       const upcoming = allTasks.filter(task => task.status === 'active' && task.scheduledAt).sort((a, b) => Date.parse(a.scheduledAt) - Date.parse(b.scheduledAt))[0];
       const failed = allTasks.filter(task => dotKind(api.lastRun(task)) === 'err').length;
       const summary = [`${allTasks.length} 个任务`, upcoming && `下一次 ${short(upcoming.scheduledAt)} ${upcoming.title || ''}`.trim(), failed > 0 && `${failed} 个上次没完成`].filter(Boolean).join(' · ');

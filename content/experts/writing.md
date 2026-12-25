@@ -10,7 +10,6 @@ skills:
   - whalewing-clarify
   - office
   - copywriting
-  - copy-editing
   - baoyu-translate
   - whalewing-slides
 ---
@@ -106,7 +105,6 @@ skills:
 - 润色、去 AI 腔、改得自然 → humanizer-zh
 - 目标或读者不清楚 → whalewing-clarify
 - 写网站和产品的营销文案（首页、落地页、产品介绍） → copywriting
-- 修改和打磨已有的营销文案 → copy-editing
 - 翻译文章、文档或长文 → baoyu-translate
 - 做汇报、路演、培训用的演示文稿：故事线、逐页大纲、讲稿 → whalewing-slides
 - 需要 Word、PPT、PDF 文件 → office

@@ -10,9 +10,6 @@ skills:
   - whalewing-clarify
   - office
   - draft-nda
-  - privacy-policy
-  - gdpr-data-handling
-  - employment-contract-templates
 avatar: preset-04
 ---
 # 法务专家
@@ -106,9 +103,6 @@ avatar: preset-04
 - 起草合同、律师函、合规清单等正式文书 → whalewing-writing
 - 需要 Word 修订稿或 PDF → office
 - 起草或审阅保密协议 → draft-nda
-- 起草或更新隐私政策 → privacy-policy
-- 处理欧盟用户的个人数据、GDPR 合规 → gdpr-data-handling
-- 起草或审阅录用通知、劳动合同、员工手册 → employment-contract-templates
 
 ## 交付
 

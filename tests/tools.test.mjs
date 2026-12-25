@@ -14,13 +14,15 @@ import { SkillLibrary } from '../src/skills.js';
 import { seedBundledSkills } from './skill-seed.mjs';
 import { renderReminderFraming } from '@deepseek-ai/dsh-schedule';
 import { builtInTask } from '../features/automation/automation.js';
+import { teardown } from './teardown.mjs';
 
 // 随包技能 = 鲸翼自写的 whalewing-* 加上来源清单里收录的开源技能。
 const bundledSkills = [...['whalewing-check', 'whalewing-clarify', 'whalewing-code-review', 'whalewing-coding', 'whalewing-data-analysis', 'whalewing-debugging', 'whalewing-frontend-design', 'whalewing-knowledge', 'whalewing-news', 'whalewing-plugin-management', 'whalewing-research', 'whalewing-skill-evolution', 'whalewing-slides', 'whalewing-toolbox', 'whalewing-ui-review', 'whalewing-visual', 'whalewing-web-testing', 'whalewing-writing'], ...JSON.parse(await fs.readFile(new URL('../scripts/skill-sources.json', import.meta.url), 'utf8')).map(item => item.name)].sort();
 
 async function setup(t) {
   const directory = await fs.mkdtemp(path.join(os.tmpdir(), 'whalewing-tools-'));
-  t.after(() => fs.rm(directory, { force: true, recursive: true }));
+  const defer = teardown(t);
+  defer(() => fs.rm(directory, { force: true, recursive: true }));
   const vault = new Vault(path.join(directory, 'vault'));
   await vault.initialize();
   await seedBundledSkills(path.join(directory, 'skills'));
@@ -28,12 +30,12 @@ async function setup(t) {
   const lifecycle = new AbortController();
   const ctx = { logger: { warn() {} }, inject() {}, get: () => undefined, on() { return () => {}; } };
   const provider = new WhalewingSkillProvider(ctx, { signal: lifecycle.signal, invalidate() {} }, library, allSkills);
-  t.after(() => provider.dispose());
-  return { vault, library, provider, ctx, lifecycle };
+  defer(() => provider.dispose());
+  return { vault, library, provider, ctx, lifecycle, defer };
 }
 
 test('真实宿主defineTool接受全部schema，原生审批拒绝不会执行数据动作', async t => {
-  const { vault, library, ctx, lifecycle } = await setup(t);
+  const { vault, library, ctx, lifecycle, defer } = await setup(t);
   const tools = new Map();
   const cleanups = [];
   const calls = [];
@@ -51,7 +53,7 @@ test('真实宿主defineTool接受全部schema，原生审批拒绝不会执行�
   });
   ctx.whalewingCards = { executeNews: ctx.whalewing.executeNews };
   expertTool(ctx); newsTool(ctx); knowledgeTool(ctx); skillTool(ctx);
-  t.after(async () => { for (const cleanup of cleanups) await cleanup(); });
+  defer(async () => { for (const cleanup of cleanups) await cleanup(); });
   assert.deepEqual([...tools.keys()], ['whalewing_experts', 'whalewing_news', 'whalewing_knowledge', 'whalewing_skill']);
   const exec = { signal: new AbortController().signal, agent: { session: { id: 'fixture' } }, callId: 'fixture-call' };
   // 只读的动作不审批（2026-11-08 用户定）；写入、删除、恢复、提交覆盖每次都要批。

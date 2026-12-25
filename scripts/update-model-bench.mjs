@@ -3,6 +3,7 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 import { unzipSync, strFromU8 } from 'fflate';
 import { modelWorldVendorIds } from '../src/model-world-roster.js';
 import { worldNameKey } from '../src/model-world-index.js';
+import { beijingDate } from '../src/beijing-date.js';
 
 /**
  * 从 Epoch AI Benchmarking Hub 的公开数据包生成分项评测成绩 src/model-world-bench-data.js。
@@ -88,11 +89,11 @@ export function collectEpochScores(files) {
 }
 
 if (process.argv[1] && pathToFileURL(process.argv[1]).href === import.meta.url) {
-  const response = await fetch(endpoint);
+  const response = await fetch(endpoint, { signal: AbortSignal.timeout(60_000) });
   if (!response.ok) throw new Error(`Epoch AI 返回 ${response.status}`);
   const archive = unzipSync(new Uint8Array(await response.arrayBuffer()), { filter: file => Object.values(epochLeagues).some(config => config.file === file.name) });
   const entries = collectEpochScores(Object.fromEntries(Object.entries(archive).map(([name, bytes]) => [name, strFromU8(bytes)])));
-  const asOf = new Date().toISOString().slice(0, 10);
+  const asOf = beijingDate();
   const lines = entries.map(entry => `  [${JSON.stringify(entry.vendorId)}, ${JSON.stringify(entry.key)}, ${JSON.stringify(entry.values)}],`);
   await writeFile(target, `// 生成来源：scripts/update-model-bench.mjs（Epoch AI Benchmarking Hub，CC BY 4.0）；请重新运行脚本更新，不要手改。\n`
     + `export const worldBenchAsOf = ${JSON.stringify(asOf)};\n`

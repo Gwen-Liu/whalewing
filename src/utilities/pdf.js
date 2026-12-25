@@ -66,7 +66,6 @@ async function pdfResult(bytes, name, summary) {
   pageSelection('', readback.getPageCount());
   return result;
 }
-const b64 = bytes => { let out = ''; for (let i = 0; i < bytes.length; i += 16384) out += String.fromCharCode(...bytes.subarray(i, i + 16384)); return btoa(out); };
 export function pageSelection(value, total) {
   if (!Number.isSafeInteger(total) || total < 1 || total > 200) throw new Error('PDF 页数应为 1–200');
   if (!value || value.trim() === '') return Array.from({ length: total }, (_, i) => i);

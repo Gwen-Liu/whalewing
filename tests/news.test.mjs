@@ -118,7 +118,7 @@ test('RSS先过滤时间再限制，Atom链接/正文解析，拒绝DTD/坏XML',
   const result = parseNewsFeed(atom, source, window, window.cutoff);
   assert.equal(result[0].excerpt, '研究摘要'); assert.equal(result[0].eventTime, null);
   assert.throws(() => parseNewsFeed('<!DOCTYPE rss><rss/>', source, window, window.cutoff), { code: 'NEWS_FEED' });
-  assert.throws(() => parseNewsFeed('<rss><item></rss>', source, window, window.cutoff));
+  assert.throws(() => parseNewsFeed('<rss><item></rss>', source, window, window.cutoff), /unexpected close tag|unclosed/i);
   assert.throws(() => parseNewsFeed('<html/>', source, window, window.cutoff), { code: 'NEWS_FEED' });
 });
 
@@ -162,10 +162,10 @@ test('跨会话、伪造来源、重复事件、过量提交及模型配置写�
   await assert.rejects(h.run({ action: 'submit', receipt: c.receipt, items: [selection(c.candidates, { sourceIds: ['invented'] })] }), { code: 'NEWS_SOURCE' });
   await assert.rejects(h.run({ action: 'submit', receipt: c.receipt, items: Array.from({ length: 9 }, (_, i) => selection(c.candidates, { title: `厂商发布新模型「Model-${i}」`, eventKey: `主体发布新模型版本${i}` })) }), { code: 'NEWS_TOO_MANY' }, '每期最多 8 条');
   await assert.rejects(h.run({ action: 'submit', receipt: c.receipt, items: [selection(c.candidates), selection(c.candidates)] }), { code: 'NEWS_DUPLICATE' });
-  await assert.rejects(h.run({ action: 'submit', receipt: c.receipt, items: Array(16).fill(selection(c.candidates)) }));
+  await assert.rejects(h.run({ action: 'submit', receipt: c.receipt, items: Array(16).fill(selection(c.candidates)) }), { name: 'ZodError', message: /items|too_big/i });
   await assert.rejects(h.run({ action: 'submit', receipt: c.receipt, items: [selection(c.candidates, { link: 'https://invented.example.org/post' })] }), { code: 'NEWS_SOURCE' }, '链接须取自候选');
-  await assert.rejects(h.run({ action: 'save', id: 'custom-one', field }));
-  await assert.rejects(h.run({ action: 'submit', receipt: c.receipt, items: [], fieldId: 'another' }));
+  await assert.rejects(h.run({ action: 'save', id: 'custom-one', field }), { name: 'ZodError', message: /action|save/i });
+  await assert.rejects(h.run({ action: 'submit', receipt: c.receipt, items: [], fieldId: 'another' }), { name: 'ZodError', message: /fieldId|unrecognized/i });
 });
 
 test('跨过08:00仍保存原期次；凭据到期拒收', async t => {
@@ -593,11 +593,11 @@ test('headline 严格输入只允许三个字段和一个来源，普通标题�
   const contract = newsContract(z), headline = { sourceIds: ['a'.repeat(64)], category: 'model', label: 'headline' };
   const submit = value => ({ action: 'submit', receipt: 'receipt', items: [value] });
   assert.deepEqual(contract.execute.parse(submit(headline)).items[0], headline);
-  for (const key of ['title', 'brief', 'link', 'relevance', 'eventKey']) assert.throws(() => contract.execute.parse(submit({ ...headline, [key]: '模型补写' })));
-  for (const sourceIds of [[], ['a'.repeat(64), 'b'.repeat(64)]]) assert.throws(() => contract.execute.parse(submit({ ...headline, sourceIds })));
+  for (const key of ['title', 'brief', 'link', 'relevance', 'eventKey']) assert.throws(() => contract.execute.parse(submit({ ...headline, [key]: '模型补写' })), { name: 'ZodError', message: new RegExp(`${key}|unrecognized`, 'i') });
+  for (const sourceIds of [[], ['a'.repeat(64), 'b'.repeat(64)]]) assert.throws(() => contract.execute.parse(submit({ ...headline, sourceIds })), { name: 'ZodError', message: /sourceIds|too_small|too_big/i });
   const ordinary = selection([{ id: 'a'.repeat(64), url: 'https://example.com/one' }]);
   assert.equal(contract.execute.parse(submit({ ...ordinary, title: '字'.repeat(120) })).items[0].title.length, 120);
-  assert.throws(() => contract.execute.parse(submit({ ...ordinary, title: '字'.repeat(121) })));
+  assert.throws(() => contract.execute.parse(submit({ ...ordinary, title: '字'.repeat(121) })), { name: 'ZodError', message: /title|too_big/i });
 });
 
 test('证据按每条自身来源核对，headline和普通分支反向拒收后可用同receipt重试', async t => {

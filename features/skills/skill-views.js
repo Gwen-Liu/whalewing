@@ -92,7 +92,7 @@ export function createSkillViews(kit, { labelText }) {
   const typeText = item => item.origin === 'extension' ? [labelText(item.extension), item.note].filter(Boolean).join(' · ')
     : item.origin === 'pack' ? `插件包 · ${item.pack.title}` : item.origin === 'agents' ? '共用' : item.origin === 'project' ? `项目 · ${item.scope.label}`
     : item.origin === 'builtin' ? '内置' : item.origin === 'override' ? '内置 · 改过'
-    : item.origin === 'evolution' ? '个人 · 提炼' : item.source?.kind === 'skills.sh' ? '个人 · skills.sh' : '个人';
+    : item.origin === 'evolution' ? '个人 · 提炼' : item.source?.kind === 'skills.sh' ? '个人 · skills.sh' : item.retired ? '个人 · 原内置已下线' : '个人';
   function statusOf(item, t) {
     if (item.issue) return { text: '需要修复', tone: 'error', title: item.issue };
     if (item.state === 'candidate') return { text: '候选', tone: 'warn' };
@@ -101,6 +101,7 @@ export function createSkillViews(kit, { labelText }) {
     if (item.baseUpdated) return { text: t('skillBaseUpdatedShort'), tone: 'warn' };
     if (item.discovery === 'shadowed') return { text: '被同名顶替', tone: 'warn', title: '另一项同名技能先被 DSH 用上了，这一项没有生效' };
     if (item.discovery === 'unavailable') return { text: '没生效', tone: 'warn', title: 'DSH 没有发现这项技能，检查文件夹和格式' };
+    if (item.discovery === 'unknown') return { text: '未确认', tone: 'muted', title: '尚未确认 DSH 是否发现这项技能，刷新列表后再看' };
     if (item.origin === 'extension') return { text: item.editable ? '可编辑' : '只读', tone: 'muted' };
     if (item.origin === 'agents') return { text: '', tone: 'ok', title: '放在共用目录，DSH 会用（鲸翼这里只读）' };
     if (item.origin === 'project') return { text: '', tone: 'ok', title: '在这个项目里干活时 DSH 会用（鲸翼这里只读）' };
@@ -202,6 +203,9 @@ ${item.hash}`))), ...extensions.flatMap(extension => extension.skills.map(item =
       skill.origin === 'project' && h('p', { className: 'ww-notice', role: 'status' }, `这项技能在项目「${skill.scope.label}」里（${skill.scope.root}），只有在这个项目里干活时 DSH 才会用；鲸翼这里只读。`),
       skill.origin === 'pack' && h('p', { className: 'ww-notice', role: 'status' }, `这项技能来自插件包「${skill.pack.title}」，只读；${skill.pack.enabled ? '不想用就到“插件”里停用整个包' : '这个包停用了，专家暂时用不到它'}。`),
       skill.issue && h('p', { className: 'ww-notice ww-error', role: 'status' }, `${t('skillIssue')}：${skill.issue}`),
+      skill.retired && h('p', { className: 'ww-notice', role: 'status' }, !skill.issue && ['available', 'catalogued'].includes(skill.discovery)
+        ? '这项原随包技能已随新版下线，当前作为个人技能保留；可继续使用、编辑或删除，不再支持恢复系统原件。'
+        : '这项原随包技能已随新版下线，当前作为个人技能保留；可编辑或删除，不再支持恢复系统原件。'),
       skill.baseUpdated && h('p', { className: 'ww-notice', role: 'status' }, t('skillBaseUpdated')),
       skill.review && h('p', { className: 'ww-notice', role: 'status' }, h('span', { className: 'ww-tag ww-tag-warn' }, '待复核'), ' ', reviewText(skill.review)),
       h('pre', { className: 'ww-kit-content' }, skill.content),

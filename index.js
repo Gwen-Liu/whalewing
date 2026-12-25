@@ -157,7 +157,8 @@ export default class Whalewing extends Service {
           if (Buffer.byteLength(rawInput) > this.vault.limits.maxNoteBytes * 2) fail('SIZE', '命令内容超出限制');
           abort(signal);
           const input = JSON.parse(rawInput);
-          if (input?.action === 'automation_skip') return this.newsGate.notice(input, agent, signal);
+          if (!input || typeof input !== 'object' || Array.isArray(input) || typeof input.action !== 'string' || !input.action) fail('INPUT', '命令内容须为包含 action 的 JSON 对象');
+          if (input.action === 'automation_skip') return this.newsGate.notice(input, agent, signal);
           if (input?.action === 'automation_claim') {
             // 扩展登记的任务另带归属（功能id/任务id），其它用途只接受用途。
             const extension = input.purpose === 'extension';
@@ -322,7 +323,7 @@ export default class Whalewing extends Service {
     }
     const registries = await Promise.resolve().then(() => manager.registries()).catch(() => undefined);
     const compatible = manifest => {
-      try { const issue = evaluatePluginCompatibility(manifest, {}, runtimeVersion); return !issue || issue.exempted; } catch { return false; }
+      try { const issue = evaluatePluginCompatibility(manifest, {}, runtimeVersion); return !issue || issue.exempted; } catch { /* 清单格式无效时按不兼容处理 */ return false; }
     };
     return { ...(await checkUpdate({ current: pluginVersion, source, registries, compatible })), runtimeVersion };
   }
@@ -357,25 +358,16 @@ export default class Whalewing extends Service {
     abort(signal);
     const schedule = sessionSchedule(this.ctx.get('schedule'));
     if (!schedule) fail('SOURCE_UNAVAILABLE', 'DSH 定时服务尚未就绪；新版请检查启动日志并重启 DSH，旧版请确认官方定时任务插件已启用，然后重试');
-    if (typeof schedule.readCatalog !== 'function') {
-      // 未适配的 DSH 没有同步读取口：先读计划目录再读工作区，两步之间有很短的窗口，不影响知识整理的结果。
-      return (async () => {
-        const tasks = await schedule.catalog();
-        abort(signal);
-        const registry = this.ctx.get('workspaceRegistry');
-        if (!registry) fail('WORKSPACE_UNAVAILABLE', '宿主工作区目录尚未加载，请保留任务并重试');
-        const workspaces = (await registry.list()).map(workspace => ({ workspaceId: workspace.id, path: workspace.path, sessionIds: workspace.sessionIds }));
-        abort(signal);
-        return accept({ tasks, workspaces });
-      })();
-    }
-    return schedule.readCatalog(tasks => {
+    // 未适配的 DSH 没有同步读取口：先读计划目录再读工作区，两步之间有很短的窗口，不影响知识整理的结果。
+    return (async () => {
+      const tasks = await schedule.catalog();
       abort(signal);
       const registry = this.ctx.get('workspaceRegistry');
       if (!registry) fail('WORKSPACE_UNAVAILABLE', '宿主工作区目录尚未加载，请保留任务并重试');
-      const workspaces = registry.list().map(workspace => ({ workspaceId: workspace.id, path: workspace.path, sessionIds: workspace.sessionIds }));
+      const workspaces = (await registry.list()).map(workspace => ({ workspaceId: workspace.id, path: workspace.path, sessionIds: workspace.sessionIds }));
+      abort(signal);
       return accept({ tasks, workspaces });
-    }, signal);
+    })();
   }
 
   async profileDirectory(signal) {

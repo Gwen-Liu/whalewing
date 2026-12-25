@@ -30,7 +30,7 @@ export function createToolboxClient(bridge, experts) {
     claim: async id => unwrap(await featureRemote(toolboxNamespace).claim({ id })),
     // 回到转过来的那段对话：在专家团队页中间那栏打开（和打开派出去的任务一样）；标题从会话列表实时读。
     openSession: sessionId => { if (experts?.requestTask) { experts.requestTask(sessionId); bridge.showWorkbench?.('experts'); } else bridge.open(sessionId); },
-    sessionTitle: sessionId => { try { return String(bridge.sessionSnapshot?.()?.byId?.[sessionId]?.title || '').trim(); } catch { return ''; } },
+    sessionTitle: sessionId => { try { return String(bridge.sessionSnapshot?.()?.byId?.[sessionId]?.title || '').trim(); } catch { /* 会话快照暂不可读时退回空标题 */ return ''; } },
     /** 桌面版弹系统的另存为窗口（默认上次保存的文件夹，取消就不存），网页版交给浏览器下载。 */
     async saveFile(file, name) {
       const actions = bridge.fileActions?.();

@@ -99,7 +99,7 @@ export function createTeam(kit) {
     return h('section', { className: 'ww-team-panel ww-library-pane', 'aria-label': t('teamLibrary') },
       h('header', { className: 'ww-pane-head ww-library-head' },
         h('div', { className: 'ww-pane-title' }, h('h2', null, t('teamLibrary')), h('small', null, summary)),
-        h('label', { className: 'ww-search ww-library-search' }, h('input', { type: 'search', value: query, placeholder: t('expertSearchPlaceholder'), 'aria-label': t('expertSearch'), onChange: event => setQuery(event.target.value) }))),
+        h('label', { className: 'ww-search ww-library-search' }, h(Glyph, { name: 'search', size: 15 }), h('input', { type: 'search', value: query, placeholder: t('expertSearchPlaceholder'), 'aria-label': t('expertSearch'), onChange: event => setQuery(event.target.value) }))),
       h('div', { className: 'ww-library-chips', role: 'group', 'aria-label': t('teamLibraryFilter') }, ...chips.map(chip => h('button', { type: 'button', key: chip.id, className: 'ww-chip', 'aria-pressed': filter === chip.id, onClick: () => setFilter(chip.id) }, chip.label, h('small', null, String(chip.count))))),
       h('div', { className: 'ww-library-body' },
         shown.length ? shown.map(group => h('section', { key: group.id, className: 'ww-lib-group', 'aria-label': group.label },

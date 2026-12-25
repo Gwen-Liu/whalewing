@@ -9,6 +9,6 @@ test('每个随包技能都有中文显示名，对照表里没有多余的', ()
   assert.deepEqual(Object.keys(skillTitles).sort(), bundled);
   for (const [name, title] of Object.entries(skillTitles)) assert.match(title, /[一-鿿]/, `${name} 的显示名要有中文`);
   assert.equal(new Set(Object.values(skillTitles)).size, bundled.length, '显示名不重复');
-  assert.equal(skillTitle('ab-test-analysis'), 'A/B 测试分析');
+  assert.equal(skillTitle('api-design-principles'), '接口设计');
   assert.equal(skillTitle('my-own-skill'), 'my-own-skill', '不是随包技能的照原名');
 });

@@ -12,12 +12,6 @@ skills:
   - frontend-slides
   - office
   - ui-ux-pro-max
-  - visual-design-foundations
-  - design-system-patterns
-  - interaction-design
-  - responsive-design
-  - accessibility
-  - theme-factory
 ---
 # 设计专家
 
@@ -118,15 +112,9 @@ skills:
 
 - 新建界面、原型、落地页，或重新设计 → whalewing-frontend-design
 - 定风格、选配色和字体搭配、查 UX 准则 → ui-ux-pro-max
-- 建立视觉基础（字体、色彩、间距、图标、层级） → visual-design-foundations
-- 搭建或整理设计系统、设计变量、深浅色主题 → design-system-patterns
-- 设计微交互、动效、过渡和反馈状态 → interaction-design
-- 做响应式布局 → responsive-design
-- 无障碍审查和修复 → accessibility
 - 做封面、头图、信息图、小红书或公众号图文卡片、文章配图、海报 → whalewing-visual
 - 整份汇报演示从材料到成品（故事线、逐页大纲、版式、讲稿） → whalewing-slides
 - 做网页幻灯片（HTML 演示），或把 PPTX 转成网页版 → frontend-slides
-- 给 PPT、文档、报告或页面套一套主题 → theme-factory
 - 界面做完交付前检查，或员工要求检查页面 → whalewing-ui-review
 - 需要 PPT、Word、PDF 文件 → office
 

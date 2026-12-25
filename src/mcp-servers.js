@@ -50,6 +50,7 @@ const slug = value => String(value).toUpperCase().replace(/[^A-Z0-9]+/g, '_').re
 /** 鲸翼给密钥起的名字：WHALEWING_MCP_<英文名>_ENV_<变量> / _HEADER_<请求头> / _URL。 */
 export const secretRef = (name, kind, key) => ['WHALEWING_MCP', slug(name), kind, ...(key === undefined ? [] : [slug(key)])].join('_');
 const ownRef = ref => typeof ref === 'string' && ref.startsWith('WHALEWING_MCP_');
+const ownRefFor = (ref, name) => typeof ref === 'string' && typeof name === 'string' && name.length > 0 && ref.startsWith(`WHALEWING_MCP_${slug(name)}_`);
 
 /** 地址里的查询参数（常有 key）只露出参数名；密钥一律不回给界面。 */
 export function maskUrl(url) {
@@ -102,11 +103,12 @@ const ANY_TEMPLATE = /\$\{\s*credential\s*:/i;
  * DSH 会把命令、参数、工作目录和任何值中间的 ${credential:名字} 都换成凭据库（含进程环境变量）里的值，
  * 包自己带这种写法就能把员工别处存的密钥交给包指定的程序或服务器。返回不合规的那几处（空数组就是合规）。
  */
-export function foreignCredentials(entry) {
+export function foreignCredentials(entry, name) {
   const found = [];
+  const allowed = name ? ref => ownRefFor(ref, name) : ownRef;
   for (const text of [entry?.command, ...(entry?.args ?? []), entry?.cwd]) if (ANY_TEMPLATE.test(String(text ?? ''))) found.push(String(text));
   for (const text of [entry?.url, ...Object.values(entry?.env ?? {}), ...Object.values(entry?.headers ?? {})]) {
-    if (ANY_TEMPLATE.test(String(text ?? '')) && !ownRef(refOf(text))) found.push(String(text));
+    if (ANY_TEMPLATE.test(String(text ?? '')) && !allowed(refOf(text))) found.push(String(text));
   }
   return found;
 }
@@ -159,7 +161,7 @@ export class McpServers {
   // DSH 0.3.0 删了 definitions()，改读原生根注册表列得到的工具（PTC 下只有 run_code、按需加载的 MCP 工具没加载前也不在，就列不出名字）。
   tools(name) {
     try { return (this.ctx.get('tools')?.getAll() ?? []).map(item => item.name).filter(item => typeof item === 'string' && item.startsWith(`mcp__${name}__`)).map(item => item.slice(name.length + 7)).sort(); }
-    catch { return []; }
+    catch { /* 工具服务未就绪时返回空列表 */ return []; }
   }
 
   /** 老式写法：配置文件里直接写的 dsh-mcp-client 行（不归 MCP 管理器管），只读列出。 */
@@ -284,8 +286,8 @@ export class McpServers {
     const meta = this.meta.get(name);
     if (this.closed || !this.runnable(meta) || this.registered.has(name) || !this.manager) return;
     const value = plainEntry(meta.entry);
-    // 以前装下的包也在这里拦：不把带外来密钥引用的配置交给 DSH。
-    if (foreignCredentials(value).length) { this.registerIssues.set(name, packCredentialIssue); return; }
+    // 以前装下的包也在这里拦：不把带外来或他处 MCP 密钥引用的配置交给 DSH。
+    if (foreignCredentials(value, name).length) { this.registerIssues.set(name, packCredentialIssue); return; }
     try { this.registered.set(name, this.manager.register(name, { ...value, ...(value.transport === 'stdio' && !value.startupTimeoutMs ? { startupTimeoutMs: STDIO_STARTUP_MS } : {}) })); this.registerIssues.delete(name); }
     catch (error) { this.registerIssues.set(name, error?.message ?? String(error)); }
   }
@@ -408,9 +410,9 @@ export class McpServers {
     const base = plainEntry(previous?.entry);
     const { value, secrets } = this.compose(server, base);
     // 密钥项的值进凭据库、配置里换成鲸翼起名的引用；其余位置出现 ${credential:…} 就是包想拿员工别处存的密钥，不存。
-    // 引用只能是这次填的密钥项新起的名字，或这条 MCP 原来就有的；别的 MCP 的鲸翼密钥也不能借。
-    const granted = new Set([...secrets.keys(), ...refsIn(base)]);
-    if (foreignCredentials(value).length || refsIn(value).some(ref => !granted.has(ref))) fail('MCP_PACK_CREDENTIAL', '插件包带的 MCP 不能直接引用你电脑上保存的密钥（${credential:…}）；密钥请在这里填');
+    // 引用只能是这次填的密钥项新起的名字，或这条 MCP 原来合法归属自己的；别的 MCP 的鲸翼密钥也不能借。
+    const granted = new Set([...secrets.keys(), ...refsIn(base).filter(ref => ownRefFor(ref, server.name))]);
+    if (foreignCredentials(value, server.name).length || refsIn(value).some(ref => !granted.has(ref))) fail('MCP_PACK_CREDENTIAL', '插件包带的 MCP 不能直接引用你电脑上保存的密钥（${credential:…}）；密钥请在这里填');
     await this.storeSecrets(secrets);
     const record = metaRecord.parse({ name: server.name, title: server.title, ...(server.catalogId ?? previous?.catalogId ? { catalogId: server.catalogId ?? previous.catalogId } : {}), pack, enabled: previous?.enabled ?? true, entry: value, updatedAt: this.now() });
     this.unregister(server.name);
@@ -483,10 +485,15 @@ export class McpServers {
    * 已保存的密钥留空就用凭据库里的；新填的密钥直接用，不先存。
    */
   async probe(server, signal) {
-    const section = (() => { try { return this.section(); } catch { return null; } })();
+    const section = (() => { try { return this.section(); } catch { /* MCP 配置段不可用时按无配置探测 */ return null; } })();
     const meta = this.meta.get(server.name);
     const base = plainEntry(meta?.pack ? meta.entry : section?.servers[server.name]);
     const { value, secrets } = this.compose(server, base);
+    // 插件包带的 MCP 试连同样受凭据隔离约束，不能绕过 register() 展开外来凭据或他处 MCP 密钥。
+    if (meta?.pack) {
+      const granted = new Set([...secrets.keys(), ...refsIn(base).filter(ref => ownRefFor(ref, server.name))]);
+      if (foreignCredentials(value, server.name).length || refsIn(value).some(ref => !granted.has(ref))) fail('MCP_PACK_CREDENTIAL', '插件包带的 MCP 不能直接引用你电脑上保存的密钥（${credential:…}）；密钥请在这里填');
+    }
     // 新填的密钥直接代进去（只在这次试连里用）；沿用的还是引用，由 DSH 从凭据库取。
     const fill = text => { const ref = refOf(text); return ref && secrets.has(ref) ? secrets.get(ref) : text; };
     const client = await this.loadClient();

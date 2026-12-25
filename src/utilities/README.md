@@ -41,7 +41,7 @@ PDF 压缩在 [pdf.js](pdf.js) 的 `compressPdf`：用 pdf-lib 遍历图片对�
 | [core.js](core.js) [pdf.js](pdf.js) [office-tasks.js](office-tasks.js) [image.js](image.js) | 文档、PDF、表格、图片处理 |
 | [extras.js](extras.js) | 打码、去水印、宫格切图、二维码、音频编码 |
 | [media-prep.js](media-prep.js) | 主线程的音频解码和视频截图（Worker 中没有这些浏览器能力） |
-| [ai-web.js](ai-web.js) | AI 网页入口 |
+| [features/ai-web](../../features/ai-web/view.js) | AI 网页入口（独立功能目录） |
 
 每次处理开一个独立 Worker，60 秒超时；取消、超时、关闭窗口都会立即终止任务并释放下载链接。音视频先在主线程解码，再交 Worker 编码。
 

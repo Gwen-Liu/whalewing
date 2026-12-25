@@ -11,6 +11,7 @@ import { worldBenchScores } from '../src/model-world-bench.js';
 import { parseAaName, groupAaModels } from '../src/model-world-aa.js';
 import { collectEpochScores, epochModelName, parseCsv } from '../scripts/update-model-bench.mjs';
 import { modelWorldContract } from '../features/model-world/contract.js';
+import { teardown } from './teardown.mjs';
 import { modelWorldVendorIds } from '../src/model-world-roster.js';
 
 const at = '2026-10-11T13:44:58.831Z';
@@ -46,13 +47,14 @@ function publicFixture(data = upstream(), overrides = {}) {
   return { fetcher, calls };
 }
 async function instance(t, options = {}) {
+  const defer = teardown(t);
   const root = await fs.mkdtemp(path.join(os.tmpdir(), 'whalewing-world-'));
-  // 每例独占目录；清理严格限制在 allocator 返回的根内。
-  t.after(async () => { if (path.dirname(root) !== path.resolve(os.tmpdir()) || !path.basename(root).startsWith('whalewing-world-')) throw new Error('测试目录越界'); await fs.rm(root, { recursive: true, force: true }); });
+  // 每例独占目录；清理严格限制在 allocator 返回的根内，LIFO 确保先 dispose 再删目录。
+  defer(async () => { if (path.dirname(root) !== path.resolve(os.tmpdir()) || !path.basename(root).startsWith('whalewing-world-')) throw new Error('测试目录越界'); await fs.rm(root, { recursive: true, force: true }); });
   const remote = publicFixture();
   const world = new ModelWorld({ root, fetcher: remote.fetcher, reference: none, ...options });
-  t.after(() => world.dispose());
-  return { world, root, ...remote };
+  defer(() => world.dispose());
+  return { world, root, defer, ...remote };
 }
 
 test('models.dev 目录只收名单厂商，价格只取官方渠道且优先同名条目；日期精度、零值与缓存价保留，未用到的新字段忽略', () => {
@@ -188,7 +190,7 @@ test('models.dev 结构变化与鲸翼目录契约漂移、重复标识、名单
   for (const mutate of [
     data => { data.schemaVersion = 1; }, data => { data.models[0].newField = true; }, data => { data.models[1].id = data.models[0].id; },
     data => { data.models[0].vendorId = 'sdaia'; }, data => { data.models[0].releaseDatePrecision = 'month'; }, data => { data.models[0].capabilities.newFlag = true; },
-  ]) { const input = fixture(); mutate(input); assert.throws(() => acceptWorldSnapshot(JSON.stringify(input), none)); }
+  ]) { const input = fixture(); mutate(input); assert.throws(() => acceptWorldSnapshot(JSON.stringify(input), none), { code: 'WORLD_SCHEMA' }); }
   assert.throws(() => acceptWorldSnapshot('x'.repeat(worldLimits.snapshotBytes + 1)), { code: 'WORLD_SCALE' });
   const oversized = fixture(); oversized.models = Array(worldLimits.models + 1).fill(oversized.models[0]);
   assert.throws(() => acceptWorldSnapshot(JSON.stringify(oversized), none), { code: 'WORLD_SCALE' });
@@ -217,7 +219,7 @@ test('无账号离线读取、原子保存重载、搜索/厂商/能力/时间�
   assert.equal((await world.execute({ action: 'compare', ids: ['deepseek/synthetic-one', 'deepseek/synthetic-two'] })).models.length, 2);
   assert.equal((await world.execute({ action: 'timeline' })).models[0].releaseDate, '2026-09-01');
   await assert.rejects(world.execute({ action: 'compare', ids: ['deepseek/synthetic-one', 'deepseek/synthetic-one'] }), { code: 'WORLD_INPUT' });
-  const offline = new ModelWorld({ root, reference: none, fetcher: { fetch() { throw new Error('读取不应联网'); } } }); t.after(() => offline.dispose());
+  const offline = new ModelWorld({ root, reference: none, fetcher: { fetch() { throw new Error('读取不应联网'); } } }); teardown(t)(() => offline.dispose());
   assert.equal((await offline.execute({ action: 'status' })).modelCount, 2);
   const status = await offline.execute({ action: 'status' }); status.vendors[0].name = '不得污染';
   assert.equal((await offline.execute({ action: 'status' })).vendors[0].name, 'OpenAI');
@@ -281,7 +283,7 @@ test('损坏本地快照报告空态，显式刷新修复；路径拒绝符号�
   await fs.writeFile(path.join(root, 'snapshot.json'), '{');
   assert.equal((await world.execute({ action: 'status' })).lastRefresh.code, 'WORLD_STORAGE');
   assert.equal((await world.execute({ action: 'refresh' })).available, true);
-  const blocked = new ModelWorld({ root, reference: none, fetcher: publicFixture().fetcher, fileSystem: { ...fs, async lstat() { return { isSymbolicLink: () => true, isDirectory: () => true }; } } }); t.after(() => blocked.dispose());
+  const blocked = new ModelWorld({ root, reference: none, fetcher: publicFixture().fetcher, fileSystem: { ...fs, async lstat() { return { isSymbolicLink: () => true, isDirectory: () => true }; } } }); teardown(t)(() => blocked.dispose());
   await assert.rejects(blocked.execute({ action: 'refresh' }), { code: 'WORLD_PATH' });
 });
 
@@ -365,7 +367,7 @@ test('同 profile 第二实例争用零写入，不同 profile 独立提交，�
   const { world: first, root } = await instance(t); await first.execute({ action: 'refresh' });
   let writes = 0;
   const second = new ModelWorld({ root, reference: none, fetcher: publicFixture(renamed('第二实例更新')).fetcher, fileSystem: { ...fs, async writeFile(...args) { writes++; return fs.writeFile(...args); } } });
-  t.after(() => second.dispose()); await second.execute({ action: 'status' });
+  teardown(t)(() => second.dispose()); await second.execute({ action: 'status' });
   const { world: separate } = await instance(t);
   const held = Promise.withResolvers(), release = Promise.withResolvers();
   first.fs = { ...fs, async writeFile(...args) { await fs.writeFile(...args); held.resolve(); await release.promise; } };
@@ -387,7 +389,7 @@ test('持有恢复锁时其他实例零写入，失败恢复以磁盘最新成�
   const initial = await fs.readFile(first.file, 'utf8');
   let secondWrites = 0;
   const second = new ModelWorld({ root, reference: none, fetcher: publicFixture(renamed('另实例已接纳模型')).fetcher, fileSystem: { ...fs, async writeFile(...args) { secondWrites++; return fs.writeFile(...args); } } });
-  t.after(() => second.dispose()); await second.execute({ action: 'status' });
+  teardown(t)(() => second.dispose()); await second.execute({ action: 'status' });
   const held = Promise.withResolvers(), release = Promise.withResolvers(); let renames = 0, injected = false;
   first.fs = {
     ...fs,
@@ -449,7 +451,7 @@ test('填了 Key：「更新数据」一起在线更新综合实力，快照与�
   assert.equal(saved.includes(secret), false); assert.equal(JSON.stringify(status).includes(secret), false);
   assert.equal(JSON.parse(saved).index.rows.length, 2);
   // 没有 Key 的新实例离线读取，仍用已保存的在线数据。
-  const offline = new ModelWorld({ root, reference: none, fetcher: { fetch() { throw new Error('读取不应联网'); } } }); t.after(() => offline.dispose());
+  const offline = new ModelWorld({ root, reference: none, fetcher: { fetch() { throw new Error('读取不应联网'); } } }); teardown(t)(() => offline.dispose());
   const offlineStatus = await offline.execute({ action: 'status' });
   assert.deepEqual([offlineStatus.index.source, offlineStatus.index.key], ['online', 'unavailable']);
 });
@@ -461,7 +463,7 @@ test('没填 Key 不请求 AA，使用随插件发布的数据；随包数据更
   assert.equal(aa.calls.length, 0); assert.deepEqual([status.index.source, status.index.key, status.index.error], ['bundled', 'none', null]);
   const { world: online, root } = await instance(t, { indexKey: memoryKey(secret), indexFetch: aaPages().indexFetch });
   assert.equal((await online.execute({ action: 'refresh' })).index.source, 'online');
-  const upgraded = new ModelWorld({ root, reference: { ...none, indexAsOf: '2999-01-01', indexVersion: '10' }, fetcher: publicFixture().fetcher }); t.after(() => upgraded.dispose());
+  const upgraded = new ModelWorld({ root, reference: { ...none, indexAsOf: '2999-01-01', indexVersion: '10' }, fetcher: publicFixture().fetcher }); teardown(t)(() => upgraded.dispose());
   const upgradedStatus = await upgraded.execute({ action: 'status' });
   assert.deepEqual([upgradedStatus.index.source, upgradedStatus.index.version], ['bundled', '10']);
 });
@@ -507,7 +509,7 @@ test('AA 免费接口逐页读取并整理成随包数据同样的行；在线�
   const good = { asOf: '2026-10-21', version: '9.9', rows: result.rows };
   assert.equal(acceptWorldIndex(structuredClone(good)).rows.length, 1);
   for (const mutate of [value => { value.rows[0][0] = 'sdaia'; }, value => { value.rows[0][3][0][0] = 'turbo'; }, value => { value.rows[0][3][0][1] = 101; }, value => { value.asOf = '2026-10'; }, value => { value.extra = 1; }]) {
-    const value = structuredClone(good); mutate(value); assert.throws(() => acceptWorldIndex(value));
+    const value = structuredClone(good); mutate(value); assert.throws(() => acceptWorldIndex(value), { code: 'WORLD_SCHEMA' });
   }
 });
 

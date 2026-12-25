@@ -11,6 +11,7 @@ import { SkillLibrary } from '../src/skills.js';
 import { skillLibraryContract } from '../features/skills/contract.js';
 import { apply as skillTool } from '../features/skills/tool.js';
 import { seedBundledSkills } from './skill-seed.mjs';
+import { teardown } from './teardown.mjs';
 
 const contract = skillLibraryContract(z);
 const review = { reviewer: '测试夹具独立检查角色', positive: '适用输入与结果已经核对', negative: '无来源输入已阻断检查' };
@@ -21,14 +22,15 @@ const signal = () => new AbortController().signal;
 
 async function setup(t) {
   const directory = await fs.mkdtemp(path.join(os.tmpdir(), 'whalewing-skill-review-'));
-  t.after(() => fs.rm(directory, { force: true, recursive: true }));
+  const defer = teardown(t);
+  defer(() => fs.rm(directory, { force: true, recursive: true }));
   const vault = new Vault(path.join(directory, 'vault'));
   await vault.initialize();
   await seedBundledSkills(path.join(directory, 'skills'));
   const library = new SkillLibrary(vault, path.join(directory, 'skills'));
   const ctx = { logger: { warn() {} }, inject() {}, get: () => undefined, on() { return () => {}; } };
   const provider = new WhalewingSkillProvider(ctx, { signal: new AbortController().signal, invalidate() {} }, library, allSkills);
-  t.after(() => provider.dispose());
+  defer(() => provider.dispose());
   const note = await vault.write(notePath, noteText(), '');
   const name = 'whalewing-user-reviewed';
   const candidate = await library.stage({ name, content: skillText(name), sourcePaths: [notePath], sourceHashes: { [notePath]: note.hash }, expectedHash: '' });
@@ -38,7 +40,7 @@ async function setup(t) {
   // 技能库按 DSH 实际发现的结果标“可用”；这里用本插件的发现器充当 DSH 目录。
   library.dependencies.snapshot = async () => ({ complete: true, skills: await Promise.all((await discovered()).map(async skill => ({ name: skill.name, path: await fs.realpath(skill.locator.path) }))) });
   const entry = async state => (await library.catalog()).entries.find(item => item.origin === 'evolution' && item.name === name && item.state === state);
-  return { directory, vault, library, provider, name, listed, entry };
+  return { directory, vault, library, provider, name, listed, entry, defer };
 }
 
 test('来源笔记只改了 updated，技能照常留在 DSH，列表标待复核且不改技能文件', async t => {
@@ -78,7 +80,7 @@ test('知识库换了位置时标 otherVault，技能仍可用', async t => {
   const switched = new SkillLibrary(other, s.library.root);
   const ctx = { logger: { warn() {} }, inject() {}, get: () => undefined, on() { return () => {}; } };
   const provider = new WhalewingSkillProvider(ctx, { signal: new AbortController().signal, invalidate() {} }, switched, allSkills);
-  t.after(() => provider.dispose());
+  s.defer(() => provider.dispose());
   const observed = await provider.list({ cwd: other.root, signal: signal() });
   assert.ok((Array.isArray(observed) ? observed : observed.candidates).some(skill => skill.name === s.name));
   const entry = (await switched.catalog()).entries.find(item => item.name === s.name);

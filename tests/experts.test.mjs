@@ -584,8 +584,14 @@ test('历史 manager 成功记录不依赖可变名称，配置错误保留原�
   assert.equal([run, done].reduce(Experts.expertProjection.apply, Experts.expertProjection.init()).view.expertId, 'manager');
   const h = await harness(t);
   const original = h.ctx.whalewingExperts.get('manager');
-  for (const change of [{ prompt: ' ' }, { avatar: 'data:image/svg+xml;base64,PHN2Zz4=' }, { model: { provider: 'missing', model: 'missing' } }, { skills: ['missing'] }, { mcpServers: ['missing'] }]) {
-    await assert.rejects(h.ctx.whalewingExperts.manage({ action: 'save', id: 'manager', expectedRevision: 0, expert: { ...fieldsOf(original), ...change } }));
+  for (const [change, expected] of [
+    [{ prompt: ' ' }, { code: 'EXPERT_INPUT', message: /prompt/ }],
+    [{ avatar: 'data:image/svg+xml;base64,PHN2Zz4=' }, { code: 'AVATAR' }],
+    [{ model: { provider: 'missing', model: 'missing' } }, { code: 'MODEL_UNAVAILABLE' }],
+    [{ skills: ['missing'] }, { code: 'BINDING_UNAVAILABLE', message: /技能 missing/ }],
+    [{ mcpServers: ['missing'] }, { code: 'BINDING_UNAVAILABLE', message: /MCP missing/ }],
+  ]) {
+    await assert.rejects(h.ctx.whalewingExperts.manage({ action: 'save', id: 'manager', expectedRevision: 0, expert: { ...fieldsOf(original), ...change } }), expected);
     assert.deepEqual(h.ctx.whalewingExperts.get('manager'), original);
   }
 });
@@ -855,7 +861,7 @@ test('原版模型准备在取消或卸载后拒收，不发送请求也不改�
     await h.run({ expertId: 'manager' });
     const api = h.ctx.whalewingExperts, control = new AbortController();
     if (unload) await h.expertPlugin.dispose(); else control.abort(new Error('取消准备'));
-    await assert.rejects(api.prepareModel({ sessionId: h.agent.id, expertId: 'manager', expectedRevision: 0 }, control.signal));
+    await assert.rejects(api.prepareModel({ sessionId: h.agent.id, expertId: 'manager', expectedRevision: 0 }, control.signal), unload ? /inactive context|closed/i : /取消准备/);
     assert.equal(h.adapter.requests.length, 0);
     assert.equal(h.agent.session.requestHeader(), undefined);
     assert.equal(h.agent.session.snapshotEvents().some(event => event.type === 'model/selection'), false);
@@ -1273,19 +1279,23 @@ test('选用、放回和天数另存，不在了的不列，小鲸不收；详�
   assert.equal((await registry.manage({ action: 'roster_settings', idleDays: 30 })).roster.idleDays, 30);
   assert.equal((await registry.manage({ action: 'roster_settings', idleDays: 0 })).roster.idleDays, 0, '0 是不自动放回');
   assert.deepEqual((await registry.manage({ action: 'list' })).roster.marks.writing.state, 'returned');
-  await assert.rejects(registry.manage({ action: 'roster_mark', id: 'missing-expert', state: 'picked' }));
+  await assert.rejects(registry.manage({ action: 'roster_mark', id: 'missing-expert', state: 'picked' }), { code: 'EXPERT_DELETED' });
   await assert.rejects(registry.manage({ action: 'roster_mark', id: 'manager', state: 'picked' }), /小鲸常驻在右边/);
-  await assert.rejects(registry.manage({ action: 'roster_settings', idleDays: 400 }));
+  await assert.rejects(registry.manage({ action: 'roster_settings', idleDays: 400 }), { code: 'EXPERT_INPUT', message: /idleDays/ });
   // 专家记录本身不加字段，旧版插件照常读。
   assert.equal(Object.hasOwn(registry.get('writing'), 'roster'), false);
 
   const empty = (await registry.manage({ action: 'memory', id: 'development' })).memory;
-  assert.deepEqual(empty, { path: '00-系统/专家记忆/研发专家.md', empty: true, rules: [], progress: [], over: false });
-  assert.deepEqual((await registry.manage({ action: 'memory_save', id: 'development', rules: [], progress: [] })).memory.empty, true, '两节都空时不建空笔记');
-  const saved = (await registry.manage({ action: 'memory_save', id: 'development', rules: ['前端项目用 pnpm', '2026-11-01 提交信息不加署名'], progress: [] })).memory;
+  assert.deepEqual({ path: empty.path, empty: empty.empty, rules: empty.rules, progress: empty.progress, over: empty.over, hash: empty.hash }, { path: '00-系统/专家记忆/研发专家.md', empty: true, rules: [], progress: [], over: false, hash: '' });
+  assert.ok(empty.rulesHash && empty.progressHash);
+  assert.deepEqual((await registry.manage({ action: 'memory_save', id: 'development', rules: [], progress: [], expectedHash: '' })).memory.empty, true, '两节都空时不建空笔记');
+  const saved = (await registry.manage({ action: 'memory_save', id: 'development', rules: ['前端项目用 pnpm', '2026-11-01 提交信息不加署名'], progress: [], expectedHash: '' })).memory;
   assert.equal(saved.empty, false);
   assert.match(saved.rules[0], /^\d{4}-\d{2}-\d{2} 前端项目用 pnpm$/);
   assert.equal(saved.rules[1], '2026-11-01 提交信息不加署名');
   assert.deepEqual((await registry.manage({ action: 'memory_summary' })).memories, { development: 2 });
-  await assert.rejects(registry.manage({ action: 'memory_save', id: 'development', rules: ['长'.repeat(520)], progress: [] }), /一条最多 500 字/);
+  await assert.rejects(registry.manage({ action: 'memory_save', id: 'development', rules: ['长'.repeat(520)], progress: [], expectedHash: saved.hash, baseRulesHash: saved.rulesHash, baseProgressHash: saved.progressHash }), /一条最多 500 字/);
+  // 已有记忆省略 expectedHash 会被严格契约拒收（具体错误码 EXPERT_INPUT 且指向 expectedHash），传空串无分节基准也会报 CONFLICT。
+  await assert.rejects(registry.manage({ action: 'memory_save', id: 'development', rules: ['覆盖'], progress: [] }), { name: 'RemoteError', code: 'EXPERT_INPUT', message: /expectedHash/ });
+  await assert.rejects(registry.manage({ action: 'memory_save', id: 'development', rules: ['覆盖'], progress: [], expectedHash: '' }), { code: 'CONFLICT' });
 });

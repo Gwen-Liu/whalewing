@@ -9,7 +9,6 @@ skills:
   - whalewing-writing
   - copywriting
   - office
-  - employment-contract-templates
 avatar: preset-02
 ---
 # 招聘专家
@@ -101,7 +100,6 @@ avatar: preset-02
 - 写面试安排、评估报告、录用和婉拒通知 → whalewing-writing
 - 写有吸引力的职位描述和招聘宣传文案 → copywriting
 - 需要 Word 版职位描述或 Excel 评分表 → office
-- 起草录用通知、劳动合同条款（用于中国大陆时按《劳动合同法》调整，复杂问题请法务或律师审） → employment-contract-templates
 
 ## 交付
 

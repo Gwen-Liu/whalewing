@@ -62,6 +62,16 @@ export function applyMemory(ctx) {
         const context = await memory.context(expert);
         return JSON.stringify({ expertId: expert.id, name: expert.name, path: context.path, memory: context.text || '还没有记过', ...(context.over ? { over: true } : {}) });
       }
+      // 纯参数校验放在审批前，避免明显不合规的写入弹出危险级审批。
+      if (args.action === 'add' || args.action === 'rewrite') {
+        if (!['规矩', '进度'].includes(args.section)) fail('MEMORY_INPUT', '只能写“规矩”或“进度”');
+      }
+      if (args.action === 'add' || args.action === 'add_global') {
+        if (typeof args.text !== 'string' || !args.text.trim() || /[\r\n]/.test(args.text.trim()) || [...args.text.trim()].length > 500) fail('MEMORY_INPUT', '记忆内容须为非空单行，最多 500 字');
+      }
+      if (args.action === 'rewrite') {
+        if (!Array.isArray(args.entries) || args.entries.length > 60 || args.entries.some(item => typeof item !== 'string' || !item.trim() || /[\r\n]/.test(item.trim()))) fail('MEMORY_INPUT', 'entries 须为非空单行文本数组，最多 60 条');
+      }
       // 挂在这位专家名下的定时任务跑起来时没人在旁边批，自己记“进度”不用审批（2026-11-08 真模型验证时卡在这一步）；
       // “规矩”是员工定的做法、关于我是全局的，照样要批。
       const routine = ctx.sessionProjections.stateOf(exec.agent.session, 'whalewingAutomation')?.purpose === 'custom';

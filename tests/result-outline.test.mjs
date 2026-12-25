@@ -106,3 +106,19 @@ test('CSV 的表头：放进来的照写，转成 Excel 以后也认得；没写
   assert.equal(describeFile({ id: 'f1', ...one.files.get('f1').meta }), '- f1 工资表.csv（CSV，10 B，数据 2 行，表头：姓名、工资）');
   assert.ok(fileMetaSchema(z).safeParse({ id: 'f1', ...one.files.get('f1').meta }).success, '主机收得下');
 });
+
+test('按字段拆成超过 40 张工作表（上限 200）：excel-headers 与概要脱敏仍完整覆盖，不因超 40 张失效', async () => {
+  const book = new ExcelJS.Workbook(), sheet = book.addWorksheet('明细');
+  sheet.addRow(['姓名', '金额']);
+  for (let i = 1; i <= 45; i++) sheet.addRow([`绝密客户${i}`, String(i * 100)]);
+  const exec = createExecutor({ runWorker: request => runUtility(request) });
+  const source = new File([await book.xlsx.writeBuffer()], '客户明细.xlsx');
+  const split = (await exec.run('excel-split-by', [source], { sheetName: '明细', columns: '姓名', splitOutput: 'sheets' })).files[0];
+  const sheets = await exec.headers([new File([split.bytes], split.name)]);
+  assert.equal(sheets.length, 45);
+  const one = job({ f1: entry('客户明细.xlsx', [table('明细', ['姓名', '金额'], 45)]), r1: entry(split.name, sheets, ['f1']) });
+  const told = outline(one, 'r1');
+  assert.equal(told.sheets.length, 45);
+  assert.ok(told.sheets.every(row => !row.name && row.order > 0), '全部 45 张衍生表名均已隐去');
+  assert.doesNotMatch(toolboxAnswer('run', { step: 1 }, { outputs: [told] }), /绝密客户/);
+});

@@ -28,7 +28,7 @@ export function tipOf(report) {
 /** 看过哪些条：只记在这台电脑上（浏览器本机存储），留最近 30 期。 */
 const seenKey = 'whalewing:cards:seen';
 export const seenStore = {
-  read() { try { const value = JSON.parse(globalThis.localStorage?.getItem(seenKey) || '{}'); return value && typeof value === 'object' && !Array.isArray(value) ? value : {}; } catch { return {}; } },
+  read() { try { const value = JSON.parse(globalThis.localStorage?.getItem(seenKey) || '{}'); return value && typeof value === 'object' && !Array.isArray(value) ? value : {}; } catch { /* 存储不可用或损坏时按未读处理 */ return {}; } },
   add(issue, key) {
     const value = this.read(), list = Array.isArray(value[issue]) ? value[issue] : [];
     if (list.includes(key)) return value;

@@ -14,7 +14,7 @@ export const officeUpgrades = Object.freeze({ doc: 'docx', xls: 'xlsx', ppt: 'pp
 export const officeLimit = Math.ceil(25 * 1024 * 1024 / 3) * 4;
 // 读文件夹时最多列多少项（文件和子文件夹一起算）。
 export const pathEntryLimit = 500;
-export const limits = { files: 20, text: 8000, name: 260, sheets: 50, headers: 200, header: 120 };
+export const limits = { files: 20, text: 8000, name: 260, sheets: 200, headers: 200, header: 120 };
 
 /** 页面交给主机的文件描述：只有名字、类型、大小这类结构信息，没有内容。 */
 export function fileMetaSchema(z) {

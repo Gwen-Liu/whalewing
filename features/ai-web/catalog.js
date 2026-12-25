@@ -1,4 +1,4 @@
-import { aiWebIcons } from '../../src/utilities/ai-web-icons.js';
+import { aiWebIcons } from './ai-web-icons.js';
 
 /** 只持有经核验的官方地址；登录、额度与网页内容均由厂商和宿主浏览器持有。聊天类 2026-10-12 核验，专门的工具 2026-11-13 核验。 */
 export const aiWebEntries = Object.freeze([

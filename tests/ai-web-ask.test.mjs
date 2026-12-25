@@ -134,8 +134,15 @@ test('剪贴板不让写时发不出去：说明原因，不记这一问、不�
   const key = [...f.storage.keys()].find(name => name.startsWith('whalewing:aiweb-ask:')) ?? 'whalewing:aiweb-ask:http://fixture.local';
   f.storage.set(key, JSON.stringify({ question: '旧问题', text: '旧问题', entries: ['kimi'], at: Date.now() - 13 * 3600 * 1000, notePath: '' }));
   assert.equal(api.currentAsk(), null);
+  assert.equal(f.storage.has(key), false, '过期记录读出时主动从 localStorage 清理');
   f.storage.set(key, JSON.stringify({ question: '新问题', text: '新问题', entries: ['kimi'], at: Date.now() - 3600 * 1000, notePath: '' }));
   assert.equal(api.currentAsk().question, '新问题');
+  // 私密背景和笔记正文只留内存，不落进 localStorage 明文。
+  clipboard(t, true);
+  await api.sendAsk({ entries: [kimi], question: '提纲', text: '我的背景：\n机密客户名单\n\n问题：\n提纲', background: true }, async () => {});
+  const persisted = f.storage.get(key) || '';
+  assert.doesNotMatch(persisted, /机密客户名单/, 'localStorage 不持久化背景和笔记正文');
+  assert.equal(api.currentAsk().text, '我的背景：\n机密客户名单\n\n问题：\n提纲', '当前会话内存仍保留完整正文供复贴');
   f.unmount();
 });
 
@@ -155,7 +162,7 @@ test('我的背景读《关于我》的正文；没有这篇或还是空的时�
 // —— 提问台的界面：只核对组件的交互约定；真的打开网页、读写知识库由上面的接线测试和隔离环境走查证明。——
 const { createAiWebView } = await import('../features/ai-web/view.js');
 const { aiWebEntries, aiWebGuide, aiWebScenes } = await import('../features/ai-web/catalog.js');
-const { aiWebFaces } = await import('../src/utilities/ai-web-faces.js');
+const { aiWebFaces } = await import('../features/ai-web/ai-web-faces.js');
 const { worldPersonas } = await import('../src/model-world-persona.js');
 const nodes = tree => !tree || typeof tree !== 'object' ? [] : [tree, ...(tree.props?.children || []).flatMap(nodes)];
 const textOf = node => typeof node === 'string' ? node : nodes(node).flatMap(item => item.props.children.filter(child => typeof child === 'string')).join('');

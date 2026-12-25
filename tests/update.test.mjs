@@ -18,15 +18,15 @@ test('版本先后按 SemVer：预发布逐段比，数字段按数值，正式�
   assert.equal(compareVersions('0.2.1', '0.2.1-rc.9.9'), 1);
   assert.equal(compareVersions('0.2.1-rc.5.1', '0.2.1-stable.1'), -1, 'rc 在字母序上排在 stable 前');
   assert.equal(compareVersions('0.3.0-rc.1.1', '0.2.9'), 1);
-  assert.throws(() => compareVersions('latest', '0.2.1'));
+  assert.throws(() => compareVersions('latest', '0.2.1'), /版本号不合规：latest/);
 });
 
 test('只有从 npm 版本号或安装包装的才在这里更新，本机目录装的说明去开发目录更新', () => {
   assert.equal(installSource('dsh-whalewing@0.2.1-rc.5.2'), 'registry');
   assert.equal(installSource('https://registry.npmmirror.com/dsh-whalewing/-/dsh-whalewing-0.2.1-rc.5.3.tgz'), 'tarball');
   assert.equal(installSource('file:E:/release/dsh-whalewing-0.2.1-rc.5.3.tgz'), 'tarball');
-  assert.equal(installSource('link:E:/gwenliu/WhaleWing/plugins/whalewing'), 'local');
-  assert.equal(installSource('file:E:/gwenliu/WhaleWing/plugins/whalewing'), 'local');
+  assert.equal(installSource('link:E:/dev/whalewing'), 'local');
+  assert.equal(installSource('file:E:/dev/whalewing'), 'local');
   assert.equal(installSource(undefined), 'unknown');
 });
 

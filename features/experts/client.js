@@ -13,7 +13,7 @@ import { expertActivity, rosterOf, sortInUse, daysAgo, defaultIdleDays } from '.
 const shortTime = value => { const time = new Date(value); return Number.isFinite(time.getTime()) ? new Intl.DateTimeFormat('zh-CN', { timeZone: 'Asia/Shanghai', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', hour12: false }).format(time) : ''; };
 // “有新结果”：定时任务上次运行之后员工还没在详情里看过。只是这台电脑上的提示，存不下时照常显示。
 const seenKey = 'whalewing.expertSeen';
-const readSeen = () => { try { return JSON.parse(window.localStorage.getItem(seenKey) || '{}') || {}; } catch { return {}; } };
+const readSeen = () => { try { return JSON.parse(window.localStorage.getItem(seenKey) || '{}') || {}; } catch { /* 存储不可用或损坏时按未查看处理 */ return {}; } };
 const markSeen = id => { try { window.localStorage.setItem(seenKey, JSON.stringify({ ...readSeen(), [id]: Date.now() })); } catch { /* 存不下就下次还提示。 */ } };
 
 /** 本页持有自己的草稿、动作和恢复状态；切走时不把状态交给外壳。 */
@@ -51,7 +51,7 @@ export function createView(kit) {
       let live = true;
       api.expertRequest({ action: 'catalog' }).then(value => { if (live) setCatalog(value); }, reason => { if (live) setError(reason.message); });
       if (!expert) api.expertRequest({ action: 'templates' }).then(value => { if (live) setTemplates(value.templates); }, reason => { if (live) setError(reason.message); });
-      return () => { live = false; modal.current?.close(); previous?.focus(); };
+      return () => { live = false; modal.current?.close(); if (previous?.isConnected) previous.focus(); };
     }, []);
     // 套用模板只填表单，创建前都能改；保存时没装的技能会被拒收，所以只保留当前装了的，跳过的告诉员工。
     const applyTemplate = template => {

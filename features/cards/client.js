@@ -1,10 +1,9 @@
-import { newsContract } from './contract.js';
+import { newsContract, newsSourceLimit, readingLimits } from './contract.js';
 import { bookExtensions } from './library/limits.js';
 import { createTipsView } from './tips.js';
 import { registerFeature } from '../../src/shell/feature.js';
 import { createMarkdown } from '../../src/shell/markdown.js';
 import { useFeature } from '../../src/shell/feature.js';
-import { readingLimits } from './contract.js';
 import { createHomeBoard, newsKey } from './home.js';
 import { flowOf, locateAll, selectionIn, paint, unpaint, hitAt, canPaint } from './highlights.js';
 
@@ -92,7 +91,7 @@ export function createView(kit) {
    */
   const readerKey = 'whalewing.reader';
   const readerStore = {
-    read() { try { return JSON.parse(globalThis.localStorage?.getItem(readerKey) || '{}') || {}; } catch { return {}; } },
+    read() { try { return JSON.parse(globalThis.localStorage?.getItem(readerKey) || '{}') || {}; } catch { /* 存储不可用或损坏时使用默认阅读设置 */ return {}; } },
     write(update) {
       try {
         const value = update(this.read());
@@ -1007,11 +1006,11 @@ export function createView(kit) {
             h('label', { className: 'ww-field' }, t('newsFocus'), h('textarea', { value: newsEditor.field.focus, disabled: busy, onChange: event => patchNews('focus', event.target.value) })),
             h('label', { className: 'ww-choice' }, h('input', { type: 'checkbox', checked: newsEditor.field.enabled, disabled: busy, onChange: event => patchNews('enabled', event.target.checked) }), t('newsEnabled')),
             h('h3', null, t('newsSources')), help('newsSourceHelp'),
-            ...choices.map(source => h('label', { key: source.url, className: 'ww-choice' }, h('input', { type: 'checkbox', checked: newsEditor.field.sources.some(item => item.url === source.url), disabled: busy || newsEditor.field.sources.length >= 10 && !newsEditor.field.sources.some(item => item.url === source.url), onChange: () => toggleSource(source) }), source.name, ' · ', source.url)),
+            ...choices.map(source => h('label', { key: source.url, className: 'ww-choice' }, h('input', { type: 'checkbox', checked: newsEditor.field.sources.some(item => item.url === source.url), disabled: busy || newsEditor.field.sources.length >= newsSourceLimit && !newsEditor.field.sources.some(item => item.url === source.url), onChange: () => toggleSource(source) }), source.name, ' · ', source.url)),
             h('details', null, h('summary', null, t('newsSourceAdd')),
               field('newsSourceName', newsSource.name, value => setNewsSource(source => ({ ...source, name: value }))), field('newsSourceUrl', newsSource.url, value => setNewsSource(source => ({ ...source, url: value })), { type: 'url' }),
               ...[['kind', 'newsSourceKind', ['primary', 'newsPrimary'], ['media', 'newsMedia']], ['region', 'newsSourceRegion', ['domestic', 'newsDomestic'], ['overseas', 'newsOverseas']]].map(([key, label, ...options]) => h('label', { className: 'ww-field', key }, t(label), h('select', { value: newsSource[key], disabled: busy, onChange: event => setNewsSource(source => ({ ...source, [key]: event.target.value })) }, h('option', { value: '' }, t('newsSourceChoose')), ...options.map(([value, text]) => h('option', { value, key: value }, t(text)))))),
-              button('newsSourceAdd', () => { patchNews('sources', [...newsEditor.field.sources, { ...newsSource }]); setNewsSource({ name: '', url: '', kind: '', region: '' }); }, !newsSource.name.trim() || !newsSource.url.trim() || !newsSource.kind || !newsSource.region || newsEditor.field.sources.length >= 10 || newsEditor.field.sources.some(source => source.url === newsSource.url))))),
+              button('newsSourceAdd', () => { patchNews('sources', [...newsEditor.field.sources, { ...newsSource }]); setNewsSource({ name: '', url: '', kind: '', region: '' }); }, !newsSource.name.trim() || !newsSource.url.trim() || !newsSource.kind || !newsSource.region || newsEditor.field.sources.length >= newsSourceLimit || newsEditor.field.sources.some(source => source.url === newsSource.url))))),
         library && bookEditor && h(Drawer, { title: t('libraryEditTitle'), busy, onClose: () => bookChanged(bookEditor) ? setConfirm({ kind: 'bookDraft' }) : setBookEditor(null),
           footer: [button('cancel', () => bookChanged(bookEditor) ? setConfirm({ kind: 'bookDraft' }) : setBookEditor(null), false, { key: 'cancel' }), button('librarySave', saveBook, !bookEditor.title.trim() || !bookChanged(bookEditor), { key: 'save', className: 'ww-primary' })] },
           h('fieldset', { className: 'ww-news-form', disabled: busy },

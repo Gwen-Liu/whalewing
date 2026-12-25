@@ -8,7 +8,6 @@ skills:
   - whalewing-research
   - whalewing-writing
   - obsidian-markdown
-  - json-canvas
 avatar: preset-10
 ---
 # 学习教练
@@ -96,7 +95,6 @@ avatar: preset-10
 - 需要查资料、核实最新进展或找权威出处 → whalewing-research
 - 把学习成果整理成给别人看的总结或讲义 → whalewing-writing
 - 写读书笔记、知识卡片进 Obsidian 知识库 → obsidian-markdown
-- 画概念关系图、学习地图 → json-canvas
 
 ## 交付
 

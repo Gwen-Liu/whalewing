@@ -171,7 +171,7 @@ export function createUtilityViews(React, workerSource, services = {}) {
   const css = [
     '.ww-tool-directory{display:flex;flex-direction:column;margin:0}',
     '.ww-tool-card{display:flex;flex-direction:column;border-bottom:1px solid var(--ww-line)}.ww-tool-card:last-child{border-bottom:0}',
-    '.ww-tool-card-head{all:unset;box-sizing:border-box;display:grid;grid-template-columns:auto minmax(0,1fr) auto auto;align-items:center;column-gap:10px;width:100%;min-height:0!important;padding:11px 8px!important;border:0!important;border-radius:10px!important;background:transparent!important;box-shadow:none!important;text-align:left;font:inherit;cursor:pointer;color:var(--ww-ink)!important}.ww-tool-card-head:hover{background:var(--ww-hover,var(--ww-tint))!important}.ww-tool-card-head:focus-visible{outline:2px solid var(--ww-accent)}.ww-tool-card-title{min-width:0}.ww-tool-card-head strong{display:block;font:600 15px/1.35 var(--ww-serif);letter-spacing:.01em}.ww-tool-card-head small{display:block;margin-top:2px;font-size:12px;color:var(--dsw-alias-label-secondary);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.ww-tool-card .ww-tool-icon{width:auto;height:auto;background:none}.ww-tool-count{font-size:12px;color:var(--dsw-alias-label-secondary);white-space:nowrap}.ww-tool-chev{display:inline-block;color:var(--dsw-alias-label-secondary);transition:transform .15s}.ww-tool-card-head[aria-expanded=true] .ww-tool-chev{transform:rotate(90deg)}.ww-tool-card .ww-tool-chips{padding:2px 8px 14px 36px}',
+    '.ww-tool-card-head{all:unset;box-sizing:border-box;display:grid;grid-template-columns:auto minmax(0,1fr) auto auto;align-items:center;column-gap:10px;width:100%;min-height:0!important;padding:11px 8px!important;border:0!important;border-radius:10px!important;background:transparent!important;box-shadow:none!important;text-align:left;font:inherit;cursor:pointer;color:var(--ww-ink)!important}.ww-tool-card-head:hover{background:var(--ww-hover,var(--ww-tint))!important}.ww-tool-card-head:focus-visible{outline:2px solid var(--ww-brand)}.ww-tool-card-title{min-width:0}.ww-tool-card-head strong{display:block;font:600 15px/1.35 var(--ww-serif);letter-spacing:.01em}.ww-tool-card-head small{display:block;margin-top:2px;font-size:12px;color:var(--dsw-alias-label-secondary);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.ww-tool-card .ww-tool-icon{width:auto;height:auto;background:none}.ww-tool-count{font-size:12px;color:var(--dsw-alias-label-secondary);white-space:nowrap}.ww-tool-chev{display:inline-block;color:var(--dsw-alias-label-secondary);transition:transform .15s}.ww-tool-card-head[aria-expanded=true] .ww-tool-chev{transform:rotate(90deg)}.ww-tool-card .ww-tool-chips{padding:2px 8px 14px 36px}',
     '.ww-tool-icon{display:inline-flex;align-items:center;justify-content:center;width:40px;height:40px;border-radius:11px;flex:none;background:var(--ww-surface-2);color:var(--ww-ink-2)}',
     '.ww-tool-chips{display:flex;flex-wrap:wrap;gap:6px}.ww-tool-chip{min-height:0!important;font-size:12.5px!important;padding:3px 10px!important;border-radius:999px!important;border:1px solid var(--ww-line)!important;background:transparent!important;color:var(--ww-ink-2)!important;cursor:pointer}.ww-tool-chip:hover{color:var(--ww-ink)!important;border-color:var(--ww-line-2)!important;background:var(--ww-tint)!important}',
     '.ww-tool-results{display:grid;gap:6px;margin-top:16px}.ww-tool-hit{display:flex!important;align-items:center;gap:12px;text-align:left;padding:10px 14px!important;border-radius:12px!important}.ww-tool-hit .ww-tool-icon{width:32px;height:32px;border-radius:9px}.ww-tool-hit small{color:var(--dsw-alias-label-secondary);margin-left:auto}',
@@ -341,7 +341,9 @@ export function createUtilityViews(React, workerSource, services = {}) {
         settings.leftTable && settings.leftTable === settings.rightTable && h('p', { role: 'alert' }, '主表和查找表不能是同一张表'),
         candidates.length > 0 && h('fieldset', { className: 'ww-tool-columns' }, h('legend', null, '要补过来的列'), candidates.map(name => h('label', { key: name }, h('input', { type: 'checkbox', checked: settings.joinColumns.includes(name), disabled: state.busy, onChange: event => update('joinColumns', event.target.checked ? [...settings.joinColumns, name] : settings.joinColumns.filter(column => column !== name)) }), ' ', name))),
         state.tables.length > 0 && h('div', { className: 'ww-row' }, select('joinType', '关联方式', [['left', '保留主表全部行（没匹配到的留空）'], ['inner', '只保留两边都有的行']]),
-          h('label', { className: 'ww-field' }, '关键值比较', h('span', null, h('input', { type: 'checkbox', checked: settings.ignoreCase, disabled: state.busy, onChange: event => update('ignoreCase', event.target.checked) }), ' 忽略大小写　', h('input', { type: 'checkbox', checked: settings.numericKey, disabled: state.busy, onChange: event => update('numericKey', event.target.checked) }), ' 数字按数值比较（001 = 1）'))));
+          h('div', { className: 'ww-field' }, h('span', null, '关键值比较'), h('div', { className: 'ww-row' },
+            h('label', { className: 'ww-choice' }, h('input', { type: 'checkbox', checked: settings.ignoreCase, disabled: state.busy, onChange: event => update('ignoreCase', event.target.checked) }), '忽略大小写'),
+            h('label', { className: 'ww-choice' }, h('input', { type: 'checkbox', checked: settings.numericKey, disabled: state.busy, onChange: event => update('numericKey', event.target.checked) }), '数字按数值比较（001 = 1）')))));
     };
     const changePage = (index, patch) => setLayout(previous => previous.map((entry, i) => i === index ? { ...entry, ...patch(entry) } : entry));
     /** 页面缩略图：按住缩略图或它前面的小点拖动调整顺序，逐页旋转、删除（可恢复）。 */
@@ -459,6 +461,7 @@ export function createUtilityViews(React, workerSource, services = {}) {
     const [query, setQuery] = React.useState(''), [opened, setOpened] = React.useState(null), [minimized, setMinimized] = React.useState(false);
     // 窗口里功能项的进度（页头胶囊、做好了的提示、页签上的点都看它）和“关掉前先问一句”。
     const [status, setStatus] = React.useState(null), [asking, setAsking] = React.useState(false);
+    const [switchPending, setSwitchPending] = React.useState(null);
     // 展开了哪些分类：默认都收起，分类多了也不占地方；抽屉关上再打开还是上次的样子。
     const [expanded, setExpanded] = React.useState([]);
     const toggle = id => setExpanded(previous => previous.includes(id) ? previous.filter(value => value !== id) : [...previous, id]);
@@ -500,12 +503,19 @@ export function createUtilityViews(React, workerSource, services = {}) {
     const mark = opened && !active ? ({ running: ['busy', '办公工坊：还在处理'], done: ['done', '办公工坊：做好了，结果还没下载'], failed: ['failed', '办公工坊：没做成'] })[status?.kind] : null;
     React.useEffect(() => { host.setAttention?.(mark ? { tone: mark[0], label: mark[1] } : null); }, [mark?.[0]]);
     React.useEffect(() => () => host.setAttention?.(null), []);
-    const open = (tool, functionId, event) => {
-      if (opened && opened.tool.id !== tool.id && !globalThis.confirm('关闭当前窗口并清除其中的输入和下载结果，打开另一个分类？')) return;
-      if (!opened || opened.tool.id !== tool.id) opener.current = event?.currentTarget ?? null;
+    const commitOpen = (tool, functionId, target) => {
+      if (!opened || opened.tool.id !== tool.id) opener.current = target ?? null;
       if (!opened || opened.tool.id !== tool.id) { setStatus(null); setAsking(false); }
       setOpened(previous => ({ tool, functionId, request: (previous?.request ?? 0) + 1 })); setMinimized(false);
       onClose?.();
+    };
+    const open = (tool, functionId, event) => {
+      const target = event?.currentTarget ?? null;
+      if (opened && opened.tool.id !== tool.id) {
+        if (host?.ConfirmDialog) { setSwitchPending({ tool, functionId, target }); return; }
+        if (!globalThis.confirm('关闭当前窗口并清除其中的输入和下载结果，打开另一个分类？')) return;
+      }
+      commitOpen(tool, functionId, target);
     };
     const keyword = query.trim();
     const hits = keyword ? searchUtilities(keyword) : [], gaps = keyword ? utilityGapsFor(keyword) : [];
@@ -529,6 +539,7 @@ export function createUtilityViews(React, workerSource, services = {}) {
     return h('section', { hidden: !active, 'aria-label': copy.title },
       h('style', null, css),
       opened && h(ToolWindow, { key: opened.tool.id, tool: opened.tool, initial: opened.functionId, request: opened.request, active, minimized, onMinimize: setMinimized, onClose: close, onStatus: setStatus, asking, onAsk: ask, onCancelClose: () => setAsking(false) }),
+      switchPending && host?.ConfirmDialog && h(host.ConfirmDialog, { title: '切换分类', message: '关闭当前窗口并清除其中的输入和下载结果，打开另一个分类？', confirmLabel: '切换分类', cancelLabel: '取消', danger: true, onCancel: () => setSwitchPending(null), onConfirm: () => { const next = switchPending; setSwitchPending(null); commitOpen(next.tool, next.functionId, next.target); } }),
       shelfOpen && (onClose ? h(React.Fragment, null, h('div', { className: 'ww-tool-scrim', onClick: onClose }), shelf) : shelf));
   }
 

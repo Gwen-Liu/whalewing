@@ -177,7 +177,13 @@ export function probeGrade(question, reply) {
 export function probeFrameDocument(html) {
   const policy = '<meta http-equiv="Content-Security-Policy" content="default-src \'none\'; script-src \'unsafe-inline\'; style-src \'unsafe-inline\'; img-src data:">';
   const source = String(html ?? '');
-  return /<head[^>]*>/i.test(source) ? source.replace(/<head[^>]*>/i, head => `${head}${policy}`) : `<!doctype html><html><head><meta charset="utf-8">${policy}</head>${/<body/i.test(source) ? source.replace(/^[\s\S]*?(<body)/i, '$1').replace(/<\/html>\s*$/i, '') : `<body>${source}</body>`}</html>`;
+  // 仅当文档开头严格是可选 doctype + html + head（之前没有任何注释、文本或标签）时把 CSP 插在 <head> 首位；
+  // 否则一律从文档第 0 字节包上含 CSP 的 <head>，杜绝 <!-- <head> --> 注释或前置标签/脚本绕过 CSP。
+  const leadingHead = /^\s*(?:<!doctype\b[^>]*>\s*)?(?:<html\b[^>]*>\s*)?<head\b[^>]*>/i;
+  if (leadingHead.test(source)) return source.replace(leadingHead, head => `${head}${policy}`);
+  const withoutDoctype = source.replace(/^\s*<!doctype\b[^>]*>\s*/i, '');
+  if (/^\s*<html\b[^>]*>/i.test(withoutDoctype)) return `<!doctype html><html><head><meta charset="utf-8">${policy}</head>${withoutDoctype.replace(/^\s*<html\b[^>]*>/i, '')}`;
+  return `<!doctype html><html><head><meta charset="utf-8">${policy}</head>${/^\s*<body\b/i.test(withoutDoctype) ? withoutDoctype.replace(/<\/html>\s*$/i, '') : `<body>${withoutDoctype}</body>`}</html>`;
 }
 /** SVG 用图片方式显示（图片里的脚本不会运行）。 */
 export const probeSvgUrl = svg => `data:image/svg+xml;charset=utf-8,${encodeURIComponent(String(svg ?? ''))}`;

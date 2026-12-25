@@ -87,6 +87,9 @@ test('派出去的卡片只占一行，按任务的实时进度显示，按钮�
   const done = render();
   assert.match(textOf(done), /产品专家做完了：整理需求文档/);
   assert.equal(nodes(done).some(node => node.type === 'details'), false, '交付和交接说明不在小鲸对话里展开，到专家团队页中间那栏看');
+  // 专家改名后仍按不变的 expertId 匹配头像，不丢失。
+  api.experts = () => ({ experts: [{ id: 'requirements', name: '产品负责人（改名）' }] });
+  assert.ok(nodes(render()).some(node => node.type === 'Avatar' && node.props.expert.id === 'requirements'), '改名后仍按 expertId 找到头像');
 });
 
 test('员工在审批里点了拒绝：三张卡片都说“你没有批准”，不把给模型看的英文原话给员工', () => {
@@ -108,4 +111,49 @@ test('员工在审批里点了拒绝：三张卡片都说“你没有批准”�
   // 别的失败照旧写原因。
   const other = edit({ phase: 'result', block: { kind: 'result', call: { argsRaw: '{}' }, isError: true, content: [{ type: 'text', text: 'Error: 名字和已有专家重复' }] } });
   assert.equal(textOf(other), '专家没有保存：名字和已有专家重复');
+});
+
+test('回归 B10：digest 只标记展示出来的末尾 12 条，临时读取失败不锁死 unknown，过期记录会被清理', async () => {
+  const rows = new Map();
+  const table = {
+    get: id => rows.get(id),
+    keys: () => [...rows.keys()],
+    put: async (id, value) => { rows.set(id, value); },
+    delete: async id => { rows.delete(id); },
+  };
+  let now = 1_700_000_000_000;
+  let failTransient = true;
+  const logs = {};
+  const book = new DispatchBook(table, async id => {
+    if (id === 'transient' && failTransient) throw new Error('disk busy');
+    return { events: logs[id] };
+  }, () => now);
+  // 过期条目
+  await book.record({ sessionId: 'expired', expertId: 'writing', expertName: '写作专家', title: '过期任务', from: 'x' });
+  logs.expired = [...mark('e', '过期任务'), { type: 'turn/start' }, end('completed')];
+  now += 8 * 24 * 3600 * 1000;
+  // 临时读取失败条目
+  await book.record({ sessionId: 'transient', expertId: 'research', expertName: '研究专家', title: '临时抖动', from: 'x' });
+  logs.transient = [...mark('t', '临时抖动'), { type: 'turn/start' }, reply('恢复后可读'), end('completed')];
+  // 超过 12 条已完成任务（共 14 条）
+  for (let i = 1; i <= 14; i++) {
+    now += 1000;
+    const id = `done-${i}`;
+    await book.record({ sessionId: id, expertId: 'development', expertName: '研发专家', title: `任务${i}`, from: 'x' });
+    logs[id] = [...mark(`c-${i}`, `任务${i}`), { type: 'turn/start' }, reply(`交付${i}`), end('completed')];
+  }
+  const first = await book.digest();
+  assert.equal(rows.has('expired'), false, '超过 7 天的过期记录应自动清理');
+  assert.equal(rows.get('transient').reported, null, '临时读取失败不能永久标成 unknown');
+  assert.equal(rows.get('done-1').reported, null, '未展示的旧条目不应提前标为已播报');
+  assert.equal(rows.get('done-2').reported, null, '未展示的第 2 条也不应提前标为已播报');
+  assert.equal(rows.get('done-14').reported, 'completed', '已展示的条目才标为已播报');
+  assert.match(first, /任务14/);
+  assert.doesNotMatch(first, /任务1（/);
+  // 第二次 digest：未展示的 done-1/done-2 以及恢复可读的 transient 都应补报
+  failTransient = false;
+  const second = await book.digest();
+  assert.match(second, /临时抖动.*恢复后可读/);
+  assert.match(second, /任务1（/);
+  assert.match(second, /任务2（/);
 });

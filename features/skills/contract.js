@@ -44,7 +44,7 @@ export function skillLibraryContract(z) {
   const entry = z.strictObject({
     id, name: text, description: text, origin: z.enum(['builtin', 'user', 'override', 'evolution']), hash,
     actions: z.array(z.enum(['read', 'update', 'remove', 'reset', 'evolve'])),
-    discovery: z.enum(['available', 'catalogued', 'shadowed', 'unavailable', 'inactive', 'unknown']), issue: text.optional(),
+    discovery: z.enum(['available', 'catalogued', 'shadowed', 'unavailable', 'inactive', 'unknown']), issue: text.optional(), retired: z.literal(true).optional(),
     editId: id.optional(), baseId: id.optional(), baseHash: hash.optional(), baseUpdated: z.literal(true).optional(), state: state.optional(), review: review.optional(),
     source: z.strictObject({ kind: z.literal('skills.sh'), id: text }).optional(),
   });

@@ -280,7 +280,7 @@ test('真实Typert与StorageDomain懒接线：资讯保存读回、重载保留�
   assert.ok(h.ctx.typert.getPackage('dsh-whalewing/cards'));
   assert.ok(h.ctx.typert.getPackage('dsh-whalewing/model-world'));
   assert.equal(h.cards.resource.owner, undefined); assert.equal(h.world.modelWorld, undefined);
-  await assert.rejects(h.cards.manageNews({ action: 'save', field: {} }));
+  await assert.rejects(h.cards.manageNews({ action: 'save', field: {} }), { code: 'ZodError' });
   assert.equal(h.cards.resource.owner, undefined);
   const list = await h.cards.manageNews({ action: 'list' });
   assert.equal(list.fields[0].enabled, true); assert.equal(list.dependencies.scheduleAvailable, false);

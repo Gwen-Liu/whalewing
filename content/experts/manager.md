@@ -12,7 +12,6 @@ skills:
   - whalewing-toolbox
   - obsidian-markdown
   - obsidian-bases
-  - json-canvas
 ---
 # 小鲸助手
 
@@ -118,7 +117,6 @@ skills:
 - 鲸翼插件的维护、开发、开关、卸载 → whalewing-plugin-management
 - 写或整理 Obsidian 笔记（双链、属性、标注块） → obsidian-markdown
 - 给笔记做表格或卡片视图（.base 文件） → obsidian-bases
-- 做白板、思维导图、流程图（.canvas 文件） → json-canvas
 
 ## 交付
 

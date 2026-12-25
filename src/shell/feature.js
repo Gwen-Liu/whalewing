@@ -79,7 +79,7 @@ export function useFeature(React, workbench, id) {
   const run = (task, success) => workbench.run(task, success, error => current.current.onError?.(error));
   const button = (key, onClick, disabled = false, props = {}) => h('button', { type: 'button', onClick: (...args) => { workbench.notify(null); return onClick(...args); }, disabled: snapshot.busy || disabled, ...props }, t(key));
   const field = (key, value, onChange, props = {}) => h('label', { className: 'ww-field' }, t(key), h('input', { value, onChange: event => onChange(event.target.value), disabled: snapshot.busy, ...props }));
-  return { api, t, notify: workbench.notify, busy: snapshot.busy, operation, run, setError: workbench.setError, button, field,
+  return { api, t, notify: workbench.notify, busy: snapshot.busy, snapshot, operation, run, setError: workbench.setError, button, field,
     row: (...children) => h('div', { className: 'ww-row' }, ...children), help: key => h('p', { className: 'ww-muted' }, t(key)),
     bind: handlers => { current.current = handlers; }, dirty: core.guarded(), openAssistant: prompt => workbench.assistant.open(prompt),
   };

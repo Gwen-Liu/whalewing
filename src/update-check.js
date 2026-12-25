@@ -4,6 +4,8 @@
  * 但它只推荐正式版、更新时先卸载再装，鲸翼不用它（2026-11-06 用户定）。有热重载时，按包名安装已装的包会被拒绝。
  * 安装新版本的安装包地址（tarball）不按包名拦，装好后原地换成新版、重启 DSH 生效，所以更新给的是安装包地址。
  */
+import { readBounded } from './bounded-read.js';
+
 export const PACKAGE_NAME = 'dsh-whalewing';
 export const releasePage = version => `https://github.com/gwen-liu/whalewing/releases/tag/v${version}`;
 
@@ -51,7 +53,7 @@ const normalize = url => {
     const parsed = new URL(url);
     if (!['http:', 'https:'].includes(parsed.protocol) || parsed.username || parsed.password) return null;
     return parsed.href.endsWith('/') ? parsed.href : `${parsed.href}/`;
-  } catch { return null; }
+  } catch { /* 非法安装源地址直接跳过 */ return null; }
 };
 
 /** 按 DSH 安装时的顺序问安装源：先配置的或 pnpm 自己指向的，再备用源；没有可用配置时问 npm 官方源和国内镜像。 */
@@ -83,9 +85,9 @@ async function readDocument(registry, { fetch, timeoutMs, signal }) {
   const response = await fetch(`${registry}${PACKAGE_NAME}`, { headers: { accept: 'application/json' }, redirect: 'follow', signal: AbortSignal.any([signal, AbortSignal.timeout(timeoutMs)]) });
   if (response.status === 404) return { missing: true };
   if (!response.ok) throw new Error(`安装源回复 ${response.status}`);
-  const text = await response.text();
-  if (Buffer.byteLength(text) > MAX_DOCUMENT_BYTES) throw new Error('安装源回复的版本列表过大');
-  const document = JSON.parse(text);
+  const raw = await readBounded(response, MAX_DOCUMENT_BYTES);
+  if (!raw) throw new Error('安装源回复的版本列表过大');
+  const document = JSON.parse(Buffer.from(raw.buffer, raw.byteOffset, raw.byteLength).toString('utf8'));
   if (!document || typeof document !== 'object' || typeof document.versions !== 'object') throw new Error('安装源回复的不是 npm 包信息');
   return { document };
 }

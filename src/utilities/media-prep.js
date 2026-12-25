@@ -26,7 +26,15 @@ export async function decodeAudio(file, { start = 0, end = null } = {}, platform
 export function frameTimes(value, duration) {
   const text = String(value || '').trim();
   const every = text.match(/^每\s*(\d+(?:\.\d+)?)\s*秒$/);
-  const times = every ? Array.from({ length: Math.floor(duration / Number(every[1])) + 1 }, (_, index) => index * Number(every[1])) : text.split(/[,，\s]+/).filter(Boolean).map(Number);
+  let times;
+  if (every) {
+    const step = Number(every[1]);
+    if (!Number.isFinite(step) || step <= 0) fail('间隔须大于 0 秒，例如“每 5 秒”');
+    if (!Number.isFinite(duration) || duration < 0) fail('无法确定视频时长');
+    const count = Math.floor(duration / step) + 1;
+    if (count > 50) fail('一次最多截取 50 张，请增大间隔');
+    times = Array.from({ length: count }, (_, index) => index * step);
+  } else times = text.split(/[,，\s]+/).filter(Boolean).map(Number);
   if (!times.length || times.some(time => !Number.isFinite(time) || time < 0)) fail('请填写时间点，如“1, 5.5, 10”，或“每 5 秒”');
   const valid = times.filter(time => time <= duration);
   if (!valid.length) fail(`时间点超出视频时长 ${duration.toFixed(1)} 秒`);
@@ -42,14 +50,18 @@ export async function captureFrames(file, value, platform = globalThis) {
   const url = platform.URL.createObjectURL(file), video = document.createElement('video');
   video.muted = true; video.preload = 'auto'; video.src = url;
   const once = (name, timeout = 15000) => new Promise((resolve, reject) => {
-    const timer = platform.setTimeout(() => reject(new Error('视频读取超时，可能编码不受支持')), timeout);
-    video.addEventListener(name, () => { platform.clearTimeout(timer); resolve(); }, { once: true });
-    video.addEventListener('error', () => { platform.clearTimeout(timer); reject(new Error('无法读取这个视频，编码可能不受支持（常见的 H.264 MP4 可用）')); }, { once: true });
+    const cleanup = () => { platform.clearTimeout(timer); video.removeEventListener(name, onOk); video.removeEventListener('error', onErr); };
+    const onOk = () => { cleanup(); resolve(); };
+    const onErr = () => { cleanup(); reject(new Error('无法读取这个视频，编码可能不受支持（常见的 H.264 MP4 可用）')); };
+    const timer = platform.setTimeout(() => { cleanup(); reject(new Error('视频读取超时，可能编码不受支持')); }, timeout);
+    video.addEventListener(name, onOk, { once: true });
+    video.addEventListener('error', onErr, { once: true });
   });
+  let canvas = null;
   try {
     await once('loadedmetadata');
     const times = frameTimes(value, video.duration);
-    const canvas = document.createElement('canvas'); canvas.width = video.videoWidth; canvas.height = video.videoHeight;
+    canvas = document.createElement('canvas'); canvas.width = video.videoWidth; canvas.height = video.videoHeight;
     if (!canvas.width || !canvas.height) fail('这个文件没有视频画面');
     const context = canvas.getContext('2d'), files = [], base = file.name.replace(/\.[^.]+$/, '').replace(/[<>:"/\\|?*\x00-\x1f]/g, '_').slice(0, 80) || '视频';
     for (const time of times) {
@@ -65,5 +77,5 @@ export async function captureFrames(file, value, platform = globalThis) {
       return { summary: `已截取 ${files.length} 张，${canvas.width} × ${canvas.height}`, files: [{ name: `${base}-截图.zip`, mime: 'application/zip', bytes: zipSync(Object.fromEntries(files.map(item => [item.name, item.bytes])), { level: 0 }) }], listing: files.map(item => item.name) };
     }
     return { summary: `已截取 ${files.length} 张，${canvas.width} × ${canvas.height}`, files, listing: [] };
-  } finally { video.removeAttribute('src'); video.load?.(); platform.URL.revokeObjectURL(url); }
+  } finally { if (canvas) { canvas.width = 0; canvas.height = 0; } video.removeAttribute('src'); video.load?.(); platform.URL.revokeObjectURL(url); }
 }

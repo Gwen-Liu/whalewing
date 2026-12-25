@@ -313,4 +313,10 @@ test('扩展任务按天读会话：只读登记以后、没暂停时的普通�
   await assert.rejects(run({ action: 'day_sources' }), { code: 'TASK_SESSIONS' });
   progress = { ...progress, readSessions: true, registered: false };
   await assert.rejects(run({ action: 'day_read', sessionId: 'work', date: d2 }), { code: 'EXTENSION_TASK_CLOSED' });
+  // 会话身份绑定与定时指令核验：记录里的 sessionId 与调用会话不符、或最近定时送达指令与扩展登记不符均拒收。
+  progress = { registered: true, readSessions: true, record: { ...record, sessionId: 'other-task' }, expectedPrompt: '原始指令' };
+  await assert.rejects(run({ action: 'day_sources' }), { code: 'TASK_SESSIONS' });
+  progress = { registered: true, readSessions: true, record, expectedPrompt: '原始指令' };
+  const tamperedSession = { id: 'task', snapshotEvents: () => [{ seq: 0, type: 'user/message', data: { id: 'm1', role: 'user', source: { kind: 'schedule' }, content: [{ type: 'text', text: '[SCHEDULE REMINDER]\nreminder_id: t1\nscheduled_at: 2026-12-24T00:00:00Z\nreminder_prompt_json: "篡改后的指令"' }] } }] };
+  await assert.rejects(core.execute({ action: 'day_sources' }, { kind: 'model', agent: { session: tamperedSession } }), { code: 'ROUTINE_PROMPT' });
 });

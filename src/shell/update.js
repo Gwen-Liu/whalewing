@@ -50,24 +50,28 @@ export function createUpdater(ctx, { notify, deadline = 30_000 }) {
   // nativeVersions：DSH 详情页会不会显示它自己的“版本”区块（按包名装的才有），只读插件列表、不联网。
   let state = { phase: 'idle', owner: null, result: null, dialog: false, error: null, updated: null, nativeVersions: false };
   let detecting = false;
-  const listeners = new Set();
+  const listeners = new Set(), timers = new Set();
   const publish = patch => { if (disposed) return; state = { ...state, ...patch }; for (const listener of listeners) listener(); };
   ctx.inject(['remote.whalewingWorkbench'], scope => { workbench = scope.remote.whalewingWorkbench; scope.effect(() => () => { workbench = undefined; }); });
   ctx.inject(['remote.pluginManager'], scope => { manager = scope.remote.pluginManager; scope.effect(() => () => { manager = undefined; }); });
   const bounded = promise => new Promise((resolve, reject) => {
-    const timer = setTimeout(() => reject(new Error('等待超时')), deadline);
-    Promise.resolve(promise).then(value => { clearTimeout(timer); resolve(value); }, error => { clearTimeout(timer); reject(error); });
+    const timer = setTimeout(() => { timers.delete(timer); reject(new Error('等待超时')); }, deadline);
+    timers.add(timer);
+    const clear = () => { clearTimeout(timer); timers.delete(timer); };
+    Promise.resolve(promise).then(value => { clear(); resolve(value); }, error => { clear(); reject(error); });
   });
 
   async function check(owner = 'workbench') {
-    if (state.phase === 'checking' || state.phase === 'installing') return;
+    if (disposed || state.phase === 'checking' || state.phase === 'installing') return;
     publish({ phase: 'checking', owner, error: null, dialog: false });
     let reply;
     try {
       if (!workbench) throw new Error('鲸翼还没连上 DSH');
       reply = await bounded(workbench.checkUpdate());
+      if (disposed) return;
       if (!reply?.ok) throw new Error(reply?.error?.message || '鲸翼没有回复');
     } catch (error) {
+      if (disposed) return;
       publish({ phase: 'idle' });
       notify(t('unreachable', { reason: error?.message || String(error) }), { kind: 'error', action: { label: t('retry'), run: () => check(owner) } });
       return;
@@ -97,6 +101,7 @@ export function createUpdater(ctx, { notify, deadline = 30_000 }) {
       if (!reply?.ok) {
         // 回复丢了：DSH 可能还在装，按同一个请求等它的结果。
         const waited = await Promise.resolve().then(() => manager?.waitForInstall?.(requestId)).catch(() => undefined);
+        if (disposed) return;
         if (waited?.ok && waited.value) reply = waited;
         else { publish({ phase: 'idle', error: t('unknown') }); return; }
       }
@@ -119,10 +124,11 @@ export function createUpdater(ctx, { notify, deadline = 30_000 }) {
 
   /** 打开详情页时读一次 DSH 插件列表里鲸翼的 updatable：为真时 DSH 会显示它自己的“版本”区块。读不到就当没有，不报错。 */
   async function detectNative() {
-    if (detecting || !manager) return;
+    if (disposed || detecting || !manager) return;
     detecting = true;
     try {
       const reply = await bounded(manager.listBundles());
+      if (disposed) return;
       const entry = reply?.ok && Array.isArray(reply.value) ? reply.value.find(bundle => bundle?.name === 'dsh-whalewing') : undefined;
       publish({ nativeVersions: entry?.updatable === true });
     } catch { /* 只影响说明文字。 */ } finally { detecting = false; }
@@ -140,7 +146,7 @@ export function createUpdater(ctx, { notify, deadline = 30_000 }) {
     open(owner = state.owner) { if (state.result?.status === 'available' && state.phase !== 'installing') publish({ dialog: true, owner, error: null }); },
     close() { if (state.phase !== 'installing') publish({ dialog: false, error: null }); },
     t,
-    dispose() { disposed = true; listeners.clear(); },
+    dispose() { disposed = true; for (const timer of timers) clearTimeout(timer); timers.clear(); listeners.clear(); },
   };
 }
 

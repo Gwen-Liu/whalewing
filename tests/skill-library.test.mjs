@@ -20,6 +20,7 @@ import { WhalewingSkillProvider } from '../src/skill-provider.js';
 import { explainError } from '../src/shell/presentation-content.js';
 import Whalewing from '../index.js';
 import { seedBundledSkills } from './skill-seed.mjs';
+import { teardown } from './teardown.mjs';
 
 const text = (name, body = '读取输入，执行任务并检查结果。') => `---\nname: ${name}\ndescription: 任务需要时执行本方法并核对输入和结果\n---\n${body}\n`;
 const note = '---\ntype: atomic\nstatus: seedling\ncreated: 2026-10-08\nupdated: 2026-10-08\naliases: []\n---\n# 来源\n已经核对的业务依据。\n';
@@ -28,11 +29,12 @@ const review = { reviewer: '独立检查者技能测试夹具', positive: '适�
 async function setup(t, { seed = true, ...options } = {}) {
   const root = await fs.mkdtemp(path.join(os.tmpdir(), 'whalewing-library-'));
   const vault = new Vault(path.join(root, 'vault'));
-  t.after(() => fs.rm(root, { recursive: true, force: true }));
+  const defer = teardown(t);
+  defer(() => fs.rm(root, { recursive: true, force: true }));
   // 用自己的随包目录时按它装；用产品随包技能时先复制本进程装好的一份（要在技能目录位置放别的东西的用例传 seed: false）。
   if (seed && !options.bundledRoot) await seedBundledSkills(path.join(root, 'dsh', 'skills'));
   const library = new SkillLibrary(vault, path.join(root, 'dsh', 'skills'), options);
-  return { root, vault, library };
+  return { root, vault, library, defer };
 }
 
 test('员工CRUD兼容平铺与bundle，固定身份重试不覆盖，保留编码与单份完整恢复', async t => {
@@ -89,36 +91,36 @@ test('普通同名文件不接管，损坏正文可修复，链接与越界拒�
   const broken = (await library.manage({ action: 'read', id: 'broken.md' })).entry;
   assert.ok(broken.issue); assert.ok(broken.actions.includes('update'));
   await library.manage({ action: 'update', id: broken.id, expectedHash: broken.hash, content: text('repaired') });
-  for (const id of ['../bad.md', 'C:/bad.md', '.system/whalewing/write.lock']) await assert.rejects(library.manage({ action: 'read', id }));
+  for (const id of ['../bad.md', 'C:/bad.md', '.system/whalewing/write.lock']) await assert.rejects(library.manage({ action: 'read', id }), { code: 'PATH', message: /受管技能/ });
   const outside = path.join(root, 'outside'); await fs.mkdir(outside);
   await fs.symlink(outside, path.join(library.root, 'linked'), process.platform === 'win32' ? 'junction' : 'dir');
   await assert.rejects(library.manage({ action: 'create', id: 'linked/SKILL.md', content: text('linked'), expectedHash: '' }), { code: 'SYMLINK' });
 });
 
 test('正式Host两个Remote独立binding且无会话，技能失败不阻断知识初始化', async t => {
-  const { root } = await setup(t, { seed: false }), ctx = new Context(); new TypertRegistry(ctx);
+  const { root, defer } = await setup(t, { seed: false }), ctx = new Context(); new TypertRegistry(ctx);
   ctx.provide('commands', { register() {} }); ctx.provide('sessionQuery', {}); ctx.provide('sessionProjections', { register() {} });
   ctx.provide('sessions', { create() { assert.fail('不应新建会话'); } }); ctx.provide('skills', { snapshot: async () => ({ complete: true, skills: [] }) });
   const { service, knowledge, skillsHost } = await mountFeatures(ctx, root, { vaultRoot: path.join(root, 'host-vault') }, false);
-  t.after(() => ctx.fiber.dispose());
+  defer(() => ctx.fiber.dispose());
   const contract = skillLibraryContract(z);
   assert.equal(contract.client.descriptors[0].namespace, skillsHost.typertRemote.namespace);
   await fs.mkdir(path.dirname(service.skills.root), { recursive: true }); await fs.writeFile(service.skills.root, '占位阻断');
-  await assert.rejects(skillsHost.manageSkills({ action: 'list' }));
+  await assert.rejects(skillsHost.manageSkills({ action: 'list' }), error => ['ENOTDIR', 'EEXIST', 'EISDIR', 'EPERM'].includes(error.code) || /占位阻断|目录|EEXIST|ENOTDIR/i.test(error.message));
   assert.equal((await knowledge.manage({ action: 'status' })).initialized, true);
   await fs.unlink(service.skills.root);
   const saved = await skillsHost.manageSkills({ action: 'create', id: 'host/SKILL.md', content: text('host'), expectedHash: '' });
   contract.result.parse(saved); assert.equal(saved.entry.name, 'host');
   contract.result.parse(await skillsHost.manageSkills({ action: 'list' }));
-  await assert.rejects(skillsHost.manageSkills({ action: 'create', id: 'bad.md', content: text('bad'), expectedHash: '', caller: { kind: 'human' } }));
+  await assert.rejects(skillsHost.manageSkills({ action: 'create', id: 'bad.md', content: text('bad'), expectedHash: '', caller: { kind: 'human' } }), { code: 'ZodError' });
 });
 
 test('真实双provider发现普通用户技能，来源变化的演进项照常由鲸翼提供，不被用户根扫描重复暴露', async t => {
-  const { root, vault, library } = await setup(t); await vault.initialize();
+  const { root, vault, library, defer } = await setup(t); await vault.initialize();
   const ctx = new Context(), registry = new SkillRegistry(ctx); const providers = [];
   registry.registerProvider(control => { const value = new FileSystemSkillProvider(ctx, control, { dshHome: path.join(root, 'dsh'), agentsHome: path.join(root, 'agents'), watch: false }); providers.push(value); return value; });
   registry.registerProvider(control => { const value = new WhalewingSkillProvider(ctx, control, library, allSkills); providers.push(value); return value; });
-  t.after(async () => { for (const provider of providers) await provider.dispose(); await ctx.fiber.dispose(); });
+  defer(async () => { for (const provider of providers) await provider.dispose(); await ctx.fiber.dispose(); });
   await library.manage({ action: 'create', id: 'user.md', content: text('user'), expectedHash: '' });
   const source = await vault.write('40-知识/来源.md', note, '');
   const name = 'whalewing-user-provenance';
@@ -319,7 +321,7 @@ test('迁移最终归档rename前新增资源经最终读回回到pending，重�
 });
 
 test('Web形态仅preset扫描用户根，官方管理投影标记已入库而不扩大其它scope', async t => {
-  const { root } = await setup(t), ctx = new Context(); new TypertRegistry(ctx);
+  const { root, defer } = await setup(t), ctx = new Context(); new TypertRegistry(ctx);
   const registry = new SkillRegistry(ctx);
   await ctx.plugin(LocalFileSystem, { cwd: root, diffBasisMaxBytes: 1024 * 1024 });
   ctx.provide('commands', { register() {} }); ctx.provide('sessionQuery', {}); ctx.provide('sessionProjections', { register() {} }); ctx.provide('sessions', {});
@@ -327,7 +329,7 @@ test('Web形态仅preset扫描用户根，官方管理投影标记已入库而�
   const providers = [];
   const standardKey = {}, isolatedKey = {}, standard = createScope(ctx, standardKey), isolated = createScope(ctx, isolatedKey);
   standard.ctx.skills.registerProvider(control => { const p = new FileSystemSkillProvider(standard.ctx, control, { dshHome: path.dirname(service.skills.root), agentsHome: path.join(root, 'agents'), watch: false }); providers.push(p); return p; });
-  t.after(async () => { for (const p of providers) await p.dispose(); await standard.dispose(); await isolated.dispose(); await ctx.fiber.dispose(); });
+  defer(async () => { for (const p of providers) await p.dispose(); await standard.dispose(); await isolated.dispose(); await ctx.fiber.dispose(); });
   await skillsHost.manageSkills({ action: 'create', id: 'scoped-only/SKILL.md', content: text('scoped-only'), expectedHash: '' });
   assert.equal(await registry.get('scoped-only'), undefined);
   const listed = await skillsHost.manageSkills({ action: 'list' });
@@ -410,4 +412,66 @@ for (const scenario of ['cancel-late-result', 'cancel-late-error', 'timeout-late
   }
   await new Promise(resolve => setImmediate(resolve));
   assert.equal(returned, 0); assert.equal(rejected, 1);
+});
+
+test('回归 X9/R4：真实旧包升级后已退役内置技能的旧原件不可见不可编辑，个人覆盖版标 retired（非损坏 issue），删除后彻底清空', async t => {
+  const { root, vault } = await setup(t);
+  const oldBundled = path.join(root, 'old-shipped');
+  const newBundled = path.join(root, 'new-shipped');
+  for (const dir of [path.join(oldBundled, 'active-skill'), path.join(oldBundled, 'retired-builtin'), path.join(newBundled, 'active-skill')]) {
+    await fs.mkdir(dir, { recursive: true });
+    const skillId = path.basename(dir);
+    await fs.writeFile(path.join(dir, 'SKILL.md'), text(skillId, `${skillId} 原版说明`), 'utf8');
+  }
+  const skillRoot = path.join(root, 'managed-retired');
+  // 1) 安装旧包并编辑 retired-builtin，产生个人覆盖版且系统区保留旧原件目录。
+  const prev = new SkillLibrary(vault, skillRoot, { bundledRoot: oldBundled });
+  await prev.ensureReady();
+  const oldBuiltinId = '.system/whalewing/builtin/retired-builtin/SKILL.md';
+  const oldOriginal = (await prev.manage({ action: 'read', id: oldBuiltinId })).entry;
+  await prev.manage({ action: 'update', id: oldBuiltinId, expectedHash: oldOriginal.hash, content: oldOriginal.content.replace('原版说明', '员工定制版本') });
+
+  // 2) 升级到不再随包 retired-builtin 的新包。
+  const library = new SkillLibrary(vault, skillRoot, { bundledRoot: newBundled });
+  await library.ensureReady();
+  const listed = (await library.manage({ action: 'list' })).entries;
+  const retiredRows = listed.filter(item => item.name === 'retired-builtin');
+  assert.equal(retiredRows.length, 1, '旧系统原件不得作为第二条内置技能出现在列表中');
+  assert.equal(listed.filter(item => item.origin === 'builtin').map(item => item.name).includes('retired-builtin'), false, '内置列表不含已退役技能');
+  const item = retiredRows[0];
+  assert.equal(item.id, 'retired-builtin/SKILL.md');
+  assert.equal(item.origin, 'user');
+  assert.equal(item.retired, true);
+  assert.equal(item.issue, undefined, '退役保留说明与损坏报错 issue 必须分离');
+  assert.deepEqual(item.actions, ['read', 'update', 'remove']);
+
+  // 3) 直接读或改已退役的系统原件必须返回 null / 拒收，防止绕过列表复活旧内置技能。
+  assert.equal((await library.manage({ action: 'read', id: oldBuiltinId })).entry, null);
+  await assert.rejects(library.manage({ action: 'update', id: oldBuiltinId, expectedHash: oldOriginal.hash, content: oldOriginal.content }), { code: 'CONFLICT' });
+  await assert.rejects(library.manage({ action: 'reset', id: item.id, expectedHash: item.hash }), { code: 'SKILL_PROTECTED' });
+
+  // 4) 编辑保存后剥离过期标记、取消 retired 状态；另建一个副本测删除后系统区旧备份一并清除且重启无残留。
+  const full = (await library.manage({ action: 'read', id: item.id })).entry;
+  const updated = (await library.manage({ action: 'update', id: item.id, expectedHash: full.hash, content: full.content.replace('员工定制版本', '员工继续维护。') })).entry;
+  assert.equal(updated.origin, 'user');
+  assert.doesNotMatch(updated.content, /whalewingBuiltin/, '保存后自动剥离过期的 whalewingBuiltin 标记');
+  assert.equal(updated.retired, undefined, '剥离后不再带退役标记');
+  assert.equal(updated.issue, undefined);
+
+  // 5) 独立测直接删除未重存的退役覆盖版：删除后旧系统原件目录一并清除，不再可见也无法重启后复活。
+  const skillRoot2 = path.join(root, 'managed-retired-rm');
+  const prev2 = new SkillLibrary(vault, skillRoot2, { bundledRoot: oldBundled });
+  await prev2.ensureReady();
+  const orig2 = (await prev2.manage({ action: 'read', id: oldBuiltinId })).entry;
+  await prev2.manage({ action: 'update', id: oldBuiltinId, expectedHash: orig2.hash, content: orig2.content.replace('原版说明', '将要删除') });
+  const upgraded2 = new SkillLibrary(vault, skillRoot2, { bundledRoot: newBundled });
+  await upgraded2.ensureReady();
+  const target2 = (await upgraded2.manage({ action: 'list' })).entries.find(e => e.name === 'retired-builtin');
+  assert.equal(target2.retired, true);
+  await upgraded2.manage({ action: 'remove', id: target2.id, expectedHash: target2.hash });
+  assert.equal((await upgraded2.manage({ action: 'list' })).entries.some(e => e.name === 'retired-builtin'), false);
+  await assert.rejects(fs.stat(path.join(skillRoot2, '.system/whalewing/builtin/retired-builtin')), { code: 'ENOENT' });
+  const restarted2 = new SkillLibrary(vault, skillRoot2, { bundledRoot: newBundled });
+  await restarted2.ensureReady();
+  assert.equal((await restarted2.manage({ action: 'list' })).entries.some(e => e.name === 'retired-builtin'), false);
 });

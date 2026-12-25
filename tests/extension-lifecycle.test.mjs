@@ -38,13 +38,13 @@ function fixture() {
 
 test('内部严格帧要求活动实例，公开register不接受调用方伪造实例', async t => {
   const schema = workbenchContract(z).snapshot;
-  assert.throws(() => schema.parse({ revision: 0, features: [{ ...feature('one'), instance: undefined }] }));
-  for (const instance of [0, -1, 1.5]) assert.throws(() => frame(feature('one', instance)));
+  assert.throws(() => schema.parse({ revision: 0, features: [{ ...feature('one'), instance: undefined }] }), { name: 'ZodError', message: /活动功能必须带有本轮登记实例/ });
+  for (const instance of [0, -1, 1.5]) assert.throws(() => frame(feature('one', instance)), { name: 'ZodError', message: /instance/ });
   assert.doesNotThrow(() => frame({ id: 'experts', kind: 'base', api: 1, package: 'dsh-whalewing', skills: [], error: '正在恢复' }));
   const ctx = new Context(), registry = new FeatureRegistry(ctx);
   t.after(() => ctx.fiber.dispose());
   const raw = { id: 'one', api: 1, package: 'dsh-fixture' };
-  assert.throws(() => registry.register(ctx, { ...raw, instance: 999 }));
+  assert.throws(() => registry.register(ctx, { ...raw, instance: 999 }), { name: 'ZodError', message: /instance|unrecognized/i });
   const first = await ctx.plugin(scope => registry.register(scope, raw));
   const old = schema.parse(registry.snapshot()).features[0].instance;
   await first.dispose();
@@ -215,6 +215,22 @@ test('默认专家入口接到首个Host实例后仍保留访问事实，普通�
   const current = f.core.scope('experts'); f.builtin('skills'); f.workbench.openTab('skills');
   assert.equal(f.core.visited.has('experts'), true);
   assert.equal(current.owner.revoked, false); assert.equal(f.core.scope('experts'), current);
+});
+
+test('刷新后先切到其他底座页签再收到首个Host实例，不误报已关闭也不踢回默认页', t => {
+  const f = fixture(); t.after(() => f.dispose());
+  f.builtin('knowledge');
+  f.workbench.openTab('knowledge');
+  assert.equal(f.core.snapshot().tab, 'knowledge');
+  const before = f.core.scope('knowledge');
+  f.core.setFeatures(frame(
+    feature('experts', 1, { kind: 'base', package: 'dsh-whalewing' }),
+    feature('knowledge', 1, { kind: 'base', package: 'dsh-whalewing' }),
+  ), 1);
+  assert.equal(before.owner.revoked, true);
+  assert.equal(f.core.snapshot().tab, 'knowledge');
+  assert.equal(f.core.visited.has('knowledge'), true);
+  assert.equal(f.notices.some(([text]) => text.includes('已关闭')), false);
 });
 
 test('同id Host实例和slot引用分别换代，未变更的完整帧保持作用域与挂载身份', t => {

@@ -176,12 +176,12 @@ function reactFixture() {
 function nodes(tree) { return tree && typeof tree === 'object' ? [tree, ...(tree.props?.children || []).flatMap(nodes)] : []; }
 const button = (tree, text) => nodes(tree).find(node => node.type === 'button' && (node.props.children.includes(text) || node.props['aria-label'] === text));
 // 全部功能项里的分类默认收起（2026-11-12）：标签不在时先展开它所在的分类，再点标签。
-const openTool = (tree, name, target = { focus() {}, isConnected: true }) => {
+const openTool = (tree, name, target = { focus() {}, isConnected: true }, extra) => {
   let chip = button(tree, name);
   if (!chip) {
     const item = utilityCatalog.find(entry => entry.title === name);
     nodes(tree).find(node => node.props?.['data-tool-id'] === item?.tool && node.props['aria-expanded'] === false)?.props.onClick();
-    chip = button(lastFixture.render(), name);
+    chip = button(lastFixture.render(true, extra), name);
   }
   return chip.props.onClick({ currentTarget: target });
 };
@@ -413,6 +413,28 @@ test('切换分类必须确认，拒绝时保留旧窗口与输入', () => {
     // 同一分类内切换功能项不需确认，也不重建窗口。
     openTool(tree, '拆分 PDF'); tree = fixture.render();
     assert.equal(requested, 2); assert.equal(nodes(tree).find(node => node.props['aria-current'] === true).props.children[0], '拆分 PDF');
+  } finally { fixture.unmount(); if (original) Object.defineProperty(globalThis, 'confirm', original); else delete globalThis.confirm; }
+});
+
+test('传入 host.ConfirmDialog 时切换分类改用居中确认弹窗而非阻塞 window.confirm', () => {
+  const original = Object.getOwnPropertyDescriptor(globalThis, 'confirm');
+  Object.defineProperty(globalThis, 'confirm', { configurable: true, value: () => { throw new Error('不应调用 window.confirm'); } });
+  const ConfirmDialog = props => ({ type: 'ConfirmDialog', props });
+  const extra = { host: { ConfirmDialog } };
+  const fixture = reactFixture();
+  try {
+    let tree = fixture.render(true, extra);
+    openTool(tree, '整理与统计', undefined, extra); tree = fixture.render(true, extra);
+    button(tree, '最小化窗口').props.onClick(); tree = fixture.render(true, extra);
+    openTool(tree, '合并 PDF', undefined, extra); tree = fixture.render(true, extra);
+    const confirm = nodes(tree).find(node => node.type === 'ConfirmDialog');
+    assert.ok(confirm, '应渲染共享 ConfirmDialog');
+    confirm.props.onCancel(); tree = fixture.render(true, extra);
+    assert.equal(nodes(tree).find(node => node.type === 'dialog').props['aria-label'], '文字处理');
+    openTool(tree, '合并 PDF', undefined, extra); tree = fixture.render(true, extra);
+    nodes(tree).find(node => node.type === 'ConfirmDialog').props.onConfirm();
+    tree = fixture.render(true, extra);
+    assert.equal(nodes(tree).find(node => node.type === 'dialog').props['aria-label'], 'PDF 处理');
   } finally { fixture.unmount(); if (original) Object.defineProperty(globalThis, 'confirm', original); else delete globalThis.confirm; }
 });
 

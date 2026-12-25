@@ -9,6 +9,7 @@ import { SkillLibrary } from '../src/skills.js';
 import { WhalewingCore, schedulePrefix } from '../src/service.js';
 import { Automation } from '../features/automation/automation.js';
 import { seedBundledSkills } from './skill-seed.mjs';
+import { teardown } from './teardown.mjs';
 
 const note = (title, body = '有来源的任务结论。') => `---\ntype: atomic\nstatus: seedling\ncreated: 2026-10-08\nupdated: 2026-10-08\naliases: []\n---\n\n# ${title}\n\n${body}\n`;
 const skill = (name, body = '先读取来源，检查适用条件，再完成任务并核对结果。') => `---\nname: ${name}\ndescription: 有明确需求时按来源方法完成输入检查与任务验收\n---\n\n${body}\n`;
@@ -28,7 +29,7 @@ async function sourceFixture(t) {
     return snapshot;
   };
   const core = new WhalewingCore(path.join(directory, 'service'), { skillsRoot: path.join(directory, 'skills'), readSession: read, schedule: () => ({ list: async () => { await read(); return []; } }) });
-  t.after(() => core.dispose());
+  teardown(t)(() => core.dispose());
   const human = { kind: 'human', agent: { session: { id: 'workbench' } } }, model = { ...human, kind: 'model' };
   await core.execute({ action: 'source_add', sessionId: 'source' }, human);
   return { core, human, model, hold() {
@@ -104,7 +105,7 @@ for (const action of ['source_read']) for (const mode of ['cancel', 'timeout', '
 test('旧调度入口在初始化前拒收，任何调用者都不能产生副作用', async t => {
   const { directory } = await fixture(t), calls = [];
   const core = new WhalewingCore(path.join(directory, 'retired'), { skillsRoot: path.join(directory, 'skills'), schedule: () => { calls.push('schedule'); throw new Error('不应读取旧调度'); }, followup: () => calls.push('followup') });
-  t.after(() => core.dispose());
+  teardown(t)(() => core.dispose());
   for (const kind of ['human', 'model']) for (const action of ['schedule_list', 'schedule_create', 'schedule_delete', 'schedule_run']) {
     await assert.rejects(core.execute({ action, id: 'legacy-task', time: '00:15:00', timeZone: 'Asia/Shanghai' }, { kind, agent: { session: { id: 'not-claimed' } } }), { code: 'SCHEDULE_RETIRED' });
   }
@@ -114,8 +115,8 @@ test('旧调度入口在初始化前拒收，任何调用者都不能产生副�
 
 async function fixture(t) {
   const directory = await fs.mkdtemp(path.join(os.tmpdir(), 'whalewing-test-'));
-  // 仅删除本测试独占创建的随机目录，不触及库外 fixture 原件。
-  t.after(() => fs.rm(directory, { recursive: true, force: true }));
+  // 仅删除本测试独占创建的随机目录，不触及库外 fixture 原件；经 teardown LIFO 保证先 dispose 再删目录。
+  teardown(t)(() => fs.rm(directory, { recursive: true, force: true }));
   const vault = new Vault(path.join(directory, 'vault'));
   await vault.initialize();
   await seedBundledSkills(path.join(directory, 'skills'));
@@ -365,7 +366,7 @@ test('来源与覆盖：选入前拒绝、逐页不跳跃、失败不推进、�
   const { directory } = await fixture(t);
   const events = Array.from({ length: 4 }, (_, seq) => ({ seq, time: `2026-10-0${seq + 1}T10:00:00Z`, type: 'user/message', data: { content: [{ type: 'text', text: 'fixture' }] } }));
   const core = new WhalewingCore(path.join(directory, 'service'), { skillsRoot: path.join(directory, 'skills'), readSession: async () => ({ session: { cwd: directory }, events, inheritedEventCount: 1 }), schedule: () => undefined }, { maxEvents: 2 });
-  t.after(() => core.dispose());
+  teardown(t)(() => core.dispose());
   const human = { kind: 'human', agent: { session: { id: 'workbench' } } };
   const model = { ...human, kind: 'model' };
   await assert.rejects(core.execute({ action: 'initialize' }, model), { code: 'USER_ONLY' });
@@ -400,7 +401,7 @@ test('新知识计划尚未首跑时旧创建和前缀删除均拒收，新自�
     delete: async ({ sessionId, id }) => { calls.push('delete'); const index = tasks.findIndex(row => row.sessionId === sessionId && row.id === id); if (index < 0) return { id, deleted: false }; tasks.splice(index, 1); return { id, deleted: true }; },
   };
   const core = new WhalewingCore(path.join(directory, 'scheduled'), { skillsRoot: path.join(directory, 'skills'), readSession: async () => ({ session: {}, events: [], inheritedEventCount: 0 }), schedule: () => schedule, followup: () => calls.push('followup') });
-  t.after(() => core.dispose());
+  teardown(t)(() => core.dispose());
   const human = { kind: 'human', agent: { session: { id: 'not-claimed' } } };
   await core.execute({ action: 'source_add', sessionId: 'source' }, human);
   const automation = new Automation({ schedule: () => schedule, projections: async id => ({ asOfSeq: 0, values: { whalewingAutomation: id === 'knowledge' ? 'knowledge' : null, whalewingWorkbench: false } }), confirmClaim: async () => {}, prepareModel: async () => {} });

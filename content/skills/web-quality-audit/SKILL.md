@@ -12,7 +12,7 @@ Comprehensive quality review that combines live browser evidence with source ins
 ## How it works
 
 1. Establish the audit target: representative URLs, important states and journeys, public versus authenticated access, and mobile/desktop scope.
-2. If a page can run, read [the measurement workflow](../performance/references/MEASUREMENT.md) and collect a minimal live baseline before searching the codebase broadly.
+2. If a page can run, read [the measurement workflow](https://github.com/addyosmani/web-quality-skills/blob/afa8da942115f2961fdbfa80807ea0b232ff6c00/skills/performance/references/MEASUREMENT.md) and collect a minimal live baseline before searching the codebase broadly.
 3. Use runtime failures to localize source inspection. Keep measured findings separate from hypotheses found only in code.
 4. Categorize by user impact and confidence, then make or recommend specific fixes.
 5. Re-run equivalent automated checks and the affected manual flows. Report what is verified and what still needs field or human validation.
@@ -198,12 +198,12 @@ When performing an audit, structure findings as:
 ## References
 
 For detailed guidelines on specific areas:
-- [Performance Optimization](../performance/SKILL.md)
-- [Core Web Vitals](../core-web-vitals/SKILL.md)
-- [Accessibility](../accessibility/SKILL.md)
-- [SEO](../seo/SKILL.md)
-- [Best Practices](../best-practices/SKILL.md)
+- [Performance Optimization](https://github.com/addyosmani/web-quality-skills/blob/afa8da942115f2961fdbfa80807ea0b232ff6c00/skills/performance/SKILL.md)
+- [Core Web Vitals](https://github.com/addyosmani/web-quality-skills/blob/afa8da942115f2961fdbfa80807ea0b232ff6c00/skills/core-web-vitals/SKILL.md)
+- [Accessibility](https://github.com/addyosmani/web-quality-skills/blob/afa8da942115f2961fdbfa80807ea0b232ff6c00/skills/accessibility/SKILL.md)
+- [SEO](https://github.com/addyosmani/web-quality-skills/blob/afa8da942115f2961fdbfa80807ea0b232ff6c00/skills/seo/SKILL.md)
+- [Best Practices](https://github.com/addyosmani/web-quality-skills/blob/afa8da942115f2961fdbfa80807ea0b232ff6c00/skills/best-practices/SKILL.md)
 
 ## 来源
 
-收录自 [addyosmani/web-quality-skills](https://github.com/addyosmani/web-quality-skills/tree/afa8da942115f2961fdbfa80807ea0b232ff6c00/skills/web-quality-audit)（提交 `afa8da942115f2961fdbfa80807ea0b232ff6c00`，路径 `skills/web-quality-audit`），MIT 许可，全文见同目录 `LICENSE.txt`。正文保留上游原文；鲸翼的改动：技能说明换成中文；统一为 UTF-8、LF 换行并去掉行尾空格。
+收录自 [addyosmani/web-quality-skills](https://github.com/addyosmani/web-quality-skills/tree/afa8da942115f2961fdbfa80807ea0b232ff6c00/skills/web-quality-audit)（提交 `afa8da942115f2961fdbfa80807ea0b232ff6c00`，路径 `skills/web-quality-audit`），MIT 许可，全文见同目录 `LICENSE.txt`。正文保留上游原文；鲸翼的改动：技能说明换成中文；统一为 UTF-8、LF 换行并去掉行尾空格；指向未随包收录的同仓扩展技能相对链接改为上游固定提交的 GitHub 链接，避免本地死链。

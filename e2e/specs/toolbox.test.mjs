@@ -570,10 +570,11 @@ test('表格按关键列关联：001 对上 1、“ A ”对上 a，重复取第
     const columns = dialog.getByRole('group', { name: '要补过来的列' });
     await columns.getByRole('checkbox', { name: '名称' }).check();
     await columns.getByRole('checkbox', { name: '单价' }).check();
-    // 两个勾选框写在同一个标签里（读屏名字相同），按顺序取：先“忽略大小写”，后“数字按数值比较”。
-    const compare = dialog.locator('label.ww-field', { hasText: '关键值比较' }).locator('input[type=checkbox]');
-    assert.match(await textOf(dialog.locator('label.ww-field', { hasText: '关键值比较' })), /忽略大小写.*数字按数值比较（001 = 1）/);
-    await compare.nth(0).check(); await compare.nth(1).check();
+    // 两个勾选框各用独立 label.ww-choice 包在 div.ww-field 里，按可读名称勾选。
+    const compareBox = dialog.locator('.ww-field', { hasText: '关键值比较' });
+    assert.match(await textOf(compareBox), /忽略大小写.*数字按数值比较（001 = 1）/);
+    await compareBox.getByRole('checkbox', { name: '忽略大小写' }).check();
+    await compareBox.getByRole('checkbox', { name: '数字按数值比较（001 = 1）' }).check();
     await startButton(dialog).click();
     await finished(dialog);
     assert.match(await resultBox(dialog).locator('strong').innerText(), /^主表 3 行，匹配 2 行，未匹配 1 行；查找表有 1 行关键值重复，按第一条匹配/);

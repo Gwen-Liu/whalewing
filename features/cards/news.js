@@ -1,4 +1,5 @@
 import { createHash, randomUUID } from 'node:crypto';
+import { createRequire } from 'node:module';
 import { isIP } from 'node:net';
 import { z } from 'zod';
 import { SaxesParser } from 'saxes';
@@ -226,11 +227,20 @@ export class News {
     // 日报日期索引按需建一次；日报只经 submit 写入，写入后作废重建。
     this.dayIndex = null;
     this.now = dependencies.now ?? Date.now;
-    // 阅读设置里的两个开关：按员工的情况挑（带《关于我》）、周一出上周回顾。读不到都按关着处理，不让资讯任务失败。
-    this.me = async signal => { try { return await dependencies.me?.(signal) ?? null; } catch { return null; } };
-    this.weekly = async signal => { try { return Boolean(await dependencies.weekly?.(signal)); } catch { return false; } };
+    // 阅读设置里的两个开关：按员工的情况挑（带《关于我》）、周一出上周回顾。读不到按没开处理，取消照常上抛。
+    const safeSetting = (fn, fallback, label) => async signal => {
+      try { return (await fn?.(signal)) ?? fallback; }
+      catch (error) {
+        if (signal?.aborted || error?.name === 'AbortError') throw error;
+        console.warn(`[鲸翼] 每日资讯读取${label}失败，本次按未启用继续：`, error?.message || error);
+        return fallback;
+      }
+    };
+    this.me = safeSetting(dependencies.me, null, '《关于我》');
+    this.weekly = async signal => Boolean(await safeSetting(dependencies.weekly, false, '每周回顾开关')(signal));
     // 2 MiB 覆盖已核实含历史条目的官方 feed；拒收截断，不改全局 provider 配置。
-    const provider = new HttpFetchProvider({ maxResponseBytes: newsLimits.maxResponseBytes, maxBodyChars: newsLimits.maxBodyChars, timeoutMs: 20000, maxRedirects: 3, userAgent: 'whalewing/0.1.0 RSS' });
+    const pluginVersion = createRequire(import.meta.url)('../../package.json').version;
+    const provider = new HttpFetchProvider({ maxResponseBytes: newsLimits.maxResponseBytes, maxBodyChars: newsLimits.maxBodyChars, timeoutMs: 20000, maxRedirects: 3, userAgent: `whalewing/${pluginVersion} RSS` });
     this.fetch = dependencies.fetch ?? ((url, signal) => provider.fetch({ url }, signal));
   }
   async initialize() {

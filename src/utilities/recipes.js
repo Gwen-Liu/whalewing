@@ -64,7 +64,7 @@ const valid = recipe => recipe && typeof recipe.id === 'string' && typeof recipe
 /** 读本机记的做法；读不了（隐私模式、被清掉、内容坏了）就当没有。 */
 export function readRecent(storage) {
   try { const list = JSON.parse(storage?.getItem(recentKey) || '[]'); return Array.isArray(list) ? list.filter(valid).slice(0, recentLimit) : []; }
-  catch { return []; }
+  catch { /* 存储不可用或内容损坏时按无历史做法处理 */ return []; }
 }
 function write(storage, list) { try { storage?.setItem(recentKey, JSON.stringify(list)); } catch { /* 存不了就只在这次打开里有。 */ } return list; }
 /** 记一件：同样的做法只留一条，最新的排前面。 */

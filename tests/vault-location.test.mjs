@@ -5,12 +5,14 @@ import os from 'node:os';
 import path from 'node:path';
 import { vaultLocation } from '../src/vault-location.js';
 import { WhalewingCore } from '../src/service.js';
+import { teardown } from './teardown.mjs';
 
 async function fixture(t) {
+  const defer = teardown(t);
   const root = await fs.mkdtemp(path.join(os.tmpdir(), 'whalewing-location-'));
-  // 测试只使用独占随机目录，不读写本机安装目录或用户知识库。
-  t.after(() => fs.rm(root, { recursive: true, force: true }));
-  return { root, home: path.join(root, 'home'), runtime: { platform: 'win32', versions: { electron: 'fixture' }, env: { ELECTRON_RUN_AS_NODE: '1' }, execPath: path.join(root, 'DSH', 'DeepSeek Harness.exe') } };
+  // 测试只使用独占随机目录，不读写本机安装目录或用户知识库；经 teardown LIFO 保证先 dispose 再删目录。
+  defer(() => fs.rm(root, { recursive: true, force: true }));
+  return { root, defer, home: path.join(root, 'home'), runtime: { platform: 'win32', versions: { electron: 'fixture' }, env: { ELECTRON_RUN_AS_NODE: '1' }, execPath: path.join(root, 'DSH', 'DeepSeek Harness.exe') } };
 }
 
 test('Windows桌面默认安装目录同级，CLI不写Node目录，显式配置优先且只读', async t => {
@@ -108,9 +110,9 @@ test('旧库和中断库保留原路径并提示，不因新默认目录覆盖�
 });
 
 test('首个知识请求自动建库，并发只初始化一次，不登记来源', async t => {
-  const { root } = await fixture(t);
+  const { root, defer } = await fixture(t);
   const core = new WhalewingCore(path.join(root, 'vault'), { skillsRoot: path.join(root, 'skills'), schedule: () => undefined });
-  t.after(() => core.dispose());
+  defer(() => core.dispose());
   const initialize = core.vault.initialize.bind(core.vault);
   let count = 0;
   core.vault.initialize = async (...args) => { count++; return initialize(...args); };
@@ -125,9 +127,9 @@ test('首个知识请求自动建库，并发只初始化一次，不登记来�
 });
 
 test('自动初始化拒绝陌生非空目录且失败可重试，原件字节保持', async t => {
-  const { root } = await fixture(t);
+  const { root, defer } = await fixture(t);
   const core = new WhalewingCore(path.join(root, 'vault'), { skillsRoot: path.join(root, 'skills'), schedule: () => undefined });
-  t.after(() => core.dispose());
+  defer(() => core.dispose());
   await fs.mkdir(core.vault.root);
   const original = path.join(core.vault.root, 'original.txt');
   await fs.writeFile(original, '不可覆盖的原件');

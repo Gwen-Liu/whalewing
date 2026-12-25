@@ -341,4 +341,26 @@ test('接口给的图片地址不是给什么取什么：本机和内网的不�
   assert.ok((await local.run({ action: 'generate', prompt: 'x' })).relative);
   local.setReply(url => url.endsWith('/images/generations') ? answer('http://127.0.0.1:9000/other') : image());
   await assert.rejects(local.run({ action: 'generate', prompt: 'x' }), /鲸翼不去下载/, '同一台机器的别的端口不算同一个来源');
+  // 六、IPv6 非压缩回环/NAT64/6to4 变体、经外站回跳同源本机、b64_json 伪装非图、符号链接父目录穿越全部拦住。
+  for (const target of ['http://[0:0:0:0:0:0:0:1]/x.png', 'http://[::127.0.0.1]/x.png', 'http://[64:ff9b::127.0.0.1]/x.png', 'http://[64:ff9b:1::10.0.0.1]/x.png', 'http://[2002:7f00:0001::1]/x.png']) {
+    calls.length = 0;
+    setReply(url => api(url) ? answer(target) : image());
+    await assert.rejects(run({ action: 'generate', prompt: 'x' }), /鲸翼不去下载/, target);
+    assert.equal(calls.length, 1, `${target} 不应发出外连`);
+  }
+  local.setReply(url => url.endsWith('/images/generations') ? answer('http://127.0.0.1:3000/files/a.png')
+    : url === 'http://127.0.0.1:3000/files/a.png' ? new Response(null, { status: 302, headers: { location: 'https://cdn.example/bounce' } })
+    : url === 'https://cdn.example/bounce' ? new Response(null, { status: 302, headers: { location: 'http://127.0.0.1:3000/secret' } })
+    : image());
+  await assert.rejects(local.run({ action: 'generate', prompt: 'x' }), /鲸翼不去下载/, '离开同源后回跳本机不得再享同源豁免');
+  setReply(() => new Response(JSON.stringify({ data: [{ b64_json: Buffer.from('<html>evil</html>').toString('base64') }] }), { status: 200 }));
+  await assert.rejects(run({ action: 'generate', prompt: 'x' }), /不是 PNG、JPG 或 WebP 图片/, 'b64_json 也必须校验图片魔数');
+  const outside = await fs.mkdtemp(path.join(os.tmpdir(), 'whalewing-img-out-'));
+  t.after(() => fs.rm(outside, { recursive: true, force: true }));
+  const linked = await fs.symlink(outside, path.join(cwd, 'escape'), 'junction').then(() => true, () => false);
+  if (linked) {
+    setReply(() => new Response(JSON.stringify({ data: [{ b64_json: pixel }] }), { status: 200 }));
+    await assert.rejects(run({ action: 'generate', prompt: 'x', path: 'escape/sub/out.png' }), /指向工作目录外的链接/);
+    assert.deepEqual(await fs.readdir(outside), [], '拒绝越界前不得在符号链接目标内建子目录');
+  }
 });

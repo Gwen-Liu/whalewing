@@ -6,7 +6,7 @@ import { cutout } from './portraits.mjs';
 
 /**
  * AI 网页入口卡上的角色小像：从原创立绘（art/model-world/<立绘 id>.webp，2160×3840）裁出头部一块方形，
- * 缩到 96 像素并抠掉白底，写进 src/utilities/ai-web-faces.js。只裁剪、不重绘。
+ * 缩到 96 像素并抠掉白底，写进 features/ai-web/ai-web-faces.js。只裁剪、不重绘。
  * 每位写的是脸在画面里的横向位置（0 到 1），立绘换了要跟着调。
  */
 export const faceSize = 96;
@@ -34,6 +34,6 @@ export async function buildFaces(sourceDirectory, target) {
 
 if (process.argv[1] && pathToFileURL(process.argv[1]).href === import.meta.url) {
   const source = process.argv[2] || fileURLToPath(new URL('../art/model-world/', import.meta.url));
-  const target = fileURLToPath(new URL('../src/utilities/ai-web-faces.js', import.meta.url));
+  const target = fileURLToPath(new URL('../features/ai-web/ai-web-faces.js', import.meta.url));
   process.stdout.write(`已从 ${source} 生成 ${await buildFaces(source, target)} 张角色小像\n`);
 }

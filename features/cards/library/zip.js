@@ -44,11 +44,12 @@ export function openZip(bytes, fail) {
     const entry = lookup(name);
     if (!entry) return null;
     if (entry.flags & 1) fail('压缩包里的文件有密码保护，不能读取');
-    if (u32(bytes, entry.local) !== 0x04034b50) fail('压缩包条目损坏');
+    if (entry.local + 30 > bytes.length || u32(bytes, entry.local) !== 0x04034b50) fail('压缩包条目损坏');
     const data = entry.local + 30 + u16(bytes, entry.local + 26) + u16(bytes, entry.local + 28);
     if (data + entry.compressed > bytes.length) fail('压缩包不完整，可能没有下载完');
     const source = bytes.subarray(data, data + entry.compressed);
     if (entry.method === 0) {
+      if (source.length > zipLimits.entry) fail(`压缩包内单个文件解压后超过 ${zipLimits.entry / 1024 ** 2} MiB`);
       total += source.length;
       if (total > zipLimits.total) fail('压缩包解压后超过 1 GiB');
       return source.slice();

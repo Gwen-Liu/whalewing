@@ -21,11 +21,12 @@ import { readBounded } from '../../src/bounded-read.js';
  *   以及员工自己加的 OpenAI 兼容渠道（中转站、火山方舟 Seedream、智谱 CogView、硅基流动等）。
  * - 对话接口出图（chat）：OpenRouter，以及 Gemini 出图模型（Nano Banana 一类）——它们是对话模型顺带出图，
  *   走 /chat/completions，图在回复里。
- * 走别的协议的（阿里百炼原生的异步任务、Midjourney）接不了，请求会如实报错。
+ * - 百炼原生异步任务（dashscope）：渠道地址在阿里百炼的万相、通义千问生图模型（仅文生图，不支持参考图）。
+ * 其余没有公开接口的（如 Midjourney）接不了，请求会如实报错。
  */
 
 export const imageToolName = 'whalewing_image';
-export const imageLimits = Object.freeze({ prompt: 32000, references: 4, referenceBytes: 20 * 1024 * 1024, resultBytes: 64 * 1024 * 1024, timeoutMs: 10 * 60 * 1000 });
+export const imageLimits = Object.freeze({ prompt: 32000, references: 4, referenceBytes: 20 * 1024 * 1024, resultBytes: 64 * 1024 * 1024, apiBytes: 96 * 1024 * 1024, dashscopeBytes: 4 * 1024 * 1024, timeoutMs: 10 * 60 * 1000 });
 const fail = (code, message) => { throw Object.assign(new Error(message), { code }); };
 
 // 型号名看得出是生图模型的：和模型世界共用 src/image-models.js。
@@ -75,7 +76,7 @@ export const imageMethod = (channel, model) => channel.style === 'openrouter' ||
 
 /** 渠道地址是阿里百炼的（国内、国际站）：返回原生接口的根地址，不是返回 null。 */
 function dashscopeHost(baseURL) {
-  try { const url = new URL(baseURL); return /^dashscope(-intl)?\.aliyuncs\.com$/i.test(url.hostname) ? `${url.origin}/api/v1` : null; } catch { return null; }
+  try { const url = new URL(baseURL); return /^dashscope(-intl)?\.aliyuncs\.com$/i.test(url.hostname) ? `${url.origin}/api/v1` : null; } catch { /* 非合法网址时不按百炼原生接口处理 */ return null; }
 }
 const pause = ms => new Promise(resolve => setTimeout(resolve, ms));
 
@@ -89,7 +90,9 @@ async function dashscopeImage(channel, key, chosen, request, fetcher, signal, sl
     let response;
     try { response = await fetcher(url, { ...init, signal }); }
     catch (error) { if (signal.aborted) throw error; fail('IMAGE_NETWORK', `连不上渠道 ${chosen.provider} 的百炼生图接口：${String(error?.message ?? error).slice(0, 200)}`); }
-    const text = await response.text();
+    const raw = await readBounded(response, imageLimits.dashscopeBytes);
+    if (!raw) fail('IMAGE_FAILED', '百炼生图接口返回的内容过大');
+    const text = Buffer.from(raw.buffer, raw.byteOffset, raw.byteLength).toString('utf8');
     if (!response.ok) failure(response.status, text);
     try { return JSON.parse(text); } catch { fail('IMAGE_FAILED', '百炼生图接口返回的不是 JSON'); }
   };
@@ -221,8 +224,22 @@ async function destination(cwd, wanted, now) {
   const target = path.resolve(root, wanted ?? '图片');
   const file = path.extname(target) ? target : path.join(target, name);
   if (!inside(root, file)) fail('IMAGE_PATH', 'path 要在当前工作目录里面');
-  await mkdir(path.dirname(file), { recursive: true });
-  const [realRoot, realDir] = await Promise.all([realpath(root), realpath(path.dirname(file))]);
+  const realRoot = await realpath(root);
+  // 建目录之前先向上找到最近已存在的祖先目录核验真实路径，避免沿符号链接在工作目录外建出文件夹。
+  const dir = path.dirname(file);
+  for (let probe = dir; ; probe = path.dirname(probe)) {
+    try {
+      const realProbe = await realpath(probe);
+      if (!inside(realRoot, realProbe)) fail('IMAGE_PATH', 'path 经过了指向工作目录外的链接，换一个文件夹');
+      break;
+    } catch (error) {
+      if (error?.code !== 'ENOENT') throw error;
+      const parent = path.dirname(probe);
+      if (parent === probe) break;
+    }
+  }
+  await mkdir(dir, { recursive: true });
+  const realDir = await realpath(dir);
   if (!inside(realRoot, realDir)) fail('IMAGE_PATH', 'path 经过了指向工作目录外的链接，换一个文件夹');
   return { root: realRoot, dir: realDir, stem: path.basename(file, path.extname(file)) };
 }
@@ -241,7 +258,10 @@ async function reference(services, cwd, file, signal) {
   const target = await services.fs.resolve(file, { cwd, signal });
   const bytes = await services.fs.readBytes(target, signal, imageLimits.referenceBytes + 1);
   if (bytes.byteLength > imageLimits.referenceBytes) fail('IMAGE_INPUT', `参考图「${file}」超过 20 MB`);
-  return `data:${mediaTypes[path.extname(file).toLowerCase()]};base64,${Buffer.from(bytes).toString('base64')}`;
+  const buf = Buffer.from(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+  const actual = sniff(buf);
+  if (!actual) fail('IMAGE_INPUT', `参考图「${file}」的内容不是 PNG、JPG 或 WebP 图片`);
+  return `data:${mediaTypes[extensionOf(actual)]};base64,${buf.toString('base64')}`;
 }
 
 /**
@@ -276,12 +296,20 @@ function chatImage(value) {
  * 边下边数，超过上限就停；下到的不是 PNG、JPG、WebP 不存——免得把内网页面或别的文件当“图片”存进工作目录再被读走。
  */
 async function bytesOf(item, fetcher, signal, { sameOrigin, lookup } = {}) {
-  if (typeof item?.b64_json === 'string' && item.b64_json) return Buffer.from(item.b64_json, 'base64');
+  if (typeof item?.b64_json === 'string' && item.b64_json) {
+    if (item.b64_json.length > Math.ceil(imageLimits.resultBytes / 3) * 4 + 16) fail('IMAGE_FAILED', '生成的图片太大了');
+    const bytes = Buffer.from(item.b64_json, 'base64');
+    if (bytes.byteLength > imageLimits.resultBytes) fail('IMAGE_FAILED', '生成的图片太大了');
+    if (!sniff(bytes)) fail('IMAGE_FAILED', '接口返回的不是 PNG、JPG 或 WebP 图片，没有保存');
+    return bytes;
+  }
   if (typeof item?.url !== 'string' || !/^https?:\/\//.test(item.url)) fail('IMAGE_FAILED', '生图接口没有返回图片');
-  let target = item.url;
+  let target = item.url, allowOrigin = sameOrigin;
   for (let hop = 0; hop <= 3; hop += 1) {
-    const url = await downloadable(target, { sameOrigin, lookup });
+    const url = await downloadable(target, { sameOrigin: allowOrigin, lookup });
     if (typeof url === 'string') fail('IMAGE_FAILED', `图片生成了，但接口给的图片地址鲸翼不去下载：${url}`);
+    // 只要离开过接口同源，后续跳转不再享有同源内网豁免（防止外部站点 302 回跳到本机中转站）。
+    if (allowOrigin && url.origin !== allowOrigin) allowOrigin = undefined;
     let response;
     try { response = await fetcher(url.href, { signal, redirect: 'manual' }); }
     catch (error) { if (signal?.aborted) throw error; fail('IMAGE_FAILED', `图片生成了，但下载没成功：${String(error?.message ?? error).slice(0, 200)}`); }
@@ -357,7 +385,9 @@ export async function generateImage(services, request, exec, options = {}) {
     if (exec.signal.aborted) throw error;
     fail('IMAGE_NETWORK', `连不上渠道 ${chosen.provider} 的生图接口：${String(error?.message ?? error).slice(0, 200)}`);
   }
-  const text = await response.text();
+  const raw = await readBounded(response, imageLimits.apiBytes);
+  if (!raw) fail('IMAGE_FAILED', '生图接口返回的内容过大');
+  const text = Buffer.from(raw.buffer, raw.byteOffset, raw.byteLength).toString('utf8');
   if (!response.ok) failure(response.status, text);
   let value;
   try { value = JSON.parse(text); } catch { fail('IMAGE_FAILED', '生图接口返回的不是 JSON'); }

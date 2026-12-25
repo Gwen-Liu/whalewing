@@ -135,7 +135,7 @@ export class ToolboxBroker {
     if (this.watchers) return;
     await new Promise((resolve, reject) => {
       const done = () => { this.listeners.delete(check); signal?.removeEventListener('abort', onAbort); this.clearTimer(timer); };
-      const check = () => { if (this.watchers || this.closed) { done(); this.closed ? reject(fail('TOOLBOX_CLOSED', '办公工坊已关闭')) : resolve(); } };
+      const check = () => { if (this.watchers || this.closed) { done(); this.closed ? reject(Object.assign(new Error('办公工坊已关闭'), { code: 'TOOLBOX_CLOSED' })) : resolve(); } };
       const onAbort = () => { done(); reject(signal.reason ?? new Error('已取消')); };
       const timer = this.setTimer(() => { done(); reject(Object.assign(new Error('办公工坊页面没开着：请员工打开鲸翼的办公工坊页，再让你接着做'), { code: 'TOOLBOX_PAGE_CLOSED' })); }, this.pageWaitMs);
       this.listeners.add(check);

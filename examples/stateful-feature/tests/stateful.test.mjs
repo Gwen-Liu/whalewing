@@ -54,8 +54,8 @@ test('严格入参和预取消不打开数据域，打开失败后原入口可�
   const f = await fixture(t); let opens = 0;
   const open = f.ctx.storageDomain.open.bind(f.ctx.storageDomain);
   f.ctx.storageDomain.open = async spec => { opens++; if (opens === 1) throw new Error('测试打开失败'); return open(spec); };
-  await assert.rejects(f.service.manage({ action: 'purge', expectedRevision: 0 }));
-  await assert.rejects(f.service.manage({ action: 'read', extra: true }));
+  await assert.rejects(f.service.manage({ action: 'purge', expectedRevision: 0 }), { code: 'ZodError', message: /confirmation/ });
+  await assert.rejects(f.service.manage({ action: 'read', extra: true }), { code: 'ZodError', message: /extra|unrecognized/i });
   const cancel = new AbortController(); cancel.abort(new Error('预取消'));
   await assert.rejects(f.service.manage(save(0), cancel.signal), /预取消/); assert.equal(opens, 0);
   await assert.rejects(f.service.manage({ action: 'read' }), /测试打开失败/);
@@ -104,7 +104,7 @@ test('浏览器契约使用自己的Remote，失效及取消结果不作为成�
   await assert.rejects(api.request({ manage: async () => ({ ok: false, error: { message: '版本冲突', code: 'CONFLICT' } }) }, save(0), signal), /版本冲突/);
   const cancel = new AbortController();
   await assert.rejects(api.request({ manage: async () => { cancel.abort(new Error('迟到')); return { ok: true, value: { revision: 1, text: '结果', present: true } }; } }, save(0), cancel.signal), /迟到/);
-  assert.throws(() => input.parse({ action: 'purge', expectedRevision: 0, confirmation: 'yes' }));
+  assert.throws(() => input.parse({ action: 'purge', expectedRevision: 0, confirmation: 'yes' }), { name: 'ZodError', message: /confirmation|DELETE_SAVED_TEXT/ });
 });
 
 test('完整源码可重建，产物同源且React external', async () => {

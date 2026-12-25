@@ -88,6 +88,7 @@ export class SkillLibrary {
         if (shipped.has(name) || await stat(await this.files.resolve(name))) continue;
         await fs.rm(await this.files.resolve(`${skillArea}/builtin/${name}`), { recursive: true, force: true });
       }
+      this.shipped = shipped;
       for (const folder of Object.values(folders)) await fs.mkdir(await this.files.resolve(`${skillArea}/${folder}`), { recursive: true });
       await this.migrate(signal);
       this.initialized = true;
@@ -131,8 +132,17 @@ export class SkillLibrary {
     fail('PATH', '标识不是受管技能指令文件');
   }
 
+  async isShipped(name) {
+    return this.shipped ? this.shipped.has(name) : Boolean(await stat(path.join(this.dependencies.bundledRoot ?? bundledRoot, name, 'SKILL.md')));
+  }
+
   async entry(id, signal) {
     const identity = this.identified(id);
+    if (identity.origin === 'builtin') {
+      // 新版已下线、仅留在系统区作恢复材料的旧原件不再作为内置技能暴露、读取或允许编辑。
+      const builtinName = path.posix.basename(identity.bundle);
+      if (!(await this.isShipped(builtinName))) return null;
+    }
     const raw = await this.files.read(id);
     if (!raw) return null;
     const bundle = await this.files.snapshot(identity.bundle, signal);
@@ -144,15 +154,21 @@ export class SkillLibrary {
       if (identity.origin !== 'user') throw error;
       return { id, name: path.posix.basename(id === identity.bundle ? id : identity.bundle, '.md'), description: '需要修复的技能', origin: 'user', hash: bundle.hash, actions: ['read', 'update', 'remove'], discovery: 'unavailable', issue: issueText(error), content: raw.content };
     }
-    let origin = identity.origin, baseId, baseHash, baseUpdated = false;
+    let origin = identity.origin, baseId, baseHash, baseUpdated = false, retiredOverride = false;
     if (data.metadata?.whalewingBuiltin && origin === 'user') {
       const marker = data.metadata.whalewingBuiltin;
       if (marker.name !== data.name || id !== `${data.name}/SKILL.md` || typeof marker.hash !== 'string') fail('SKILL_ORIGIN', '系统编辑覆盖的来源标记无效');
-      baseId = `${skillArea}/builtin/${data.name}/SKILL.md`;
-      const base = await this.files.snapshot(`${skillArea}/builtin/${data.name}`, signal);
-      if (!base) fail('SKILL_ORIGIN', '系统原件不存在，覆盖保留');
-      // 原件随插件升级换成新版后，员工的覆盖照常生效、可编辑可重置：编辑时按新原件重记指纹，重置就回到新原件。
-      origin = 'override'; baseHash = base.hash; baseUpdated = base.hash !== marker.hash;
+      const isShipped = await this.isShipped(data.name);
+      if (isShipped) {
+        baseId = `${skillArea}/builtin/${data.name}/SKILL.md`;
+        const base = await this.files.snapshot(`${skillArea}/builtin/${data.name}`, signal);
+        if (!base) fail('SKILL_ORIGIN', '系统原件不存在，覆盖保留');
+        // 原件随插件升级换成新版后，员工的覆盖照常生效、可编辑可重置：编辑时按新原件重记指纹，重置就回到新原件。
+        origin = 'override'; baseHash = base.hash; baseUpdated = base.hash !== marker.hash;
+      } else {
+        // 原随包技能已在新版下线：改按个人技能保留并单独标记 retired（不混入损坏报错 issue），可正常使用、编辑或删除。
+        retiredOverride = true;
+      }
     }
     let source;
     const sidecar = origin === 'user' && identity.bundle !== id && bundle.files.find(file => file.path === sourceFile);
@@ -161,6 +177,7 @@ export class SkillLibrary {
       id, name: data.name, description: data.description, origin, hash: origin === 'evolution' ? raw.hash : bundle.hash, ...(source ? { source } : {}),
       actions: origin === 'builtin' ? ['read', 'update'] : origin === 'override' ? ['read', 'update', 'reset'] : origin === 'evolution' ? ['read', 'evolve'] : ['read', 'update', 'remove'],
       discovery: 'unknown', content: raw.content,
+      ...(retiredOverride ? { retired: true } : {}),
       ...(origin === 'builtin' ? { editId: `${data.name}/SKILL.md` } : {}), ...(baseId ? { baseId, baseHash } : {}), ...(baseUpdated ? { baseUpdated } : {}),
       ...(identity.state ? { state: identity.state } : {}),
     };
@@ -188,10 +205,11 @@ export class SkillLibrary {
   async catalog(offset = 0, signal) {
     await this.ensureReady(signal);
     const ids = [];
-    const scan = async (root, flat) => {
+    const scan = async (root, flat, filter) => {
       for (const item of (await fs.readdir(await this.files.resolve(root), { withFileTypes: true })).sort((a, b) => a.name.localeCompare(b.name))) {
         abort(signal);
         if (!root && item.name === '.system') continue;
+        if (filter && !filter(item)) continue;
         const id = root ? `${root}/${item.name}` : item.name;
         if (item.isSymbolicLink()) fail('SYMLINK', '技能目录存在链接，请处理后重试');
         if (item.isDirectory() && await stat(await this.files.resolve(`${id}/SKILL.md`))) ids.push(`${id}/SKILL.md`);
@@ -199,7 +217,8 @@ export class SkillLibrary {
         if (ids.length > this.vault.limits.maxFiles) fail('SKILL_SIZE', '技能文件数量超出当前限制');
       }
     };
-    await scan('', true); await scan(`${skillArea}/builtin`, false);
+    // 系统区只列出当前随包的内置技能；已下线留存的原件材料不进入列表也不允许再从界面编辑。
+    await scan('', true); await scan(`${skillArea}/builtin`, false, item => this.shipped?.has(item.name));
     for (const folder of Object.values(folders)) await scan(`${skillArea}/${folder}`, false);
     // 官方临时投影会扫描整个根；先检查每个受管本地文件，而不是只检查当前可见的一页。
     const eligible = new Set(); let projectionIssue, checkedBytes = 0;
@@ -312,13 +331,21 @@ export class SkillLibrary {
       if (previous.origin === 'evolution') fail('SKILL_EVOLUTION', '演进技能请通过候选和独立检查流程修改');
       if (previous.origin === 'override' && previous.baseHash !== input.expectedBaseHash) fail('CONFLICT', '系统原件版本未确认，请重新读取覆盖');
       if (input.action === 'update') {
-        const { data } = this.parseText(input.content);
+        const parsed = this.parseText(input.content), { data } = parsed;
         if (!previous.issue && data.name !== previous.name) fail('SKILL_NAME', '编辑保留技能名称；新增技能请使用新增入口');
-        if (previous.issue) await this.assertUniqueName(data.name, input.id, signal);
-        if (previous.origin === 'user' && (data.metadata?.whalewingBuiltin || data.metadata?.whalewingSources)) fail('SKILL_ORIGIN', '普通编辑不得更换技能来源身份');
+        if (previous.issue && data.name !== previous.name) await this.assertUniqueName(data.name, input.id, signal);
+        const prevMeta = (() => { try { return this.parseText(previous.content).data.metadata; } catch { /* 旧文件内容损坏无法解析时按无内置标记处理 */ return undefined; } })();
+        const wasRetiredOverride = previous.origin === 'user' && Boolean(prevMeta?.whalewingBuiltin);
+        if (previous.origin === 'user' && ((data.metadata?.whalewingBuiltin && !wasRetiredOverride) || data.metadata?.whalewingSources)) fail('SKILL_ORIGIN', '普通编辑不得更换技能来源身份');
         let content = input.content;
-        if (previous.origin === 'builtin' || previous.origin === 'override') {
-          const parsed = this.parseText(content);
+        if (wasRetiredOverride && data.metadata?.whalewingBuiltin) {
+          // 退役随包技能的覆盖版保存时摘除旧原件标记，正式转为干净的个人技能。
+          const nextMeta = { ...data.metadata };
+          delete nextMeta.whalewingBuiltin;
+          const nextData = { ...data };
+          if (Object.keys(nextMeta).length) nextData.metadata = nextMeta; else delete nextData.metadata;
+          content = `---\n${yaml.dump(nextData, { lineWidth: -1, noRefs: true })}---\n${parsed.body}`;
+        } else if (previous.origin === 'builtin' || previous.origin === 'override') {
           const marker = { name: previous.name, hash: previous.origin === 'builtin' ? previous.hash : previous.baseHash };
           content = `---\n${yaml.dump({ ...parsed.data, metadata: { ...parsed.data.metadata, whalewingBuiltin: marker } }, { lineWidth: -1, noRefs: true })}---\n${parsed.body}`;
         }
@@ -338,6 +365,10 @@ export class SkillLibrary {
       }
       if (input.action === 'remove' && previous.origin !== 'user' || input.action === 'reset' && previous.origin !== 'override') fail('SKILL_PROTECTED', '系统原件保留；覆盖请重置，普通用户技能才可删除');
       await this.files.retire(identity.bundle, previous.hash, `${skillArea}/recovery/removed-${digest(input.id)}`, signal);
+      if (input.action === 'remove' && previous.retired && !this.shipped?.has(previous.name)) {
+        // 退役覆盖版已删除，同时清掉对应的旧系统原件残留，避免系统区留下无主目录。
+        await fs.rm(await this.files.resolve(`${skillArea}/builtin/${previous.name}`), { recursive: true, force: true }).catch(() => { /* 旧系统备份清理失败时下次启动仍会清理 */ });
+      }
       return input.action === 'reset' ? { id: input.id, reset: true, baseId: previous.baseId } : { id: input.id, removed: true };
     }, signal);
   }

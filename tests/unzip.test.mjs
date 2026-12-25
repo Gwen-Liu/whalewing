@@ -34,9 +34,19 @@ test('压缩包目录里把大小写小了骗不过：实际内容比写的多�
   const at = zip.findIndex((_, i) => zip[i] === 0x50 && zip[i + 1] === 0x4b && zip[i + 2] === 0x01 && zip[i + 3] === 0x02);
   assert.ok(at > 0);
   zip.set([10, 0, 0, 0], at + 24);
-  let result;
-  try { result = unzipLimited(zip, limits); } catch (error) { assert.equal(error.code, 'ZIP_FORMAT'); return; }
-  assert.ok(result.every(file => file.bytes.length <= 10), '没报错的话也只能拿到写的那么多');
+  assert.throws(() => unzipLimited(zip, limits), { code: 'ZIP_FORMAT' }, 'Deflate 实际解压大于声明值必须直接拒收');
+  // Stored 模式伪造解压大小：compressedSize 与 originalSize 不一致也必须拒收。
+  const stored = zipSync({ 'b.bin': [new Uint8Array(2048), { level: 0 }] });
+  const storedCd = stored.findIndex((_, i) => stored[i] === 0x50 && stored[i + 1] === 0x4b && stored[i + 2] === 0x01 && stored[i + 3] === 0x02);
+  assert.ok(storedCd > 0);
+  stored.set([10, 0, 0, 0], storedCd + 24);
+  assert.throws(() => unzipLimited(stored, limits), { code: 'ZIP_FORMAT' });
+  // Deflate 炸弹伪造极小声明尺寸（单条目超 maxFileBytes）：由底层 inflateRawSync maxOutputLength 立即截断，不耗内存。
+  const tinyLimit = { maxFiles: 10, maxBytes: 1024, maxFileBytes: 512 };
+  const bomb = zipSync({ 'bomb.bin': new Uint8Array(2 * MB) });
+  const bombCd = bomb.findIndex((_, i) => bomb[i] === 0x50 && bomb[i + 1] === 0x4b && bomb[i + 2] === 0x01 && bomb[i + 3] === 0x02);
+  bomb.set([16, 0, 0, 0], bombCd + 24);
+  assert.throws(() => unzipLimited(bomb, tinyLimit), { code: 'ZIP_FORMAT' });
 });
 
 test('整个仓库的压缩包只解要的那个文件夹：仓库里别的文件再多再大也不解、不计数', () => {

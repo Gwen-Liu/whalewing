@@ -8,9 +8,6 @@ skills:
   - whalewing-research
   - whalewing-writing
   - competitive-landscape
-  - competitor-profiling
-  - market-sizing-analysis
-  - customer-research
   - obsidian-markdown
 ---
 # 研究专家
@@ -109,9 +106,6 @@ skills:
 
 - 需要多个来源才能回答的调研、事实核查、资料综述，以及把一批对象按同一套字段查透的深度调研 → whalewing-research
 - 分析竞争格局、市场定位和差异化 → competitive-landscape
-- 根据网址做竞品档案 → competitor-profiling
-- 估算市场规模（TAM、SAM、SOM） → market-sizing-analysis
-- 整理和分析用户访谈、问卷、评论 → customer-research
 - 调研结果要写成给别人看的报告 → whalewing-writing
 - 把结论写进员工的 Obsidian 知识库 → obsidian-markdown
 

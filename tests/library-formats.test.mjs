@@ -242,6 +242,11 @@ test('MOBI / AZW3 / PRC：PalmDOC 解压、去掉记录尾部数据、按分页�
   const prc = await parseBook(palmDatabase('TEXtREAd', [record0, ...textRecords]), 'old.prc');
   assert.equal(prc.format, 'PRC');
   assert.deepEqual(prc.chapters.map(item => item.title), ['第一章 甲', '第二章 乙']);
+  // 畸形记录偏移（非单调倒退）与截断 EXTH 头应干净报错，不抛 RangeError 或爆内存。
+  const badOffsets = mobi('<p>正文</p>');
+  const badView = new DataView(badOffsets.buffer, badOffsets.byteOffset, badOffsets.byteLength);
+  badView.setUint32(78 + 8, badView.getUint32(78) - 10);
+  await assert.rejects(parseBook(badOffsets, 'bad.mobi'), /损坏|MOBI/);
 });
 
 test('CBZ 与 ZIP：漫画按页序成章；只装一本书的压缩包直接读里面的书；多本或不支持的格式给出说明', async () => {

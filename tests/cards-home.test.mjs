@@ -251,3 +251,20 @@ test('今日一招：今天的技巧这一期已经整理过但一条都没挑�
   const still = await open({ news: async input => ok(input.action === 'home' ? yesterday : { fields: [] }) });
   assert.ok(textOf(card(still.tree)).includes('今天的技巧 08:00 后整理好'));
 });
+
+test('回归 B1：书架划线 offsetOf 落在元素节点且与前一段文字末尾重合（comparePoint === 0）时正确计入该段长度', async () => {
+  const { offsetOf } = await import('../features/cards/highlights.js');
+  const first = { data: '你好世界' }, second = { data: '继续正文' };
+  const flow = { nodes: [first, second], starts: [0, 4], text: '你好世界继续正文' };
+  // 模拟浏览器选区落点在 first 与 second 之间：comparePoint(first, 4) === 0，comparePoint(second, 4) === 1。
+  const container = {
+    ownerDocument: {
+      createRange: () => ({
+        setStart() {},
+        collapse() {},
+        comparePoint: node => (node === first ? 0 : 1),
+      }),
+    },
+  };
+  assert.equal(offsetOf(flow, container, 1), 4);
+});

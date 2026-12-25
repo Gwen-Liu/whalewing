@@ -1,5 +1,5 @@
 import path from 'node:path';
-import { mkdir, readdir, readFile, realpath, stat } from 'node:fs/promises';
+import { mkdir, open, readdir, readFile, realpath, stat } from 'node:fs/promises';
 import { createHash } from 'node:crypto';
 import { Service } from '@deepseek-ai/cordis';
 import { z } from 'zod';
@@ -49,8 +49,10 @@ function cleanPath(raw) {
  * 例外是 DSH 存附件的目录（在 DSH 家目录 .dsh 里）：员工在对话里发给小鲸的附件要从那里读。
  */
 async function refuseHidden(target, attachmentsRoot) {
-  const real = await realpath(target).catch(() => target);
-  const root = attachmentsRoot && await realpath(attachmentsRoot).catch(() => path.resolve(attachmentsRoot));
+  let real;
+  try { real = await realpath(target); }
+  catch { fail('TOOLBOX_PATH_MISSING', '找不到这个文件或文件夹，或链接目标无效'); }
+  const root = attachmentsRoot && await realpath(attachmentsRoot).catch(() => null);
   if (root && (real === root || real.toLowerCase().startsWith(root.toLowerCase() + path.sep))) return;
   if (real.split(/[\\/]/).some(part => part.startsWith('.') && part !== '.' && part !== '..')) fail('TOOLBOX_PATH_HIDDEN', '隐藏文件夹（名字以 . 开头）里的文件办公工坊不读；要处理的话，先把文件复制到别的文件夹再贴路径');
 }
@@ -246,7 +248,25 @@ export default class Toolbox extends Service {
       if (info.size > pathFileLimit) fail('TOOLBOX_PATH_SIZE', `「${parsed.name}」超过单个文件 25 MiB 的上限`);
       await refuseHidden(file, this.attachmentsRoot?.());
       signal?.throwIfAborted?.();
-      const bytes = await readFile(file);
+      // 边读边控字节上限，防止并发增长文件或 stat.size 为 0 的特殊文件撑爆内存。
+      const handle = await open(file, 'r');
+      let bytes;
+      try {
+        const chunks = [];
+        let total = 0;
+        const buf = Buffer.allocUnsafe(64 * 1024);
+        for (;;) {
+          signal?.throwIfAborted?.();
+          const { bytesRead } = await handle.read(buf, 0, buf.length, null);
+          if (!bytesRead) break;
+          total += bytesRead;
+          if (total > pathFileLimit) fail('TOOLBOX_PATH_SIZE', `「${parsed.name}」超过单个文件 25 MiB 的上限`);
+          chunks.push(Buffer.from(buf.subarray(0, bytesRead)));
+        }
+        bytes = Buffer.concat(chunks, total);
+      } finally {
+        await handle.close().catch(() => {});
+      }
       return { name: parsed.name, size: bytes.length, data: bytes.toString('base64') };
     } catch (error) { throw new RemoteError(error.code || error.name || 'TOOLBOX', error.message, {}); }
   }

@@ -9,15 +9,16 @@ import { runResult } from './runs.js';
 const scopeSchema = workspaceScopeContract(z);
 const scopeMarker = '\n\n工作区处理范围：仅处理以下已选工作区，逐一核对其结果；会话工作目录仅为执行锚点，不表示只有该目录。知识来源以 sources 工具实际返回为准。\n<whalewing-workspaces>\n';
 const scopeEnd = '\n</whalewing-workspaces>';
-const scopePayload = z.strictObject({ scope: scopeSchema, workspaces: z.array(z.strictObject({ workspaceId: z.string().min(1), path: z.string().min(1) })).max(500) }).refine(({ scope, workspaces }) => {
+const safeWorkspaceId = z.string().trim().min(1).max(128).refine(value => !/[\s\p{Cc}\p{Zl}\p{Zp}<>"']/u.test(value), '工作区标识格式无效');
+const safeWorkspacePath = z.string().trim().min(1).max(512).refine(value => !/[\p{Cc}\p{Zl}\p{Zp}<>"|?*]/u.test(value) && /^(?:[A-Za-z]:[\\/]|\\\\[^\\/]+[\\/][^\\/]+|\/)/.test(value), '工作区路径格式无效');
+const scopePayload = z.strictObject({ scope: scopeSchema, workspaces: z.array(z.strictObject({ workspaceId: safeWorkspaceId, path: safeWorkspacePath })).max(500) }).refine(({ scope, workspaces }) => {
   const ids = workspaces.map(row => row.workspaceId);
   return new Set(ids).size === ids.length && (scope.mode === 'selected'
     ? ids.length === scope.workspaceIds.length && scope.workspaceIds.every(id => ids.includes(id))
     : ids.every(id => !scope.excludedWorkspaceIds.includes(id)));
 });
 
-/** 原生 prompt 是范围的唯一持久 owner；旧任务没有后缀时保留原指令与旧来源语义。 */
-export function automationPresentation(prompt) {
+function parseWorkspacePrompt(prompt) {
   if (!prompt.includes(scopeMarker)) {
     if (prompt.includes('<whalewing-workspaces>') || prompt.includes('</whalewing-workspaces>')) fail('WORKSPACE_SCOPE', '任务工作区范围标记损坏，请保留原任务并核对');
     return { displayPrompt: prompt };
@@ -27,7 +28,13 @@ export function automationPresentation(prompt) {
   let payload;
   try { payload = scopePayload.parse(JSON.parse(prompt.slice(at + scopeMarker.length, -scopeEnd.length))); }
   catch { fail('WORKSPACE_SCOPE', '任务工作区范围损坏，请保留原任务并核对原生指令'); }
-  return { displayPrompt: prompt.slice(0, at), workspaceScope: payload.scope };
+  return { displayPrompt: prompt.slice(0, at), workspaceScope: payload.scope, workspaces: payload.workspaces };
+}
+
+/** 原生 prompt 是范围的唯一持久 owner；旧任务没有后缀时保留原指令与旧来源语义。 */
+export function automationPresentation(prompt) {
+  const { displayPrompt, workspaceScope } = parseWorkspacePrompt(prompt);
+  return workspaceScope ? { displayPrompt, workspaceScope } : { displayPrompt };
 }
 
 /** 只消费工作区 owner 的当前成员，不按 cwd、路径前缀或标题推测归属。 */
@@ -101,13 +108,21 @@ const promptDigest = text => createHash('sha256').update(text).digest('hex');
  * 所以每日记忆、每周思考的免审批和读会话不能只认“这是任务会话”，还要认送来的指令没被改过。
  * 处理范围那一段格式要对；每周思考不带处理范围。范围里选了哪些工作区这里核对不了。
  */
-export function trustedBuiltInPrompt(purpose, prompt) {
+export function trustedBuiltInPrompt(purpose, prompt, knownWorkspaces) {
   const current = builtInTasks[purpose];
   if (!current || typeof prompt !== 'string') return false;
   let presentation;
-  try { presentation = automationPresentation(prompt); } catch { return false; }
+  try { presentation = parseWorkspacePrompt(prompt); } catch { /* 非约定工作区提示词格式按不匹配处理 */ return false; }
   if (purpose === 'thinking' && presentation.workspaceScope) return false;
-  return presentation.displayPrompt === current.prompt || earlierBuiltInPrompts[purpose].includes(promptDigest(presentation.displayPrompt));
+  if (!(presentation.displayPrompt === current.prompt || earlierBuiltInPrompts[purpose].includes(promptDigest(presentation.displayPrompt)))) return false;
+  // 提供了宿主真实工作区列表时，核对载荷里每一项工作区 id 与路径确为登记项，防止借 path 字段塞入单行提示词注入。
+  if (Array.isArray(knownWorkspaces) && presentation.workspaces) {
+    const byId = new Map(knownWorkspaces.map(row => [row.workspaceId, row.path]));
+    for (const row of presentation.workspaces) {
+      if (byId.get(row.workspaceId) !== row.path) return false;
+    }
+  }
+  return true;
 }
 
 /** 两个内置任务默认打开（2026-11-02 用户定）时用的时间和处理范围，和员工在页面上手动开启时的默认值一样。 */

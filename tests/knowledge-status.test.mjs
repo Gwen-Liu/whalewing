@@ -7,17 +7,19 @@ import path from 'node:path';
 import { z } from 'zod';
 import { WhalewingCore } from '../src/service.js';
 import { knowledgeContract } from '../features/knowledge/contract.js';
+import { teardown } from './teardown.mjs';
 
 const contract = knowledgeContract(z);
 const human = { kind: 'human', agent: { session: { id: 'workbench' } } };
 const home = '00-系统/知识库首页.md';
 
 async function setup(t) {
+  const defer = teardown(t);
   const directory = await fs.mkdtemp(path.join(os.tmpdir(), 'whalewing-status-'));
-  t.after(() => fs.rm(directory, { recursive: true, force: true }));
+  defer(() => fs.rm(directory, { recursive: true, force: true }));
   const open = () => {
     const core = new WhalewingCore(path.join(directory, 'vault'), { skillsRoot: path.join(directory, 'skills'), readSession: async () => ({ session: {}, inheritedEventCount: 0, events: [] }), schedule: () => undefined });
-    t.after(() => core.dispose());
+    defer(() => core.dispose());
     return core;
   };
   return { directory, open, file: name => path.join(directory, 'vault', ...name.split('/')) };

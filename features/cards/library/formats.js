@@ -319,18 +319,22 @@ export function rtfText(bytes) {
   return out.join('');
 }
 
-function palmdoc(data) {
+function palmdoc(data, limit) {
   const out = [];
   for (let i = 0; i < data.length;) {
     const c = data[i++];
-    if (c >= 1 && c <= 8) for (let k = 0; k < c && i < data.length; k++) out.push(data[i++]);
-    else if (c < 0x80) out.push(c);
-    else if (c >= 0xc0) out.push(0x20, c ^ 0x80);
-    else if (i < data.length) {
+    if (c >= 1 && c <= 8) {
+      for (let k = 0; k < c && i < data.length; k++) out.push(data[i++]);
+    } else if (c < 0x80) {
+      out.push(c);
+    } else if (c >= 0xc0) {
+      out.push(0x20, c ^ 0x80);
+    } else if (i < data.length) {
       const pair = (c << 8 | data[i++]) & 0x3fff, distance = pair >> 3, length = (pair & 7) + 3;
       if (!distance || distance > out.length) continue;
       for (let k = 0; k < length; k++) out.push(out[out.length - distance]);
     }
+    if (out.length > limit) fail('这本 MOBI 解压后的正文超过上限，无法导入');
   }
   return Uint8Array.from(out);
 }
@@ -353,6 +357,7 @@ function palm(bytes, filename) {
   const type = ascii(bytes, 60, 68), count = view.getUint16(76);
   if (78 + count * 8 > bytes.length || !count) fail('MOBI 文件头损坏');
   const offsets = Array.from({ length: count }, (_, i) => view.getUint32(78 + i * 8));
+  for (let i = 0; i < count; i++) if (offsets[i] > bytes.length || (i > 0 && offsets[i] < offsets[i - 1])) fail('MOBI 记录偏移损坏');
   const record = i => i >= 0 && i < count ? bytes.subarray(offsets[i], i + 1 < count ? offsets[i + 1] : bytes.length) : new Uint8Array(0);
   const head = record(0);
   if (head.length < 16) fail('MOBI 文件头损坏');
@@ -365,16 +370,22 @@ function palm(bytes, filename) {
   const headerLength = isMobi ? header.getUint32(20) : 0;
   const extraFlags = isMobi && headerLength >= 0xe4 && head.length >= 0xf4 ? header.getUint16(0xf2) : 0;
   const chunks = [];
-  for (let i = 1; i <= textRecords; i++) {
+  let totalRaw = 0;
+  const maxRaw = bookLimits.text;
+  for (let i = 1; i <= textRecords && i < count; i++) {
     const data = record(i), size = data.length - trailing(data, extraFlags);
-    chunks.push(compression === 2 ? palmdoc(data.subarray(0, size)) : data.subarray(0, size));
+    const slice = data.subarray(0, size);
+    const chunk = compression === 2 ? palmdoc(slice, maxRaw - totalRaw) : slice;
+    totalRaw += chunk.length;
+    if (totalRaw > maxRaw) fail('这本 MOBI 解压后的正文超过上限，无法导入');
+    chunks.push(chunk);
   }
-  const raw = Buffer.concat(chunks);
+  const raw = Buffer.concat(chunks, totalRaw);
   if (!isMobi) return textBook(decodeBookText(raw), baseName(filename));
   const encoding = header.getUint32(28) === 65001 ? 'utf-8' : 'windows-1252';
   const decode = data => new TextDecoder(encoding).decode(data);
   const exth = new Map();
-  if (head.length >= 0x84 && header.getUint32(0x80) & 0x40 && ascii(head, 16 + headerLength, 20 + headerLength) === 'EXTH') {
+  if (head.length >= 0x84 && header.getUint32(0x80) & 0x40 && 16 + headerLength + 12 <= head.length && ascii(head, 16 + headerLength, 20 + headerLength) === 'EXTH') {
     let p = 16 + headerLength + 12;
     const total = header.getUint32(16 + headerLength + 8);
     for (let k = 0; k < total && p + 8 <= head.length; k++) {
@@ -493,7 +504,7 @@ async function pdf(bytes, filename) {
         const target = typeof destination === 'string' ? await document.getDestination(destination) : destination;
         if (!Array.isArray(target)) return null;
         return typeof target[0] === 'number' ? target[0] : await document.getPageIndex(target[0]);
-      } catch { return null; }
+      } catch { /* 无效 PDF 书签目标跳过，不影响其余目录 */ return null; }
     };
     let outline = (await document.getOutline().catch(() => null)) ?? [];
     if (outline.length === 1 && outline[0].items?.length >= 2) outline = outline[0].items;

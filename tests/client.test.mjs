@@ -521,7 +521,8 @@ test('AI网页同屏复用可见就绪小鲸唯一租约，不新建中性会话
 for (const exit of ['page', 'abort', 'timeout', 'unmount', 'identity']) test('AI网页等待挂载时' + exit + '停止交付并释放中性引用与租约', async () => {
   const sidebar = browserService(), f = await fixture({ sidebarRight: sidebar.service }), controller = new AbortController();
   f.render(); f.flushEffects(); await button(f.render(), 'AI 网页').props.onClick(); await browserCommit(f);
-  const pending = aiOpen(f)('https://chat.deepseek.com/', controller.signal); const rejected = assert.rejects(pending);
+  const expectedReject = exit === 'abort' ? /员工取消/ : exit === 'timeout' ? /超时|未就绪|内置浏览器/ : /取消|AbortError|已切换|已关闭|离开/i;
+  const pending = aiOpen(f)('https://chat.deepseek.com/', controller.signal); const rejected = assert.rejects(pending, expectedReject);
   await browserCommit(f); assert.ok(sidebar.presented); const id = sidebar.presented;
   if (exit === 'page') await button(f.render(), '专家团队').props.onClick();
   if (exit === 'abort') controller.abort(new Error('员工取消'));
@@ -540,7 +541,7 @@ test('AI网页ready前取消释放引用，迟到ready不呈现；浏览器失�
   const ready = Promise.withResolvers(), sidebar = browserService();
   const f = await fixture({ sidebarRight: sidebar.service, retainReady: ready.promise }), controller = new AbortController();
   f.render(); f.flushEffects(); await button(f.render(), 'AI 网页').props.onClick(); await browserCommit(f);
-  const pending = aiOpen(f)('https://chat.deepseek.com/', controller.signal), rejected = assert.rejects(pending); await browserCommit(f);
+  const pending = aiOpen(f)('https://chat.deepseek.com/', controller.signal), rejected = assert.rejects(pending, { name: 'AbortError' }); await browserCommit(f);
   controller.abort(); await rejected; ready.resolve(); await browserCommit(f);
   assert.equal(sidebar.leases.length, 0); assert.equal(f.calls.filter(call => call[0] === 'release').length, 1);
   const id = f.calls.find(call => call[0] === 'create')[1].sessionId;
@@ -903,7 +904,7 @@ test('定时输入和返回遵守独立严格schema，坏目录响应不清空�
   assert.ok(button(f.render(), '编辑计划'));
   assert.ok(nodes(f.render()).some(node => node.props.role === 'alert' && node.props.children.includes('插件收到的结果不完整，请重试')));
   const count = f.calls.length;
-  await assert.rejects(f.clients.automation.automationRequest({ action: 'create', purpose: 'knowledge', sessionId: 'x', spec: { title: '越权标题', prompt: '越权指令', daily: { time: '08:00:00', time_zone: 'Asia/Shanghai' } } }));
+  await assert.rejects(f.clients.automation.automationRequest({ action: 'create', purpose: 'knowledge', sessionId: 'x', spec: { title: '越权标题', prompt: '越权指令', daily: { time: '08:00:00', time_zone: 'Asia/Shanghai' } } }), { name: 'ZodError', message: /title|prompt|unrecognized/i });
   assert.equal(f.calls.length, count);
 });
 
@@ -2429,6 +2430,36 @@ test('上次停靠的，点开气泡直接停靠打开，本机存储读不了�
   assert.match(nodes(blocked.render()).find(node => node.type === 'aside').props.className, /ww-assistant-dock/);
 });
 
+test('刚点开小鲸后收到 Host 实例换代重建，保持已打开的停靠或悬浮不合回气泡', async () => {
+  const f = await fixture({ assistantForm: 'dock' });
+  const aside = () => nodes(f.render()).find(node => node.type === 'aside');
+  const core = f.ctx.whalewingWorkbench.internal;
+  const replaceAssistant = step => {
+    const snapshot = core.featureSnapshot();
+    core.setFeatures({
+      ...snapshot,
+      revision: snapshot.revision + step,
+      features: snapshot.features.map(item => item.id === 'assistant' ? { ...item, instance: item.instance + step } : item),
+    });
+  };
+  assert.equal(aside().props.hidden, true);
+  // 点击后不先重新渲染或冲刷 effect，立刻触发换代，验证同步写入单一真源。
+  const oldKey = core.mountKey('assistant');
+  button(f.render(), '打开小鲸助手').props.onClick();
+  replaceAssistant(1);
+  assert.notEqual(core.mountKey('assistant'), oldKey, 'assistant 确实换代重建');
+  assert.match(aside().props.className, /ww-assistant-dock/, '停靠换代后仍保持停靠，不合回气泡');
+  assert.equal(aside().props.hidden, false);
+  button(f.render(), '悬浮').props.onClick();
+  replaceAssistant(2);
+  assert.match(aside().props.className, /ww-assistant-float/, '悬浮换代后仍保持悬浮');
+  assert.equal(aside().props.hidden, false);
+  button(f.render(), '收起助手').props.onClick();
+  replaceAssistant(3);
+  assert.equal(aside().props.hidden, true, '员工收起后再换代仍保持气泡');
+  f.unmount();
+});
+
 test('能不能停靠看鲸翼工作区实际多宽，不按窗口：工作区窄了停靠的收回，这时打开用悬浮', async () => {
   const observers = [];
   const f = await fixture({ assistantForm: 'dock' });
@@ -3479,7 +3510,8 @@ for (const exit of ['abort', 'page', 'unmount']) test('AI网页重新进入继�
   f.ctx.sessions.retain = (...args) => ({ ...retain(...args), ready: ready.promise });
   await button(f.render(), 'AI 网页').props.onClick(); await browserCommit(f);
   const controller = new AbortController();
-  const resumed = nodes(f.render()).find(node => node.type?.name === 'AiWebView').props.focusBrowser(controller.signal), rejected = assert.rejects(resumed);
+  const expectedResumeError = exit === 'abort' ? { name: 'AbortError' } : exit === 'page' ? /已离开 AI 网页/ : /工作台已关闭/;
+  const resumed = nodes(f.render()).find(node => node.type?.name === 'AiWebView').props.focusBrowser(controller.signal), rejected = assert.rejects(resumed, expectedResumeError);
   await browserCommit(f); assert.equal(sidebar.presented, undefined);
   if (exit === 'abort') controller.abort();
   if (exit === 'page') { await button(f.render(), '专家团队').props.onClick(); await browserCommit(f); }
@@ -4982,4 +5014,381 @@ test('打开原会话：任务会话还空白（没跑过、没人说过话）�
   f.ctx.sessions.list.set({ ...current, byId: { ...current.byId, 'task-s': { id: 'task-s', title: '研究专家 · 研究专家巡检', blank: false, updatedAt: Date.now() } } });
   await button(f.render(), '打开原会话').props.onClick();
   assert.equal(opened(), true);
+});
+
+test('回归 X1/R2/F5：知识页连续 connection/reset + 首帧无渲染后，空白页与草稿页正常初始化、精确保存并解除保护，版本冲突时保留草稿', async () => {
+  let statusCalls = 0, currentHash = 'h1';
+  const writes = [];
+  let stored = '---\ntype: atomic\nstatus: seedling\ncreated: 2026-10-08\nupdated: 2026-10-08\naliases: []\n---\n\n# 已有笔记\n\n原文\n';
+  const f = await fixture({
+    knowledge: async input => {
+      if (input.action === 'status') { statusCalls += 1; return { ok: true, value: { initialized: true, root: 'E:/vault', version: '1', skillsDir: 'E:/skills', limits: { maxNoteBytes: 65536, maxFiles: 5000, maxResults: 50, maxSources: 20, maxEvents: 100, maxSourceEvents: 2000, maxSourceBytes: 1048576, maxIndexBytes: 2097152, maxLinks: 5000, maxGraphNodes: 200, operationMs: 10000 }, scheduleAvailable: true } }; }
+      if (input.action === 'search') return { ok: true, value: { notes: [{ path: '40-知识/已有笔记.md', title: '已有笔记', type: 'atomic', status: 'seedling', created: '2026-10-08', updated: '2026-10-08', aliases: [], excerpt: '原文', hash: currentHash, readOnly: false }], total: 1, truncated: false } };
+      if (input.action === 'document') return { ok: true, value: { path: input.path, title: '已有笔记', content: stored, hash: currentHash, readOnly: false, properties: [], headings: [], links: [], backlinks: [], relationsIssue: undefined } };
+      if (input.action === 'write') {
+        writes.push({ path: input.path, content: input.content, expectedHash: input.expectedHash });
+        if (input.expectedHash !== currentHash) return { ok: false, error: { code: 'CONFLICT', message: '笔记已被修改' } };
+        stored = input.content;
+        currentHash = `h${writes.length + 1}`;
+        return { ok: true, value: { path: input.path, hash: currentHash } };
+      }
+      if (input.action === 'graph') return { ok: true, value: { nodes: [], edges: [], totalNodes: 0, totalEdges: 0, omittedEdges: 0, truncated: false, offset: 0 } };
+      if (input.action === 'browse') return { ok: true, value: { directory: '', folders: [], notes: [], total: 0, offset: 0, truncated: false } };
+      if (input.action === 'spaces') return { ok: true, value: { libraries: [], issues: [] } };
+      return { ok: true, value: {} };
+    },
+  });
+  const triggerResetWithoutRender = async () => {
+    for (const handler of f.eventHandlers.get('connection/reset') ?? []) handler();
+    await f.settlePlugins();
+  };
+
+  // 1) 空白知识页（图谱页）经历真实 connection/reset + 首帧且中间不插渲染：仍停在知识页，发出 status 且“新建笔记”可用。
+  await button(f.render(), '知识积累').props.onClick();
+  await settle(f);
+  const beforeBlankStatus = statusCalls;
+  await triggerResetWithoutRender();
+  await settle(f);
+  assert.ok(statusCalls > beforeBlankStatus, '连续两段换代后空白知识页必须发出最新 status 请求');
+  assert.equal(button(f.render(), '新建笔记').props.disabled, false, '重连后“新建笔记”按钮不得处于禁用态');
+
+  // 2) 编辑已有笔记并输入未保存草稿，再经历真实 connection/reset + 首帧（无中间渲染）：草稿、离页保护、最新 status 与最终精确保存全部正常。
+  await searchNotes(f, '已有');
+  await button(f.render(), '已有笔记').props.onClick();
+  await settle(f);
+  button(f.render(), '编辑').props.onClick();
+  const draftText = stored.replace('原文', '未保存的珍贵草稿');
+  nodes(f.render()).find(node => node.type === 'textarea').props.onChange({ target: { value: draftText } });
+  await settle(f);
+  const beforeDraftStatus = statusCalls;
+  await triggerResetWithoutRender();
+  await settle(f);
+  const textarea = nodes(f.render()).find(node => node.type === 'textarea');
+  assert.ok(textarea, '重连后仍处于编辑态');
+  assert.equal(textarea.props.value, draftText, '未保存草稿必须跨连续换代完整保留');
+  assert.ok(statusCalls > beforeDraftStatus, '草稿页连续换代后也必须刷回最新 status');
+  assert.equal(f.ctx.whalewingWorkbench.internal.guarded(), true, '重连后离开保护仍为真');
+  // 切到专家团队再切回，未保存草稿和编辑保护依然生效；点击保存可以真正落盘、回读一致并解除保护。
+  await button(f.render(), '专家团队').props.onClick();
+  await button(f.render(), '知识积累').props.onClick();
+  await settle(f);
+  button(f.render(), '新建笔记').props.onClick();
+  assert.equal(nodes(f.render()).find(node => node.type === 'textarea')?.props.value, draftText, '重连后编辑保护仍在生效');
+  await button(f.render(), '保存').props.onClick();
+  await settle(f);
+  assert.deepEqual(writes, [{ path: '40-知识/已有笔记.md', content: draftText, expectedHash: 'h1' }], '保存必须提交准确路径、草稿全文和基准哈希');
+  assert.equal(currentHash, 'h2', '保存后版本推进到 h2');
+  assert.equal(f.ctx.whalewingWorkbench.internal.guarded(), false, '成功保存并回读一致后离开保护必须解除');
+  assert.equal(button(f.render(), '读取最新内容').props.disabled, true, '成功保存不应进入冲突态（读取最新内容按钮保持禁用）');
+  assert.equal(f.ctx.whalewingWorkbench.internal.drafts.get('knowledge')?.note?.hash, 'h2', '保存回读后笔记版本已更新为 h2');
+
+  // 3) 冲突反例：再改稿期间盘上版本已在外部变动，点保存报冲突，必须保留本地草稿、启用“读取最新内容”且离开保护仍为真。
+  const conflictDraft = draftText.replace('珍贵草稿', '并发冲突草稿');
+  nodes(f.render()).find(node => node.type === 'textarea').props.onChange({ target: { value: conflictDraft } });
+  await settle(f);
+  currentHash = 'h-external';
+  await button(f.render(), '保存').props.onClick();
+  await settle(f);
+  assert.equal(nodes(f.render()).find(node => node.type === 'textarea')?.props.value, conflictDraft, '版本冲突时必须保留本地草稿');
+  assert.equal(button(f.render(), '读取最新内容').props.disabled, false, '版本冲突后应启用读取最新内容恢复入口');
+  assert.equal(f.ctx.whalewingWorkbench.internal.guarded(), true, '版本冲突后离开保护必须保持生效');
+  f.unmount();
+});
+
+test('回归 X8/R8：技能中心 MCP 和插件包延迟失败经过忙碌帧后停止自动重试，手动刷新可再发一次', async () => {
+  let mcpCalls = 0, packCalls = 0;
+  let pendingMcp = null, pendingPack = null;
+  const f = await fixture({
+    mcp: async input => {
+      mcpCalls += 1;
+      pendingMcp = Promise.withResolvers();
+      await pendingMcp.promise;
+      return { ok: false, error: { code: 'MCP_DOWN', message: `MCP 失败 ${input.action}` } };
+    },
+    packs: async input => {
+      packCalls += 1;
+      pendingPack = Promise.withResolvers();
+      await pendingPack.promise;
+      return { ok: false, error: { code: 'PACK_DOWN', message: `插件包失败 ${input.action}` } };
+    },
+  });
+  const enterSkills = button(f.render(), '技能中心').props.onClick();
+  // 首次进技能页会顺带读 packs，不阻塞在这里：放行本次失败让页签先进入完毕。
+  for (let i = 0; i < 4; i++) { f.render(); f.flushEffects(); pendingPack?.resolve(); await new Promise(setImmediate); }
+  await enterSkills;
+
+  // 1) MCP 延迟失败：先渲染 busy=true 中间帧，再放行失败响应，撤掉 mcpFailed 保护时必触发循环重发。
+  tabButton(f, 'MCP').props.onClick();
+  f.render(); f.flushEffects();
+  const busyTree = f.render();
+  assert.equal(mcpCalls, 1, '切到 MCP 后发起首次请求');
+  assert.ok(nodes(busyTree).some(node => node.props?.className === 'ww-busy'), '必须经过 busy=true 中间渲染帧');
+  pendingMcp.resolve();
+  for (let i = 0; i < 6; i++) await settle(f);
+  assert.equal(mcpCalls, 1, 'MCP 失败解除忙碌后不得自动循环重试');
+  // 手动刷新应能重新发起请求。
+  const refreshMcp = button(f.render(), '刷新');
+  const manualMcp = refreshMcp.props.onClick();
+  f.render();
+  assert.equal(mcpCalls, 2, '手动点击刷新后可重新请求 MCP');
+  pendingMcp.resolve();
+  await manualMcp;
+  await settle(f);
+  assert.equal(mcpCalls, 2, '手动刷新失败后同样停止自动重试');
+
+  // 2) 插件包延迟失败：先渲染 busy=true 中间帧，再放行失败，验证不循环重试且手动刷新可重发。
+  const packsBefore = packCalls;
+  tabButton(f, '插件').props.onClick();
+  f.render(); f.flushEffects();
+  const packBusyTree = f.render();
+  assert.equal(packCalls - packsBefore, 1, '切到插件后发起首次请求');
+  assert.ok(nodes(packBusyTree).some(node => node.props?.className === 'ww-busy'), '插件加载同样经过 busy=true 中间渲染帧');
+  pendingPack.resolve();
+  for (let i = 0; i < 6; i++) await settle(f);
+  assert.equal(packCalls - packsBefore, 1, '插件包失败解除忙碌后不得自动循环重试');
+  const manualPack = button(f.render(), '刷新').props.onClick();
+  f.render();
+  assert.equal(packCalls - packsBefore, 2, '插件包手动点击刷新后可重新请求');
+  pendingPack.resolve();
+  await manualPack;
+  await settle(f);
+  assert.equal(packCalls - packsBefore, 2, '插件包手动刷新失败后同样停止自动重试');
+  f.unmount();
+});
+
+test('回归 R5：编辑技能保存后迟到的旧列表响应，不得把随后已恢复的系统原件改回“内置 · 改过”', async () => {
+  const base = { id: '.system/whalewing/builtin/base/SKILL.md', name: 'base', description: '系统技能', origin: 'builtin', hash: 'h-base', actions: ['read', 'update'], discovery: 'available', editId: 'base/SKILL.md', content: '---\nname: base\ndescription: 系统技能\n---\n原版正文\n' };
+  const edited = { id: 'base/SKILL.md', name: 'base', description: '系统技能', origin: 'override', hash: 'h-edit', baseId: base.id, baseHash: base.hash, actions: ['read', 'update', 'reset'], discovery: 'available', content: '---\nname: base\ndescription: 系统技能\n---\n改过正文\n' };
+  let state = 'builtin', listCall = 0;
+  const staleList = Promise.withResolvers();
+  const f = await fixture({
+    expand: ['SkillEditor'],
+    skillLibrary: async input => {
+      if (input.action === 'list') {
+        listCall += 1;
+        // 第 2 次 list 是保存后触发的后台刷新：先捕获当时的 override 快照并故意延迟返回。
+        if (listCall === 2) {
+          const snapshot = [base, edited];
+          await staleList.promise;
+          return { ok: true, value: { entries: snapshot, offset: 0, total: snapshot.length, truncated: false } };
+        }
+        const entries = state === 'override' ? [base, edited] : [base];
+        return { ok: true, value: { entries, offset: 0, total: entries.length, truncated: false } };
+      }
+      if (input.action === 'read') {
+        if (input.id === base.id) return { ok: true, value: { entry: base } };
+        if (input.id === edited.id) return { ok: true, value: { entry: state === 'override' ? edited : null } };
+        return { ok: true, value: { entry: null } };
+      }
+      if (input.action === 'update') { state = 'override'; return { ok: true, value: { entry: edited } }; }
+      if (input.action === 'reset') { state = 'builtin'; return { ok: true, value: { id: edited.id, reset: true, baseId: base.id } }; }
+      return { ok: true, value: {} };
+    },
+  });
+  await button(f.render(), '技能中心').props.onClick();
+  await settle(f);
+  await button(f.render(), 'base').props.onClick();
+  await settle(f);
+  await button(f.render(), '编辑技能').props.onClick();
+  await settle(f);
+  // 修改内容并保存，此时编辑器立刻关闭、第 2 次 list 在后台挂起。
+  nodes(f.render()).find(node => node.type === 'textarea').props.onChange({ target: { value: edited.content } });
+  const savePromise = button(f.render(), '保存修改').props.onClick();
+  for (let i = 0; i < 4; i++) { f.render(); f.flushEffects(); await new Promise(setImmediate); }
+  assert.equal(listCall, 2, '保存后应发起第 2 次后台 list 同步');
+  assert.ok(skillRow(f.render(), edited.id), '保存后列表先即时切到 override 行');
+  // 在第 2 次 list 还没回来之前，用户立即执行“恢复系统原件”并确认，第 3 次 list 先完成。
+  button(f.render(), '恢复系统原件').props.onClick();
+  const confirmDialog = nodes(f.render()).find(node => node.type === 'dialog' && JSON.stringify(node).includes('清除个人修改并恢复系统原件？'));
+  await button(confirmDialog, '恢复系统原件').props.onClick();
+  await settle(f);
+  assert.ok(skillRow(f.render(), base.id), '恢复完成后界面已切回系统原件');
+  assert.equal(skillRow(f.render(), edited.id), undefined, '恢复完成后列表不再有改过行');
+  // 此时放行迟到的第 2 次 list 旧快照，界面必须保持系统原件，绝不能被旧响应打回“改过”。
+  staleList.resolve();
+  await savePromise;
+  await settle(f);
+  assert.ok(skillRow(f.render(), base.id), '迟到的旧列表不能覆盖恢复后的系统原件');
+  assert.equal(skillRow(f.render(), edited.id), undefined, '迟到的旧列表绝不能把界面改回“内置 · 改过”');
+  f.unmount();
+});
+
+test('回归 F4/G2/G3：退役个人技能在列表与打开的详情抽屉状态严格一致（覆盖同哈希列表诊断继承、发现未知、变哈希与单项新错误优先）', async () => {
+  const textOf = node => typeof node === 'string' ? node : !node || typeof node !== 'object' ? '' : Array.isArray(node) ? node.map(textOf).join('') : textOf(node.props?.children);
+  const drawerStatus = tree => {
+    const dialog = nodes(tree).find(node => node.type === 'dialog');
+    assert.ok(dialog, '详情抽屉必须已打开');
+    const dl = nodes(dialog).find(node => node.type === 'dl');
+    assert.ok(dl, '详情抽屉应包含属性列表 dl');
+    const items = nodes(dl).filter(node => node.type === 'dt' || node.type === 'dd');
+    const idx = items.findIndex(node => node.type === 'dt' && textOf(node) === '状态');
+    assert.ok(idx >= 0 && items[idx + 1]?.type === 'dd', '详情抽屉 dl 必须有“状态”项');
+    return {
+      dialog,
+      statusText: textOf(items[idx + 1]),
+      statusTitle: items[idx + 1].props?.title ?? '',
+      notices: nodes(dialog).filter(node => node.type === 'p' && String(node.props?.className ?? '').includes('ww-notice')).map(textOf),
+    };
+  };
+  const baseBody = '---\nname: old-skill\ndescription: 旧内置改过的个人版\n---\n正文\n';
+  const cases = [
+    { label: 'available同版', listDiscovery: 'available', listIssue: undefined, readHash: 'h-ret', readIssue: undefined, expectListStatus: '', expectDrawerStatus: '可以用', expectUsable: true, expectNotice: null },
+    { label: 'shadowed同版', listDiscovery: 'shadowed', listIssue: undefined, readHash: 'h-ret', readIssue: undefined, expectListStatus: '被同名顶替', expectDrawerStatus: '被同名顶替', expectUsable: false, expectNotice: null },
+    { label: 'unavailable同版', listDiscovery: 'unavailable', listIssue: undefined, readHash: 'h-ret', readIssue: undefined, expectListStatus: '没生效', expectDrawerStatus: '没生效', expectUsable: false, expectNotice: null },
+    // G2 真实网页场景：同目录另一文件坏 UTF-8 导致列表给候选读取暂停 issue，而真实宿主 read 返回 discovery:'unknown' 且无 issue。
+    { label: '目录候选暂停同版', listDiscovery: 'unknown', listIssue: '用户技能候选读取暂停：技能不是有效 UTF-8，原件保留', readHash: 'h-ret', readIssue: undefined, expectListStatus: '需要修复', expectDrawerStatus: '需要修复', expectUsable: false, expectNotice: /用户技能候选读取暂停/ },
+    // 发现不完整且无 issue：列表与抽屉均显示“未确认”，不得误称“可以用”或“可继续使用”。
+    { label: '发现未确认同版', listDiscovery: 'unknown', listIssue: undefined, readHash: 'h-ret', readIssue: undefined, expectListStatus: '未确认', expectDrawerStatus: '未确认', expectUsable: false, expectNotice: null },
+    // 列表被顶替，但打开前目标文件已变更（变哈希）：既不能照搬旧版“被同名顶替”，也不能误推断成“可以用”。
+    { label: '列表顶替后变哈希', listDiscovery: 'shadowed', listIssue: undefined, readHash: 'h-new', readIssue: undefined, expectListStatus: '被同名顶替', expectDrawerStatus: '未确认', expectUsable: false, expectNotice: null },
+    // 单项 read 返回自己的新错误时优先展示自身错误。
+    { label: '单项read自身报错优先', listDiscovery: 'unknown', listIssue: '用户技能候选读取暂停：旧原因', readHash: 'h-ret', readIssue: '技能正文缺少 name 属性', expectListStatus: '需要修复', expectDrawerStatus: '需要修复', expectUsable: false, expectNotice: /技能正文缺少 name 属性/ },
+  ];
+  for (const itemCase of cases) {
+    const listEntry = {
+      id: 'old-skill/SKILL.md', name: 'old-skill', description: '旧内置改过的个人版', origin: 'user', retired: true,
+      ...(itemCase.listIssue ? { issue: itemCase.listIssue } : {}),
+      hash: 'h-ret', actions: ['read', 'update', 'remove'], discovery: itemCase.listDiscovery,
+    };
+    const readEntry = {
+      id: 'old-skill/SKILL.md', name: 'old-skill', description: '旧内置改过的个人版', origin: 'user', retired: true,
+      ...(itemCase.readIssue ? { issue: itemCase.readIssue } : {}),
+      hash: itemCase.readHash, actions: ['read', 'update', 'remove'], discovery: 'unknown', content: baseBody,
+    };
+    const f = await fixture({
+      skillLibrary: async input => {
+        if (input.action === 'list') return { ok: true, value: { entries: [listEntry], offset: 0, total: 1, truncated: false } };
+        if (input.action === 'read') return { ok: true, value: { entry: readEntry } };
+        return { ok: true, value: {} };
+      },
+    });
+    await button(f.render(), '技能中心').props.onClick();
+    await settle(f);
+    const row = skillRow(f.render(), listEntry.id);
+    assert.ok(row, `${itemCase.label}: 列表应显示退役个人技能`);
+    const typeNode = nodes(row).find(node => node.props?.className === 'ww-kit-type');
+    assert.match(textOf(typeNode), /原内置已下线/, `${itemCase.label}: 来源说明应在类型列`);
+    const statusNode = nodes(row).find(node => node.props?.className === 'ww-kit-status');
+    if (itemCase.expectListStatus) assert.equal(textOf(statusNode), itemCase.expectListStatus, `${itemCase.label}: 列表状态应精确匹配`);
+    else assert.equal(statusNode.props['data-tone'], 'ok', `${itemCase.label}: available 时列表状态应为可用对勾`);
+    // 打开详情抽屉，仅在打开的 dialog 内精确读取状态项与提示段（不搜索背后列表防假绿）。
+    await row.props.onClick();
+    await settle(f);
+    const info = drawerStatus(f.render());
+    assert.equal(info.statusText, itemCase.expectDrawerStatus, `${itemCase.label}: 抽屉状态栏必须严格一致`);
+    const retiredNotice = info.notices.find(text => text.includes('原随包技能已随新版下线'));
+    assert.ok(retiredNotice, `${itemCase.label}: 抽屉应含退役来源说明`);
+    if (itemCase.expectUsable) assert.match(retiredNotice, /可继续使用、编辑或删除/);
+    else assert.doesNotMatch(retiredNotice, /可继续使用/, `${itemCase.label}: 非可用态抽屉绝不能写可继续使用`);
+    if (itemCase.expectNotice) assert.ok(info.notices.some(text => itemCase.expectNotice.test(text)), `${itemCase.label}: 抽屉必须展示预期诊断`);
+    f.unmount();
+  }
+});
+
+test('回归 G2 真实宿主联测：同目录损坏文件触发真实候选读取暂停时，列表与打开的抽屉均显示需要修复而非可以用；打开前变哈希显示未确认', async () => {
+  const fs = await import('node:fs/promises');
+  const os = await import('node:os');
+  const path = await import('node:path');
+  const { SkillLibrary } = await import('../src/skills.js');
+  const { Vault } = await import('../src/vault.js');
+  const textOf = node => typeof node === 'string' ? node : !node || typeof node !== 'object' ? '' : Array.isArray(node) ? node.map(textOf).join('') : textOf(node.props?.children);
+  const drawerStatus = tree => {
+    const dialog = nodes(tree).find(node => node.type === 'dialog');
+    assert.ok(dialog, '详情抽屉必须已打开');
+    const dl = nodes(dialog).find(node => node.type === 'dl');
+    const items = nodes(dl).filter(node => node.type === 'dt' || node.type === 'dd');
+    const idx = items.findIndex(node => node.type === 'dt' && textOf(node) === '状态');
+    assert.ok(idx >= 0 && items[idx + 1]?.type === 'dd');
+    return {
+      statusText: textOf(items[idx + 1]),
+      notices: nodes(dialog).filter(node => node.type === 'p' && String(node.props?.className ?? '').includes('ww-notice')).map(textOf),
+    };
+  };
+  const root = await fs.mkdtemp(path.join(os.tmpdir(), 'whalewing-g2-real-'));
+  try {
+    const vaultRoot = path.join(root, 'vault');
+    const oldBundled = path.join(root, 'old-bundled');
+    const newBundled = path.join(root, 'new-bundled');
+    const skillRoot = path.join(root, 'skills');
+    await fs.mkdir(vaultRoot, { recursive: true });
+    await fs.mkdir(path.join(oldBundled, 'retired-builtin'), { recursive: true });
+    await fs.mkdir(path.join(newBundled, 'kept-builtin'), { recursive: true });
+    await fs.writeFile(path.join(oldBundled, 'retired-builtin/SKILL.md'), '---\nname: retired-builtin\ndescription: 旧版内置\n---\n原版正文\n', 'utf8');
+    await fs.writeFile(path.join(newBundled, 'kept-builtin/SKILL.md'), '---\nname: kept-builtin\ndescription: 保留内置\n---\n保留正文\n', 'utf8');
+    const vault = new Vault(vaultRoot);
+    const prev = new SkillLibrary(vault, skillRoot, { bundledRoot: oldBundled });
+    await prev.ensureReady();
+    const oldId = '.system/whalewing/builtin/retired-builtin/SKILL.md';
+    const orig = (await prev.manage({ action: 'read', id: oldId })).entry;
+    await prev.manage({ action: 'update', id: oldId, expectedHash: orig.hash, content: orig.content.replace('旧版内置', '员工改过版') });
+    // 同目录放入损坏的无效 UTF-8 文件，触发真实目录候选读取暂停。
+    await fs.writeFile(path.join(skillRoot, 'broken-peer.md'), Buffer.from([0xff, 0xfe]));
+    const library = new SkillLibrary(vault, skillRoot, {
+      bundledRoot: newBundled,
+      projectSkills: async () => ({ candidates: [], complete: true }),
+      snapshot: async () => ({ complete: true, skills: [] }),
+    });
+    await library.ensureReady();
+    const f = await fixture({
+      skillLibrary: async input => ({ ok: true, value: await library.manage(input) }),
+    });
+    await button(f.render(), '技能中心').props.onClick();
+    await settle(f);
+    const row = skillRow(f.render(), 'retired-builtin/SKILL.md');
+    assert.ok(row, '列表应包含退役个人技能');
+    const rowStatus = nodes(row).find(node => node.props?.className === 'ww-kit-status');
+    assert.equal(textOf(rowStatus), '需要修复', '真实目录故障下列表显示需要修复');
+    // 1) 同版本点开详情抽屉：状态必须为“需要修复”，展示目录候选读取暂停诊断，且绝不显示“可以用”或“可继续使用”。
+    await row.props.onClick();
+    await settle(f);
+    const sameHashInfo = drawerStatus(f.render());
+    assert.equal(sameHashInfo.statusText, '需要修复', '同版本点开抽屉绝不能把列表“需要修复”错显示成“可以用”');
+    assert.ok(sameHashInfo.notices.some(text => /用户技能候选读取暂停/.test(text)), '抽屉应保留真实目录候选读取暂停说明');
+    assert.ok(sameHashInfo.notices.some(text => text.includes('原随包技能已随新版下线') && !text.includes('可继续使用')));
+    // 2) 关闭抽屉后外部改写目标文件（变哈希、列表尚未刷新），再次点开：既不照搬旧版故障也不误推断“可以用”，显示“未确认”。
+    await button(nodes(f.render()).find(n => n.type === 'dialog'), '×').props.onClick();
+    await settle(f);
+    const targetFile = path.join(skillRoot, 'retired-builtin/SKILL.md');
+    const curText = await fs.readFile(targetFile, 'utf8');
+    await fs.writeFile(targetFile, `${curText}\n外部新增一行\n`, 'utf8');
+    await skillRow(f.render(), 'retired-builtin/SKILL.md').props.onClick();
+    await settle(f);
+    const changedHashInfo = drawerStatus(f.render());
+    assert.equal(changedHashInfo.statusText, '未确认', '打开前目标文件已变更时抽屉应显示未确认而非可以用或旧版故障');
+    assert.ok(changedHashInfo.notices.every(text => !text.includes('可继续使用')));
+    f.unmount();
+  } finally {
+    await fs.rm(root, { recursive: true, force: true });
+  }
+});
+
+test('回归 B9：小鲸 resumeLast 遇 SESSION_MIGRATION 或 session/writer-held 保留本地会话记录并上抛，不静默清空新建', async () => {
+  const savedId = 'whalewing-assistant-11111111-1111-4111-8111-111111111111';
+  for (const code of ['SESSION_MIGRATION', 'session/writer-held']) {
+    const storage = new Map([['whalewing.assistantSession', savedId]]);
+    const f = await fixture({
+      storage,
+      existing: new Map([[savedId, true]]),
+      selected: new Map([[savedId, 'manager']]),
+      nativeCommandList: async () => ({ ok: false, error: { code, message: `会话暂时不可用 ${code}` } }),
+    });
+    await assert.rejects(f.clients.assistant.ensureAssistant(), { code });
+    assert.equal(storage.get('whalewing.assistantSession'), savedId, `${code} 时绝不能清空已有会话记录`);
+    assert.equal(f.calls.some(([kind]) => kind === 'create'), false, `${code} 时绝不能另建新小鲸会话`);
+    f.unmount();
+  }
+});
+
+test('回归 B11：AI 网页 apply(ctx) 让视图与 browser.toolbar.actions 共用同一通道实例，工具栏可同步渲染', async () => {
+  const sidebar = browserService();
+  const f = await fixture({ sidebarRight: sidebar.service, expand: ['AiWebView'] });
+  const a = await mountedAssistant(f);
+  sidebar.mounted = a.reference.sessionId;
+  await button(f.render(), 'AI 网页').props.onClick();
+  await browserCommit(f);
+  const toolbar = f.entries.get('browser.toolbar.actions').Component;
+  const barTree = toolbar({ sessionId: a.reference.sessionId });
+  assert.ok(barTree, 'Toolbar 与 AiWebView 共用通道后应渲染切换控件而非永远返回 null');
+  assert.equal(barTree.props['aria-label'], 'AI 网页快捷入口');
+  f.unmount();
 });

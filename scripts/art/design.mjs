@@ -55,9 +55,10 @@ function imagesOf({ id, item, n, file }) {
 function run(job) {
   const images = imagesOf(job).map(file => path.resolve(file));
   if (!images.every(existsSync)) return console.log(`跳过 ${job.file}：缺少 ${images.filter(file => !existsSync(file)).join('、')}`);
+  if (images.some(file => /["\r\n&|<>^%!]/.test(file))) throw new Error(`路径含不安全字符：${images.join(', ')}`);
   const prompt = [...brief(job), `Save the result as ${job.file} in the current directory (copy the generated file here). Do not read or modify any other files. After saving, print the absolute path.`].join('\n');
   return new Promise(resolve => {
-    // Windows 下 codex 是 .cmd 包装，需经 shell 启动；提示词走标准输入，避免被 shell 拆分。
+    // Windows 下 codex 是 .cmd 包装，需经 shell 启动；路径已校验不含 shell 元字符，提示词走标准输入。
     const child = spawn('codex', ['exec', '--skip-git-repo-check', '-s', 'workspace-write', ...images.flatMap(image => ['-i', `"${image}"`]), '-'], { cwd: output, shell: true, stdio: ['pipe', 'ignore', 'ignore'] });
     child.stdin.end(prompt);
     const timer = setTimeout(() => child.kill(), 15 * 60 * 1000);

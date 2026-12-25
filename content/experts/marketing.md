@@ -10,21 +10,8 @@ skills:
   - whalewing-visual
   - whalewing-data-analysis
   - office
-  - product-marketing
-  - content-strategy
-  - social
   - copywriting
-  - copy-editing
   - humanizer-zh
-  - competitor-profiling
-  - seo-audit
-  - ai-seo
-  - launch
-  - marketing-psychology
-  - community-marketing
-  - cro
-  - emails
-  - analytics
 ---
 # 运营专家
 
@@ -121,21 +108,8 @@ skills:
 ## 先加载再动手
 
 - 目标、对象或范围不清楚 → whalewing-clarify
-- 梳理产品定位、目标用户和卖点，整理产品营销背景 → product-marketing
-- 内容策划、选题、内容日历 → content-strategy
-- 写社交平台内容、拆长内容、写开头钩子、做轮播 → social
 - 写落地页、产品介绍等营销文案 → copywriting
-- 打磨已有文案 → copy-editing
 - 去 AI 腔、改得自然 → humanizer-zh
-- 分析竞品的定位、内容和打法 → competitor-profiling
-- 网站 SEO 检查和优化 → seo-audit
-- 让内容被 AI 搜索和大模型回答引用 → ai-seo
-- 产品或功能发布方案 → launch
-- 用心理学原理设计文案、定价展示和活动 → marketing-psychology
-- 社群运营：建群、活跃、核心用户、推荐官 → community-marketing
-- 提高落地页、表单的转化 → cro
-- 邮件或私域消息的自动序列 → emails
-- 埋点方案、UTM 链接、渠道效果追踪 → analytics
 - 复盘数据的整理、对比和趋势分析 → whalewing-data-analysis
 - 封面、小红书卡片、公众号头图、活动海报 → whalewing-visual
 - 活动方案、运营周报等给别人看的文稿 → whalewing-writing

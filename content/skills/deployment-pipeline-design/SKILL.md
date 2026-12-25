@@ -107,4 +107,4 @@ For platform-specific pipeline configurations, multi-region promotion workflows,
 
 ## 来源
 
-收录自 [wshobson/agents](https://github.com/wshobson/agents/tree/0874a27b17a22e2b7c2e2bcd725768e0803cad06/plugins/cicd-automation/skills/deployment-pipeline-design)（提交 `0874a27b17a22e2b7c2e2bcd725768e0803cad06`，路径 `plugins/cicd-automation/skills/deployment-pipeline-design`），MIT 许可，全文见同目录 `LICENSE.txt`。正文保留上游原文；鲸翼的改动：技能说明换成中文；统一为 UTF-8、LF 换行并去掉行尾空格。
+收录自 [wshobson/agents](https://github.com/wshobson/agents/tree/0874a27b17a22e2b7c2e2bcd725768e0803cad06/plugins/cicd-automation/skills/deployment-pipeline-design)（提交 `0874a27b17a22e2b7c2e2bcd725768e0803cad06`，路径 `plugins/cicd-automation/skills/deployment-pipeline-design`），MIT 许可，全文见同目录 `LICENSE.txt`。正文保留上游原文；鲸翼的改动：技能说明换成中文；统一为 UTF-8、LF 换行并去掉行尾空格；修正 `references/details.md` 中指向同目录 `advanced-strategies.md` 的相对链接路径。

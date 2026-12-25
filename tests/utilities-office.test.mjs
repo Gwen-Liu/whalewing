@@ -27,7 +27,7 @@ test('目录7个分类44个功能项且唯一，仍不含截图否定的编码�
 });
 test('页码解析保留用户顺序并拒收重复、越界和超预算', () => {
   assert.deepEqual(pageSelection('3,1-2', 3), [2, 0, 1]);
-  for (const value of ['1,1', '0', '4', '2-1', 'a']) assert.throws(() => pageSelection(value, 3));
+  for (const value of ['1,1', '0', '4', '2-1', 'a']) assert.throws(() => pageSelection(value, 3), /页码格式|超出文档范围|同一页只能选择一次/);
 });
 // Word 转 PDF 改用 DSH 自带的转换（2026-11-12），这里只验文字型 PDF 提文字、转回可编辑 DOCX。
 test('文字型PDF提取文字，再转成可编辑DOCX', async () => {

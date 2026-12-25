@@ -15,7 +15,7 @@ export const builtinMarkets = [
   { id: 'whalewing', title: '鲸翼精选', kind: 'local' },
 ];
 const marketsFile = `${skillArea}/pack-markets.json`;
-const maxZipBytes = 80 * 1024 * 1024, maxMarketBytes = 4 * 1024 * 1024;
+const maxZipBytes = 80 * 1024 * 1024, maxMarketBytes = 4 * 1024 * 1024, maxStages = 50;
 const local = value => String(value ?? '').replaceAll('\\', '/').replace(/^\.\//, '').replace(/^\/+|\/+$/g, '');
 const clip = (value, size) => typeof value === 'string' ? value.trim().slice(0, size) : '';
 
@@ -69,7 +69,8 @@ export class PackMarket {
 
   async request(url, signal, kind) {
     let response;
-    try { response = await this.fetch(url, { redirect: 'follow', signal: AbortSignal.any([signal, AbortSignal.timeout(this.timeoutMs)]) }); }
+    const reqSignal = AbortSignal.any([AbortSignal.timeout(this.timeoutMs), ...(signal ? [signal] : [])]);
+    try { response = await this.fetch(url, { redirect: 'follow', signal: reqSignal }); }
     catch (error) {
       abort(signal);
       fail('PACK_NETWORK', error?.name === 'TimeoutError' ? '连 GitHub 超时了：国内网络可能要开代理，稍后重试' : `连不上 GitHub：${error?.message || error}；国内网络可能要开代理`);
@@ -90,11 +91,15 @@ export class PackMarket {
     return bytes;
   }
 
-  /** 员工自己加的市场（GitHub 仓库），存在技能目录的鲸翼区。 */
+  /** 员工自己加的市场（GitHub 仓库），存在技能目录的鲸翼区。仅文件不存在时返回空列表；读错或损坏 JSON 如实报错，防止后续写入覆盖清空。 */
   async userMarkets() {
-    const raw = await this.files.read(marketsFile).catch(() => null);
-    try { const list = raw ? JSON.parse(raw.content) : []; return Array.isArray(list) ? list.filter(item => githubRepo(item?.repo)).map(item => ({ id: `github:${item.repo.toLowerCase()}`, title: clip(item.title, 80) || item.repo, kind: 'github', repo: item.repo, removable: true })) : []; }
-    catch { return []; }
+    const raw = await this.files.read(marketsFile);
+    if (!raw) return [];
+    let list;
+    try { list = JSON.parse(raw.content); }
+    catch { fail('PACK_STORAGE', '自定义插件包市场记录文件（pack-markets.json）已损坏，未做修改，请检查或修复后重试'); }
+    if (!Array.isArray(list)) fail('PACK_STORAGE', '自定义插件包市场记录文件（pack-markets.json）格式无效，未做修改');
+    return list.filter(item => githubRepo(item?.repo)).map(item => ({ id: `github:${item.repo.toLowerCase()}`, title: clip(item.title, 80) || item.repo, kind: 'github', repo: item.repo, removable: true }));
   }
 
   async markets() { return [...builtinMarkets, ...await this.userMarkets()]; }
@@ -209,7 +214,8 @@ export class PackMarket {
     }
     const pack = readPack(list, { rootFor: name => this.packs.absolute(name), displayName });
     const stage = pack.hash.slice(0, 40);
-    for (const [key, value] of this.stages) if (this.now() - value.at > 600000) this.stages.delete(key);
+    for (const [key, value] of this.stages) if (this.now() - value.at > 600000 || this.stages.size >= maxStages) this.stages.delete(key);
+    this.stages.delete(stage);
     this.stages.set(stage, { at: this.now(), pack, source });
     return { stage, pack, source };
   }

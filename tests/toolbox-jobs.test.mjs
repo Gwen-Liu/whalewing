@@ -468,6 +468,16 @@ test('小鲸转活时带上员工在对话里发的附件：只认 DSH 附件目
   const tool = toolboxHandoffDefinition({ whalewingExperts: { selectedFor: () => 'manager' } }, broker, () => root);
   const exec = { signal: new AbortController().signal, agent: { session: { id: 'chat-8', header: { title: '证件照' } } } };
   assert.match(await tool.execute({ request: '把这张照片改成一寸', attachments: [{ path: saved, name: '照片.jpg' }] }, exec), /「照片\.jpg」会一起读进去处理/);
+  // 附件目录内指向目录外的符号链接也必须拒收。
+  const { mkdtemp, mkdir, writeFile, rm, symlink } = await import('node:fs/promises');
+  const realBase = await mkdtemp(join(tmpdir(), 'whalewing-att-'));
+  try {
+    const attRoot = join(realBase, 'attachments'), outside = join(realBase, 'outside');
+    await mkdir(attRoot, { recursive: true }); await mkdir(outside, { recursive: true });
+    await writeFile(join(outside, 'secret.txt'), 'secret');
+    const linked = await symlink(outside, join(attRoot, 'link'), 'junction').then(() => true, () => false);
+    if (linked) assert.throws(() => checkAttachments([{ path: join(attRoot, 'link', 'secret.txt'), name: 'secret.txt' }], attRoot), /指向附件目录外的链接/);
+  } finally { await rm(realBase, { recursive: true, force: true }); }
   await assert.rejects(tool.execute({ request: '改成一寸', attachments: [{ path: join(tmpdir(), 'x.jpg'), name: 'x.jpg' }] }, exec), /不是员工在对话里发的附件/);
   assert.match(await tool.execute({ request: '做一个二维码' }, exec), /这次没带附件/);
   const abort = new AbortController();
@@ -476,4 +486,11 @@ test('小鲸转活时带上员工在对话里发的附件：只认 DSH 附件目
   assert.deepEqual(value.items.map(item => item.files), [[{ path: resolve(saved), name: '照片.jpg' }], undefined]);
   const parsed = toolboxContract(z).handoffs.parse({ revision: 1, items: value.items });
   assert.equal(parsed.items[0].files[0].name, '照片.jpg');
+});
+
+test('回归 B12：ToolboxBroker.close() 优雅拒绝挂起 waitForPage（TOOLBOX_CLOSED）而不把 close() 自己同步抛崩', async () => {
+  const broker = new ToolboxBroker();
+  const waiting = broker.waitForPage(new AbortController().signal);
+  assert.doesNotThrow(() => broker.close());
+  await assert.rejects(waiting, { code: 'TOOLBOX_CLOSED' });
 });

@@ -1,6 +1,7 @@
 import * as fs from 'node:fs/promises';
 import path from 'node:path';
-import { fail, frontmatter } from '../../src/vault.js';
+import { digest, fail, frontmatter } from '../../src/vault.js';
+import { beijingDate } from '../../src/beijing-date.js';
 
 /**
  * 专家记忆和全局记忆（2026-11-08 用户定，见 docs/专家团改版方案.md）。
@@ -17,7 +18,7 @@ export const globalSections = ['我是谁', '怎样和我协作'];
 export const limits = Object.freeze({ memory: 4000, global: 2000, entry: 500, rewrite: 60 });
 
 // 知识库规则写明日期按北京时间，和电脑设的时区无关。
-const localDate = (now = new Date()) => new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Shanghai', year: 'numeric', month: '2-digit', day: '2-digit' }).format(now);
+const localDate = (now = Date.now()) => beijingDate(now);
 const chars = text => [...text].length;
 const clip = (text, max) => chars(text) > max ? `${[...text].slice(0, max).join('')}…` : text;
 const normalize = content => content.replace(/^﻿/, '').replace(/\r\n/g, '\n');
@@ -112,11 +113,15 @@ export function splitDate(text) {
 }
 // 新记一条：日期是今天，正文里自带的日期去掉。
 const freshEntry = text => `- ${localDate()} ${entryText(splitDate(entryText(text)).body)}`;
-// 整节重写、员工保存：保留原来的日期，没写日期的补今天。
+// 整节重写、员工保存：先拆出日期再校验正文（允许 500 字正文加上日期前缀后原样保存）。
 const keptEntry = text => {
-  const { date, body } = splitDate(entryText(text));
+  const raw = String(text ?? '').trim();
+  if (/[\r\n]/.test(raw)) fail('MEMORY_INPUT', '一条记忆写在一行里，不要换行');
+  const { date, body } = splitDate(raw);
   return `- ${date ?? localDate()} ${entryText(body)}`;
 };
+
+const sectionHash = list => digest(list.map(item => String(item).trim()).join('\n'));
 
 export class ExpertMemory {
   /** @param core 鲸翼核心服务（ctx.whalewing），用它的知识库和初始化。 */
@@ -151,11 +156,37 @@ export class ExpertMemory {
   async find(expert) {
     if (!(await this.vault.initialized())) return null;
     const relative = (await this.index()).get(expert.id);
-    if (!relative) return null;
+    if (!relative) {
+      // 员工就地给已有同名笔记补写 expert 属性不改父目录 mtime：兜底直探同名文件，命中即作废旧索引。
+      const directPath = memoryFileName(expert);
+      const direct = await this.vault.readInternal(directPath).catch(() => null);
+      if (direct) {
+        try {
+          if (frontmatter(direct.content).data.expert === expert.id) {
+            this.scan = null;
+            return { path: directPath, content: direct.content, hash: direct.hash };
+          }
+        } catch { /* 同名文件属性损坏，按未找到处理。 */ }
+      }
+      return null;
+    }
     const note = await this.vault.readInternal(relative);
     if (!note) { this.scan = null; return null; }
     if (frontmatter(note.content).data.expert !== expert.id) { this.scan = null; return null; }
     return { path: relative, content: note.content, hash: note.hash };
+  }
+
+  /** 找到专家记忆；若同名位置已被占用且尚未命中缓存，强制重扫一次防父目录 mtime 未变导致误报。 */
+  async locateForWrite(expert) {
+    let note = await this.find(expert);
+    if (!note && this.scan) {
+      const relative = memoryFileName(expert);
+      if (await this.vault.readInternal(relative)) {
+        this.scan = null;
+        note = await this.find(expert);
+      }
+    }
+    return note;
   }
 
   /** 给专家上下文用的记忆正文：两节原样带上，超长截断并提醒合并。 */
@@ -182,7 +213,11 @@ export class ExpertMemory {
     const note = await this.vault.readInternal(aboutMePath).catch(() => null);
     if (!note) return null;
     let body;
-    try { body = frontmatter(note.content).body; } catch { return null; }
+    try { body = frontmatter(note.content).body; }
+    catch (error) {
+      this.core.ctx?.logger?.warn?.(`鲸翼读取《关于我》属性区失败，本次跳过全局记忆：${error.message}`);
+      return null;
+    }
     const parts = [];
     for (const heading of globalSections) {
       const lines = (sectionLines(body, heading)?.lines ?? []).filter(line => !placeholder(line));
@@ -228,7 +263,7 @@ export class ExpertMemory {
     if (!memorySections.includes(section)) fail('MEMORY_INPUT', `只能记到“${memorySections.join('”或“')}”`);
     const entry = freshEntry(text);
     await this.ensureVault(signal);
-    const note = await this.placed(expert, await this.find(expert), signal);
+    const note = await this.placed(expert, await this.locateForWrite(expert), signal);
     const relative = note?.path ?? memoryFileName(expert);
     if (!note && await this.vault.readInternal(relative)) fail('MEMORY_TAKEN', `${relative} 已经是另一篇笔记，属性里没写这位专家；请员工改掉那篇的名字，或在它的属性里加上 expert: ${expert.id}`);
     const written = await this.update(relative, content => touch(appendEntry(content ?? memoryNote(expert), section, entry)), signal);
@@ -242,7 +277,7 @@ export class ExpertMemory {
     if (!Array.isArray(entries) || entries.length > limits.rewrite) fail('MEMORY_INPUT', `重写时给出这一节的全部条目，最多 ${limits.rewrite} 条`);
     const lines = entries.map(keptEntry);
     await this.ensureVault(signal);
-    const note = await this.placed(expert, await this.find(expert), signal);
+    const note = await this.placed(expert, await this.locateForWrite(expert), signal);
     const relative = note?.path ?? memoryFileName(expert);
     if (!note && await this.vault.readInternal(relative)) fail('MEMORY_TAKEN', `${relative} 已经是另一篇笔记，属性里没写这位专家；请员工改掉那篇的名字，或在它的属性里加上 expert: ${expert.id}`);
     const written = await this.update(relative, content => touch(replaceSection(content ?? memoryNote(expert), section, lines)), signal);
@@ -250,29 +285,62 @@ export class ExpertMemory {
     return { path: written.path, section, count: lines.length };
   }
 
-  /** 专家详情的“记忆”页：两节逐条列出（去掉行首的“- ”）；还没记过时两节都空。 */
+  /** 专家详情的“记忆”页：两节逐条列出（去掉行首的“- ”）并附分节基准哈希，供三方合并与长列表删减使用。 */
   async read(expert) {
     const note = await this.find(expert);
-    if (!note) return { path: memoryFileName(expert), empty: true, rules: [], progress: [], over: false };
+    if (!note) return { path: memoryFileName(expert), empty: true, rules: [], progress: [], over: false, hash: '', rulesHash: sectionHash([]), progressHash: sectionHash([]) };
     const { body } = frontmatter(note.content);
     const entries = heading => (sectionLines(body, heading)?.lines ?? []).map(line => line.replace(/^-\s*/, ''));
     const rules = entries('规矩'), progress = entries('进度');
-    return { path: note.path, empty: !rules.length && !progress.length, rules, progress, over: chars([...rules, ...progress].join('\n')) > limits.memory };
+    return { path: note.path, empty: !rules.length && !progress.length, rules, progress, over: chars([...rules, ...progress].join('\n')) > limits.memory, hash: note.hash, rulesHash: sectionHash(rules), progressHash: sectionHash(progress) };
   }
 
-  /** 员工在专家详情里改完两节一起保存：一行一条，没写日期的补上今天；两节都空、又没有笔记时不建空笔记。 */
-  async save(expert, { rules, progress }, signal) {
+  /** 员工在专家详情里改完保存：一行一条，没写日期的补上今天；已有记忆强制要求基准哈希，按分节哈希做三方合并，未改的一节保留盘上最新（含超过 60 条的历史长列表）。 */
+  async save(expert, { rules, progress, expectedHash, baseRulesHash, baseProgressHash }, signal) {
+    if (rules === undefined && progress === undefined) fail('MEMORY_INPUT', '至少提供要保存的一节记忆');
     const lines = list => list.map(item => keptEntry(String(item)));
-    const rulesLines = lines(rules), progressLines = lines(progress);
-    const note = await this.find(expert);
-    if (!note && !rulesLines.length && !progressLines.length) return { path: memoryFileName(expert), count: 0 };
+    const rulesLines = rules === undefined ? null : lines(rules);
+    const progressLines = progress === undefined ? null : lines(progress);
+    const note = await this.locateForWrite(expert);
+    if (note && (expectedHash === undefined || expectedHash === null)) fail('CONFLICT', '保存已有记忆须提供编辑基准版本，请刷新核对后再保存');
+    const baseExpected = expectedHash ?? '';
+    if (!note && (!rulesLines || !rulesLines.length) && (!progressLines || !progressLines.length)) {
+      if (baseExpected) fail('CONFLICT', '记忆在你编辑期间已被外部删除或改动，请刷新核对后再保存');
+      return { path: memoryFileName(expert), count: 0 };
+    }
     await this.ensureVault(signal);
     const placed = await this.placed(expert, note ?? null, signal);
     const relative = placed?.path ?? memoryFileName(expert);
     if (!placed && await this.vault.readInternal(relative)) fail('MEMORY_TAKEN', `${relative} 已经是另一篇笔记，属性里没写这位专家；请改掉那篇的名字，或在它的属性里加上 expert: ${expert.id}`);
-    const written = await this.update(relative, content => touch(replaceSection(replaceSection(content ?? memoryNote(expert), '规矩', rulesLines), '进度', progressLines)), signal);
+    let savedContent = '';
+    const written = await this.update(relative, content => {
+      const base = content ?? memoryNote(expert);
+      const currentHash = content ? digest(content) : '';
+      const currentBody = frontmatter(base).body;
+      const diskRulesRaw = sectionLines(currentBody, '规矩')?.lines ?? [];
+      const diskProgressRaw = sectionLines(currentBody, '进度')?.lines ?? [];
+      const diskRules = diskRulesRaw.map(line => line.replace(/^-\s*/, ''));
+      const diskProgress = diskProgressRaw.map(line => line.replace(/^-\s*/, ''));
+      const rulesEdited = rules !== undefined && (baseRulesHash === undefined || sectionHash(rules) !== baseRulesHash);
+      const progressEdited = progress !== undefined && (baseProgressHash === undefined || sectionHash(progress) !== baseProgressHash);
+      let nextRules = rulesLines ?? diskRulesRaw;
+      let nextProgress = progressLines ?? diskProgressRaw;
+      if ((placed?.hash ?? '') !== baseExpected || currentHash !== baseExpected) {
+        // 盘上内容与打开时不同：必须带有两节基准哈希才能判断哪节未变，无基准一律拒收防静默覆盖。
+        if (!baseRulesHash || !baseProgressHash) fail('CONFLICT', '记忆在你编辑期间已被另一处修改，请刷新核对后再保存');
+        const rulesDiskChanged = sectionHash(diskRules) !== baseRulesHash;
+        const progressDiskChanged = sectionHash(diskProgress) !== baseProgressHash;
+        if ((rulesEdited && rulesDiskChanged) || (progressEdited && progressDiskChanged)) fail('CONFLICT', '记忆在你编辑期间已被另一处修改，请刷新核对后再保存');
+        if (!rulesEdited) nextRules = diskRulesRaw;
+        if (!progressEdited) nextProgress = diskProgressRaw;
+      }
+      savedContent = touch(replaceSection(replaceSection(base, '规矩', nextRules), '进度', nextProgress));
+      return savedContent;
+    }, signal);
     this.scan = null;
-    return { path: written.path, count: rulesLines.length + progressLines.length };
+    const savedBody = frontmatter(savedContent).body;
+    const count = (sectionLines(savedBody, '规矩')?.lines.length ?? 0) + (sectionLines(savedBody, '进度')?.lines.length ?? 0);
+    return { path: written.path, count };
   }
 
   /** 每位专家记了几条（名帖上显示）；没记过的不列。读不出来的笔记跳过。 */

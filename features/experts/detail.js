@@ -28,31 +28,73 @@ export function createExpertDetail(kit) {
     const sessions = useSyncExternalStore(api.subscribeSessions, api.sessionsSnapshot, api.sessionsSnapshot);
     const recent = expertSessions(sessions, expert.id);
     const dirty = Boolean(memory && draft && (draft.rules !== memoryText(memory.rules) || draft.progress !== memoryText(memory.progress)));
-    const [requestClose, discard] = useDiscard({ dirty, onClose, busy });
-    const load = async () => {
-      const value = await api.expertMemory(expert.id);
-      setMemory(value);
-      setDraft({ rules: memoryText(value.rules), progress: memoryText(value.progress) });
+    // 编辑记忆未保存时，任何会卸载或覆盖草稿的动作（关闭、编辑专家、开始新任务、新建定时任务、冲突刷新）都先走放弃确认，防止静默丢草稿。
+    const alive = useRef(true);
+    const loadSeq = useRef(0);
+    const saveRef = useRef(null);
+    const loadRef = useRef(null);
+    const afterDiscard = useRef(onClose);
+    const [askDiscard, discard] = useDiscard({ dirty, onClose: () => { const run = afterDiscard.current; afterDiscard.current = onClose; run(); }, busy });
+    const guardLeave = action => { if (!alive.current || busy) return; afterDiscard.current = action; askDiscard(); };
+    const guardRef = useRef(guardLeave);
+    guardRef.current = guardLeave;
+    const requestClose = () => guardLeave(onClose);
+    const load = async ({ keepBusy = false } = {}) => {
+      const seq = ++loadSeq.current;
+      if (!keepBusy) setBusy(true);
+      try {
+        const value = await api.expertMemory(expert.id);
+        if (!alive.current || loadSeq.current !== seq) return;
+        setMemory(value);
+        setDraft({ rules: memoryText(value.rules), progress: memoryText(value.progress) });
+      } finally {
+        if (!keepBusy && alive.current && loadSeq.current === seq) setBusy(false);
+      }
     };
+    const loadWithNotice = (options = {}) => load(options).catch(reason => {
+      if (alive.current) notify(reason.message, { kind: 'error', action: { label: t('retry'), run: () => guardRef.current(() => { void loadRef.current?.(); }) } });
+    });
+    loadRef.current = () => loadWithNotice();
     useEffect(() => {
+      alive.current = true;
       const previous = typeof document === 'undefined' ? null : document.activeElement;
       modal.current?.showModal();
-      let live = true;
-      api.expertMemory(expert.id).then(value => { if (live) { setMemory(value); setDraft({ rules: memoryText(value.rules), progress: memoryText(value.progress) }); } }, reason => { if (live) notify(reason.message, { kind: 'error', action: { label: t('retry'), run: load } }); });
-      return () => { live = false; modal.current?.close(); previous?.focus(); };
+      void loadWithNotice({ keepBusy: true });
+      return () => { alive.current = false; modal.current?.close(); if (previous?.isConnected) previous.focus(); };
     }, []);
     const saveMemory = async () => {
-      if (busy || !dirty) return;
+      if (!alive.current || busy || !dirty) return;
       setBusy(true);
       try {
-        await api.saveExpertMemory(expert.id, { rules: memoryLines(draft.rules), progress: memoryLines(draft.progress) });
-        await load();
+        const rulesChanged = draft.rules !== memoryText(memory.rules);
+        const progressChanged = draft.progress !== memoryText(memory.progress);
+        const saved = await api.saveExpertMemory(expert.id, {
+          ...(rulesChanged ? { rules: memoryLines(draft.rules) } : {}),
+          ...(progressChanged ? { progress: memoryLines(draft.progress) } : {}),
+          expectedHash: memory?.hash ?? '',
+          ...(memory?.rulesHash !== undefined ? { baseRulesHash: memory.rulesHash } : {}),
+          ...(memory?.progressHash !== undefined ? { baseProgressHash: memory.progressHash } : {}),
+        });
+        if (Array.isArray(saved?.rules) && Array.isArray(saved?.progress)) {
+          if (!alive.current) return;
+          setMemory(saved);
+          setDraft({ rules: memoryText(saved.rules), progress: memoryText(saved.progress) });
+        } else {
+          await load({ keepBusy: true });
+          if (!alive.current) return;
+        }
         // 专家团队页标题行的“记忆 N 条”跟着刷新。
         onSaved?.();
         notify(t('expertMemorySaved', { name: expert.name }));
-      } catch (reason) { notify(reason.message, { kind: 'error', action: { label: t('retry'), run: saveMemory } }); }
-      finally { setBusy(false); }
+      } catch (reason) {
+        if (!alive.current) return;
+        // 通知动作通过 ref 指向最新渲染态，避免失败后修改了草稿、点旧提示“重试”却提交旧稿，或刷新动作持有旧的 dirty/busy 闭包。
+        const refreshAfterConfirm = () => guardRef.current(() => { void loadRef.current?.(); });
+        notify(reason.message, { kind: 'error', action: reason?.code === 'CONFLICT' ? { label: t('refresh'), run: refreshAfterConfirm } : { label: t('retry'), run: () => saveRef.current?.() } });
+      }
+      finally { if (alive.current) setBusy(false); }
     };
+    saveRef.current = saveMemory;
     const count = memory ? memory.rules.length + memory.progress.length : null;
     const own = schedules ?? [];
     const fact = (label, value) => h('div', { className: 'ww-task-fact' }, h('small', null, label), h('strong', null, value));
@@ -76,15 +118,15 @@ export function createExpertDetail(kit) {
       own.length ? h('ul', { className: 'ww-expert-recent' }, ...own.map(task => h('li', { key: `${task.sessionId}-${task.id}` },
         h('button', { type: 'button', onClick: () => openSession(task.sessionId) }, task.title || t('expertDetailUntitled')), h('small', { className: 'ww-muted' }, describeSchedule(task)))))
         : h('p', { className: 'ww-muted' }, t('expertDetailScheduleNone')),
-      h('button', { type: 'button', className: 'ww-card ww-add-card ww-add-inline', onClick: onNewSchedule }, h('span', { className: 'ww-add-mark', 'aria-hidden': true }, '+'), h('span', null, t('expertScheduleAdd'))));
+      h('button', { type: 'button', className: 'ww-card ww-add-card ww-add-inline', onClick: () => guardLeave(onNewSchedule) }, h('span', { className: 'ww-add-mark', 'aria-hidden': true }, '+'), h('span', null, t('expertScheduleAdd'))));
     const pages = { overview, memory: memoryPage, schedule: schedulePage };
     const footer = tab === 'memory'
       ? [h('button', { type: 'button', key: 'close', disabled: busy, onClick: requestClose }, t('cancelEdit')), h('button', { type: 'button', key: 'save', className: 'ww-primary', disabled: busy || !dirty, onClick: saveMemory }, t(busy ? 'loading' : 'expertSaveChanges'))]
-      : [h('button', { type: 'button', key: 'start', className: 'ww-primary', onClick: onStart }, t('start'))];
+      : [h('button', { type: 'button', key: 'start', className: 'ww-primary', onClick: () => guardLeave(onStart) }, t('start'))];
     return h(React.Fragment, null, h('dialog', { ref: modal, className: 'ww-editor ww-page ww-expert-detail', 'aria-label': expert.name, onCancel: event => { event.preventDefault(); requestClose(); }, onClick: event => { if (event.target === event.currentTarget) requestClose(); } },
       h('header', { className: 'ww-header' },
         h('div', { className: 'ww-row ww-expert-detail-title' }, h(Avatar, { expert, size: 40 }), h('h2', null, expert.name)),
-        h('div', { className: 'ww-row' }, h('button', { type: 'button', disabled: busy, onClick: onEdit }, t(expert.readOnly ? 'viewExpert' : 'editExpert')), h('button', { type: 'button', disabled: busy, onClick: requestClose, 'aria-label': t('editorClose') }, '×'))),
+        h('div', { className: 'ww-row' }, h('button', { type: 'button', disabled: busy, onClick: () => guardLeave(onEdit) }, t(expert.readOnly ? 'viewExpert' : 'editExpert')), h('button', { type: 'button', disabled: busy, onClick: requestClose, 'aria-label': t('editorClose') }, '×'))),
       h('div', { className: 'ww-row ww-detail-tabs', role: 'tablist' }, ...detailTabs.map(id => h('button', { type: 'button', key: id, role: 'tab', 'aria-selected': tab === id, className: tab === id ? 'ww-selected' : '', disabled: busy, onClick: () => setTab(id) }, t(`expertDetailTab_${id}`)))),
       pages[tab],
       h('footer', { className: 'ww-row' }, ...footer)), discard);

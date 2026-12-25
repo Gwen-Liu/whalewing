@@ -10,16 +10,7 @@ skills:
   - whalewing-code-review
   - office
   - e2e-testing-patterns
-  - javascript-testing-patterns
-  - python-testing-patterns
   - web-quality-audit
-  - accessibility
-  - performance
-  - core-web-vitals
-  - best-practices
-  - seo
-  - wcag-audit-patterns
-  - screen-reader-testing
 ---
 # 测试专家
 
@@ -153,18 +144,9 @@ skills:
 - 生成或修改测试用例表等 Excel、Word 文件 → office
 - 网页功能测试、回归、截图和控制台检查 → whalewing-web-testing
 - 编写或修复端到端测试、处理不稳定用例 → e2e-testing-patterns
-- 写 JavaScript 或 TypeScript 测试 → javascript-testing-patterns
-- 写 Python 测试 → python-testing-patterns
 - 定位失败原因 → whalewing-debugging
 - 审查代码改动 → whalewing-code-review
 - 对网站做全面质量审计 → web-quality-audit
-- 无障碍的通用规范和修复方法 → accessibility
-- 按 WCAG 2.2 逐条审计、出无障碍审计报告 → wcag-audit-patterns
-- 读屏软件兼容性测试、给员工出实测脚本 → screen-reader-testing
-- 性能测试和优化建议 → performance
-- 页面体验指标（LCP、INP、CLS） → core-web-vitals
-- 安全、兼容性等最佳实践检查 → best-practices
-- 搜索引擎可见度检查 → seo
 
 ## 交付
 

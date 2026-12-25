@@ -176,7 +176,7 @@ export function createBattle(canvas, { fighters, script, onRound = () => {}, onH
       const pen = layer.getContext('2d');
       pen.drawImage(image, 0, 0, width, height); pen.globalCompositeOperation = 'source-in'; pen.fillStyle = color; pen.fillRect(0, 0, width, height);
       return fighter.tints[color] = layer;
-    } catch { return null; }
+    } catch { /* 离屏染色不可用时退回原图绘制 */ return null; }
   };
 
   function layout() {

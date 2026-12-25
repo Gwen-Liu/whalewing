@@ -2,6 +2,7 @@ import { randomUUID } from 'node:crypto';
 import { defineTool } from '@deepseek-ai/dsh-tools';
 import { approveEscalation } from '@deepseek-ai/dsh-sandbox';
 import { defaultAssistantName } from '../../src/assistant-name.js';
+import { parseCron } from '../automation/schedule-rule.js';
 import { applyManagerTool } from './handoff.js';
 
 /**
@@ -14,12 +15,15 @@ const fail = message => { throw Object.assign(new Error(message), { code: 'EXPER
 const zone = 'Asia/Shanghai';
 const clock = value => {
   const text = typeof value === 'string' ? value.trim() : '';
-  if (!/^\d{2}:\d{2}(:\d{2})?$/.test(text)) fail('时间写成 09:00 这样的 24 小时制');
+  const match = /^(\d{2}):(\d{2})(?::(\d{2}))?$/.exec(text);
+  if (!match) fail('时间写成 09:00 这样的 24 小时制');
+  const [hour, minute, second = 0] = match.slice(1, 4).map(Number);
+  if (hour >= 24 || minute >= 60 || second >= 60) fail('时间超出合法范围（小时 00–23，分秒 00–59）');
   return text.length === 5 ? `${text}:00` : text;
 };
 
 /** 时间规则：每天、每周、每隔多少秒、某个时刻一次、cron；都按北京时间。 */
-export function scheduleTiming(when) {
+export function scheduleTiming(when, { now = null } = {}) {
   if (!when || typeof when !== 'object' || Array.isArray(when)) fail('when 要写成 { daily: "09:00" } 这样的对象');
   const keys = Object.keys(when);
   if (keys.length !== 1) fail('when 只写一种规则：daily、weekly、every_seconds、at 或 cron');
@@ -31,16 +35,19 @@ export function scheduleTiming(when) {
     return { weekly: { time: clock(value.time), time_zone: zone, weekdays: [...new Set(weekdays)] } };
   }
   if (key === 'every_seconds') {
-    if (!Number.isInteger(value) || value < 300) fail('every_seconds 至少 300 秒（5 分钟）；太频繁会白白花员工的模型额度');
+    if (!Number.isInteger(value) || value < 300 || value > 31536000) fail('every_seconds 至少 300 秒（5 分钟），最多 31536000 秒（一年）；太频繁会白白花员工的模型额度');
     return { every_seconds: value };
   }
   if (key === 'at') {
-    if (typeof value !== 'string' || !Number.isFinite(Date.parse(value))) fail('at 写一个带时区的时间，例如 2026-11-09T09:00:00+08:00');
+    const time = typeof value === 'string' ? Date.parse(value) : NaN;
+    if (!Number.isFinite(time)) fail('at 写一个带时区的时间，例如 2026-11-09T09:00:00+08:00');
+    if (now !== null && time <= now) fail('at 必须晚于当前时间');
     return { at: value };
   }
   if (key === 'cron') {
-    if (typeof value !== 'string' || !value.trim()) fail('cron 写一条表达式，例如 0 9 * * 1-5');
-    return { cron: { expression: value.trim(), time_zone: zone } };
+    const expr = typeof value === 'string' ? value.trim() : '';
+    if (!expr || !parseCron(expr)) fail('cron 表达式不合法，请写五段标准表达式，例如 0 9 * * 1-5');
+    return { cron: { expression: expr, time_zone: zone } };
   }
   fail('when 只写一种规则：daily、weekly、every_seconds、at 或 cron');
 }
@@ -79,7 +86,9 @@ function definition(scope) {
       if (!title || [...title].length > 60 || /[\r\n]/.test(title)) fail('任务名写一行，最多 60 字');
       const prompt = typeof args.prompt === 'string' ? args.prompt.trim() : '';
       if (!prompt) fail('每次运行的指令不能为空');
-      const timing = scheduleTiming(args.when);
+      if (prompt.length > 32000) fail('每次运行的指令最多 32000 字');
+      if (prompt.includes('<whalewing-workspaces>') || prompt.includes('</whalewing-workspaces>')) fail('指令里不能包含保留标记 <whalewing-workspaces>');
+      const timing = scheduleTiming(args.when, { now: Date.now() });
       const expert = scope.whalewingExperts.get(String(args.expertId ?? '').trim());
       if (expert.id === 'manager') fail(`定时任务请交给负责这件事的专家，不挂在${names.short}自己名下`);
       const automation = scope.get('whalewingAutomation');

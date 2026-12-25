@@ -183,8 +183,10 @@ export function createMcpViews(kit) {
     const [busy, setBusy] = useState(false);
     const [error, setError] = useState('');
     const [probe, setProbe] = useState(null);
-    const touched = title !== (server?.title ?? item?.name ?? '') || Object.values(values).some(Boolean) || (!item && (url || args !== (server?.args ?? []).join('\n') || env.some(row => row.value) || headers.some(row => row.value)));
-    const [requestClose, discard] = useDiscard({ dirty: Boolean(touched), onClose, busy });
+    const snapshot = JSON.stringify({ title, name, values, transport, url, urlSecret, command, args, env, headers });
+    const [baseline] = useState(() => snapshot);
+    const touched = snapshot !== baseline;
+    const [requestClose, discard] = useDiscard({ dirty: touched, onClose, busy });
     /** 照填的拼好要交给宿主的样子；缺东西就说缺什么。 */
     const compose = ({ forProbe = false } = {}) => {
       if (!forProbe && !title.trim()) return { error: '填一个显示名称' };

@@ -72,7 +72,7 @@ test('真实Cordis登记首帧、变化、撤销、取消；关闭的内置id仍
   assert.throws(() => registry.register(ctx, manifest('external')), { code: 'FEATURE_CONFLICT' });
   for (const part of parts) assert.throws(() => registry.register(ctx, { ...manifest(part.id), package: 'dsh-whalewing' }), { code: 'FEATURE_CONFLICT' });
   assert.throws(() => registry.register(ctx, { ...manifest('v2'), api: 2 }), { code: 'FEATURE_API' });
-  for (const invalid of [{ package: '../bad' }, { skills: ['relative/path'] }, { tab: { placement: 'left' } }, { tab: { extra: true } }, { tab: { group: 'tools' } }, { tab: { summary: '只写一种语言' } }, { tab: { summary: { zh: '', en: 'Empty' } } }, { extra: true }]) assert.throws(() => registry.register(ctx, { ...manifest('invalid'), ...invalid }));
+  for (const invalid of [{ package: '../bad' }, { skills: ['relative/path'] }, { tab: { placement: 'left' } }, { tab: { extra: true } }, { tab: { group: 'tools' } }, { tab: { summary: '只写一种语言' } }, { tab: { summary: { zh: '', en: 'Empty' } } }, { extra: true }]) assert.throws(() => registry.register(ctx, { ...manifest('invalid'), ...invalid }), { name: 'ZodError' });
   unregister(); await feature.dispose();
   assert.equal((await stream.next()).value.features.length, 0);
   const waiting = stream.next(); controller.abort(); assert.equal((await waiting).done, true);
@@ -132,7 +132,7 @@ test('公开只读知识接口追踪真实功能、子Service与后代，拒收�
   assert.deepEqual(calls.map(call => [call.caller.kind, call.caller.package, call.caller.feature]), [['plugin', 'dsh-feature-fixture', 'reader'], ['plugin', 'dsh-feature-fixture', 'reader']]);
   assert.deepEqual(calls.map(call => call.input.action), ['search', 'read']);
   assert.throws(() => ctx.fixtureRelay.read(), { code: 'FEATURE_CALLER' });
-  assert.throws(() => featureContext.whalewing.knowledge.search('x', { action: 'write' }));
+  assert.throws(() => featureContext.whalewing.knowledge.search('x', { action: 'write' }), { name: 'ZodError', message: /action|unrecognized/i });
   service.execute = execute;
   const found = await featureContext.whalewing.knowledge.search('');
   assert.ok(found.notes.length);

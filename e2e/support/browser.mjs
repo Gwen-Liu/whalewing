@@ -1,4 +1,5 @@
 // 功能测试的浏览器部分：找 Playwright、开一个干净的页面进鲸翼、切页签、模拟桌面版标题栏、失败时留截图。
+import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -57,12 +58,18 @@ export async function newPage(browser, t, { width = 1440, height = 900, colorSch
   };
 }
 
-/** 在一条用例里用页面：用例出错时自动截图再关上下文。 */
+/** 在一条用例里用页面：用例出错时自动截图再关上下文；正常结束前默认核对无意外 pageerror（预期出错时传 allowPageErrors: true）。 */
 export async function withPage(browser, t, options, run) {
   if (typeof options === 'function') { run = options; options = {}; }
   const session = await newPage(browser, t, options);
   let failed = true;
-  try { await run(session); failed = false; } finally { await session.close(failed); }
+  try {
+    await run(session);
+    if (!options?.allowPageErrors) {
+      assert.deepEqual(session.errors, [], `页面出现未捕获异常：${session.errors.join('；')}`);
+    }
+    failed = false;
+  } finally { await session.close(failed); }
 }
 
 /** 小鲸停靠还是悬浮记在本机存储的这一项里（features/assistant/client.js）。 */

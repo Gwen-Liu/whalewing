@@ -18,6 +18,8 @@ export function createWorkbenchService(ctx, { bridge, clients, workbenchSession,
   // 离开鲸翼时停在哪个页签；离开期间它被关掉了，回来时在右上角说明（用户 2026-10-28 确认）。
   let leftTab = null, closedWhileAway = null;
   const scopes = new Map(), entering = new Map(), readiness = new Map(), clientErrors = new Map(), clientRetries = new Map(), retrying = new Set();
+  // 同一次工作台打开期间，功能仅因连接重置或 Host 换代重建（replaced: true）时保留未保存草稿；功能关闭或离开工作台即清空。
+  const drafts = new Map();
   let features = null, retryFeature, manageFeatures, epoch = 0, nextMount = 0, noticeOwner;
   const builtinViews = new Map(), admissions = new Map(), retiringViews = new Set();
   let tabs = [], diagnostics = new Set();
@@ -28,12 +30,12 @@ export function createWorkbenchService(ctx, { bridge, clients, workbenchSession,
   let pins = readPins(), tempTab = null;
   // 哪个功能要员工回来看一眼（2026-11-14 办公工坊方案 A：不在那一页时做好了，页签上标个点）：{ 功能 id: { tone, label } }。
   let attention = {};
-  const setMark = (id, value) => {
+  const setMark = (id, value, silent = false) => {
     const next = value?.tone ? { tone: String(value.tone), label: String(value.label || '') } : null, before = attention[id];
     if (!next && !before || next && before && next.tone === before.tone && next.label === before.label) return;
     attention = { ...attention };
     if (next) attention[id] = next; else delete attention[id];
-    emit({});
+    if (!silent) emit({});
   };
   const seen = readSeen();
   const labelOf = entry => (typeof entry?.options.label === 'function' ? entry.options.label() : entry?.options.label) || entry?.options.id || '';
@@ -100,7 +102,7 @@ export function createWorkbenchService(ctx, { bridge, clients, workbenchSession,
       setContext: paths => assistant?.setContext(paths),
     },
     internal: {
-      bridge, clients, workbenchSession, t, operation, run, setError, entries, metadata, visited, refresh, presentation,
+      bridge, clients, workbenchSession, t, operation, run, setError, entries, metadata, visited, refresh, presentation, drafts,
       subscribe: listener => { listeners.add(listener); return () => listeners.delete(listener); },
       attention: () => attention,
       snapshot: () => state,
@@ -172,37 +174,64 @@ export function createWorkbenchService(ctx, { bridge, clients, workbenchSession,
             guardLeave: fn => owner.revoked ? () => {} : register(guards, id, fn),
             /** 页头这个功能的页签上标个点（tone：busy 处理中、done 做好了、failed 没做成；label 是读屏和悬停说的话），传 null 去掉。 */
             setAttention(value) { if (!owner.revoked) setMark(id, value); },
-            onRefresh(fn) { if (owner.revoked) return () => {}; const off = register(refreshers, id, fn); emit({}); return () => { off(); if (!owner.revoked) emit({}); }; },
+            onRefresh(fn) {
+              if (owner.revoked) return () => {};
+              const off = register(refreshers, id, fn);
+              // 换代重建或异步就绪后才注册 refresher 时，立刻消费保留下来的待刷新标记，避免因父子 effect 次序或连续换代漏掉初始化。
+              const pending = entering.get(id);
+              if (pending?.remount && alive && mounted && state.tab === id) {
+                entering.delete(id);
+                pending.resolve(refresh(id, { entering: true, remount: true }));
+                if (pending.warning) notify(pending.warning, { kind: 'info' });
+              }
+              emit({});
+              return () => { off(); if (!owner.revoked) emit({}); };
+            },
           }));
         }
         return scopes.get(id);
       },
-      releaseFeature(id, { client = true } = {}) {
+      releaseFeature(id, { client = true, replaced = false, silent = false, entry: priorEntry } = {}) {
         const scope = scopes.get(id);
         if (scope) scope.owner.revoked = true;
         scopes.delete(id);
         if (client) { readiness.delete(id); clientErrors.delete(id); }
-        setMark(id, null);
+        if (!replaced) drafts.delete(id);
+        setMark(id, null, silent);
         if (scope && noticeOwner === scope.owner) { noticeOwner = null; notify(null); }
+        let patch = {};
         if (operation.current?.owner?.id === id) {
           operation.current.cancelled = true; operation.current.controller.abort(); operation.current = null;
-          emit({ busy: false, recoverySession: '' });
+          patch = { ...patch, busy: false, recoverySession: '' };
         }
-        entering.get(id)?.resolve(); entering.delete(id);
+        const hadRefresher = refreshers.has(id);
+        const prevEntering = entering.get(id);
+        prevEntering?.resolve(); entering.delete(id);
         visited.delete(id); refreshers.delete(id); guards.delete(id); blockers.delete(id);
-        // 默认页首次收到 Host 实例也会换代；仍在当前页时保留访问事实，下一次切页才有正确的保活依据。
-        if (alive && state.tab === id && id === 'experts') visited.add('experts');
+        // 功能仍在工作台里、只是换代（首次收到 Host 实例或连接重置后重连）时，保留当前页和访问事实，不踢回默认页也不误报“已关闭”。
+        if (alive && state.tab === id && (id === 'experts' || replaced)) visited.add(id);
+        if (replaced) {
+          // 活动页在换代重建后重新挂接时补做一次刷新；若两次换代之间尚未渲染挂载，也要把待刷新意图延续到最终页面。
+          if (alive && mounted && state.tab === id && (hadRefresher || prevEntering)) {
+            entering.set(id, { resolve() {}, warning: prevEntering?.warning ?? '', remount: true });
+          }
+          if (!silent) emit(patch);
+          else if (Object.keys(patch).length) state = { ...state, ...patch };
+          return;
+        }
+        const entry = priorEntry ?? tabs.find(value => value.options.id === id);
         if (alive && !mounted && leftTab === id && id !== 'experts') {
-          const entry = tabs.find(value => value.options.id === id);
           closedWhileAway = typeof entry?.options.label === 'function' ? entry.options.label() : entry?.options.label || id;
           leftTab = null;
         }
         if (alive && state.tab === id && id !== 'experts') {
-          const entry = tabs.find(value => value.options.id === id);
           const label = typeof entry?.options.label === 'function' ? entry.options.label() : entry?.options.label || id;
-          visited.add('experts'); emit({ tab: 'experts' });
+          visited.add('experts');
+          if (silent) state = { ...state, ...patch, tab: 'experts' };
+          else emit({ ...patch, tab: 'experts' });
           notify(`「${label}」已关闭`, { kind: 'info' });
-        } else emit({});
+        } else if (!silent) emit(patch);
+        else if (Object.keys(patch).length) state = { ...state, ...patch };
       },
       featureSnapshot: () => features,
       /** 小鲸现在的全称、简称，以及是哪个扩展起的名（没有扩展起名时 custom 为 null）。 */
@@ -237,7 +266,15 @@ export function createWorkbenchService(ctx, { bridge, clients, workbenchSession,
       },
       setManageFeatures(fn) { manageFeatures = fn; emit({}); },
       canManageFeatures: () => Boolean(manageFeatures),
-      pageMounted(id) { const entry = entering.get(id); if (entry) { entering.delete(id); entry.resolve(refresh(id, { entering: true })); if (entry.warning) notify(entry.warning, { kind: 'info' }); } },
+      pageMounted(id) {
+        const entry = entering.get(id);
+        if (!entry) return;
+        // 仅换代重挂（remount）且视图尚未挂出 refresher 时留给 onRefresh 消费；普通切页必须立即结算 openTab，避免故障页签挂起。
+        if (entry.remount && !refreshers.has(id)) return;
+        entering.delete(id);
+        entry.resolve(refresh(id, { entering: true, ...(entry.remount ? { remount: true } : {}) }));
+        if (entry.warning) notify(entry.warning, { kind: 'info' });
+      },
       mount() {
         mounted = true; leftTab = null;
         if (closedWhileAway) { notify(`「${closedWhileAway}」已关闭`, { kind: 'info' }); closedWhileAway = null; }
@@ -248,6 +285,7 @@ export function createWorkbenchService(ctx, { bridge, clients, workbenchSession,
         if (operation.current) { operation.current.cancelled = true; operation.current.controller.abort(); operation.current = null; }
         for (const { resolve } of entering.values()) resolve(); entering.clear();
         visited.clear(); visited.add('experts');
+        drafts.clear();
         presentation.clear(); assistant = null;
         retiringViews.clear();
         for (const scope of scopes.values()) scope.owner.revoked = true; scopes.clear();
@@ -313,9 +351,12 @@ export function createWorkbenchService(ctx, { bridge, clients, workbenchSession,
         next.set(id, same ? previous : { entry, epoch, instance, key: `${id}:${++nextMount}`, name });
       }
     }
-    for (const [id, previous] of admissions) if (next.get(id) !== previous) service.internal.releaseFeature(id, { client: false });
+    const changed = [];
+    for (const [id, previous] of admissions) if (next.get(id) !== previous) changed.push([id, previous.entry, next.has(id)]);
     admissions.clear(); for (const [id, admission] of next) admissions.set(id, admission);
     tabs = [...admissions.values()].filter(value => value.name === TAB_SLOT).map(value => value.entry).sort((a, b) => Number(metadata(a.options.id).placement === 'end') - Number(metadata(b.options.id).placement === 'end') || (a.options.order ?? 0) - (b.options.order ?? 0));
+    for (const [id, previousEntry, replaced] of changed) service.internal.releaseFeature(id, { client: false, replaced, silent: true, entry: previousEntry });
+    if (changed.length) emit({});
     if ([...problems].some(id => !diagnostics.has(id))) notify('部分功能视图尚未匹配有效登记或存在同名冲突，请检查插件', { kind: 'error', action: { label: '管理功能', run: () => { if (alive) return manageFeatures?.(); } } });
     diagnostics = problems;
     for (const listener of tabListeners) listener();

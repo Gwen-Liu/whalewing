@@ -68,9 +68,10 @@ test('全栏改版后的双语词条与样式快照', () => {
   // 2026-11-17 分界线都能拖（共用的 src/split.js）：线上的提示一句（共用）、专家列表、任务列表、知识积累右栏三条线的读屏名字，加 4 个。
   // 2026-11-18 下一版走查的 8 处：定时任务“＋ 添加”和“现在跑一次”及发出后的提示 3 个；每日阅读当天那期没生成出来、跑完没交出日报、
   // 正在整理、现在生成一期、打开原会话、发出后的提示、没有资讯任务、看看好了没有共 9 个，加 12 个。“个人知识”旧名改字，条数不变。
+  // 2026-12-24 全面审查修复：每日阅读帮助文案每期上限由“十条”改回与实现一致的“八条”，模型世界拉取失败提示数据源由 OpenRouter 改为实际的 models.dev。
   assert.equal(Object.keys(zh).length, 1132); assert.equal(Object.keys(en).length, 1132);
-  assert.equal(hash(sorted(zh)), 'a55883cd98bf30a179ccefc0135d79bd1a38040e90d5a5f3f4b349f5196dc582');
-  assert.equal(hash(sorted(en)), 'ffab61f83073f93839261c600bc056dc686c9ee18da5e93d433de748892d45e8');
+  assert.equal(hash(sorted(zh)), 'd2b883d12d3a5938d616d6efbb297affa00ec9cc0cb05e23931c81acc6fc0c27');
+  assert.equal(hash(sorted(en)), 'e45784fd6d064e645c1fe03c614710314f490ba6e6dd0fa5f5f1b9955612ab11');
   // 没有扩展改名时，界面上的名字和原来逐字相同。
   const fill = text => text.replaceAll('{assistant}', '小鲸助手').replaceAll('{assistantShort}', '小鲸');
   assert.deepEqual([zh.question, zh.assistantOpen, zh.assistantStart, zh.skillEdit].map(fill), ['小鲸助手', '打开小鲸助手', '开始与小鲸协作', '与小鲸编辑技能']);
@@ -113,7 +114,8 @@ test('全栏改版后的双语词条与样式快照', () => {
   // 定时任务列表右边的边框换成那条线；知识积累目录旁 8px 的旧分隔条换成那条线，右栏前也加一条。
   // 2026-11-18 小鲸悬浮球默认离右下角 12px（原来 28px，在专家对话里压住“发送”按钮），--ww-fab-safe 跟着改；每日阅读当天没出的说明块（ww-read-today）；
   // 模型世界综合条上标榜首分数的竖线（ww-mw-dim i u）和生图模型卡片的底色。
-  assert.equal(hash(css), 'f4ccba696e63e162aede59611291fb9d4256207980ffb7721722525b2ca8448c');
+  // 2026-12-24 全面审查修复：AI 使用技巧做法块 --ww-tips-guide 改为半透明跟随皮肤，详情主按钮 .ww-tips-open a 改用 --ww-fill/--ww-on-fill。
+  assert.equal(hash(css), '6c5c4e310ebdb8accc1ae4a8ce7f2b5da8d2bc817024babcac4b4dedd08f55ab');
   assert.ok(css.includes('.ww-book-scroll{--dsh-scrollbar-width:14px;--dsh-scrollbar-thumb-border:4px;'), '正文滚动条够宽好拖');
   assert.equal(zh.newsHeadline, '来源标题'); assert.equal(en.newsHeadline, 'Source headline'); assert.equal(zh.newsViewSource, '查看来源');
   assert.equal(zh.library, '书架'); assert.equal(zh.learningTip, 'AI 使用技巧'); assert.equal(zh.libraryAll, '全部'); assert.equal(zh.libraryDailyBadge, '常看');
@@ -248,9 +250,10 @@ const codes = [
 ];
 // 2026-10-25 审查过的变化只有两项：LEGACY_SCHEDULE 改说“旧版留下的知识整理计划”，AUTOMATION_IDENTITY 不再当作填写错误。
 // 2026-11-01 只改了 LEGACY_SCHEDULE 的说法：新的每天整理任务叫“每日记忆”，“不能和每日记忆同时启用”“再启用每日记忆”。
+// 2026-12-24 审查修复：WORLD_FETCH 数据源提示由 OpenRouter 改为实际使用的 models.dev。
 test('领域错误归位保留原122项错误及未知码的显示与优先级', () => {
   assert.equal(explainError('LEGACY_SCHEDULE', '测试原文').text.includes('每日记忆'), true);
-  assert.equal(hash(codes.map(code => [code, explainError(code, '测试原文')])), 'a4dda1c73ac44abb7e9e2ee6ee94c3b11863fe2e50c5c9a0c8d4912cd2762aa0');
+  assert.equal(hash(codes.map(code => [code, explainError(code, '测试原文')])), 'a8f78d94ff18b080566b807687dbb476411955b7b979c7ec9e0e480d28e1db44');
 });
 
 
@@ -366,4 +369,41 @@ test('插件卸载或停用后接口已撤下，提示说清是状态变化、�
   assert.match(text, /鲸翼已经卸载或停用/);
   assert.match(text, /重启 DSH/);
   assert.doesNotMatch(text, /插件内部出错|withdrawn/);
+});
+
+test('回归第3浪：ActionMenu 浮层已展开时再点触发按钮，不因 popover light-dismiss 立即重开', () => {
+  const states = [], refs = [];
+  let stateIndex = 0, refIndex = 0;
+  const React = {
+    createElement: (type, props, ...children) => ({ type, props: { ...props, children } }),
+    useState: init => {
+      const i = stateIndex++;
+      if (!(i in states)) states[i] = typeof init === 'function' ? init() : init;
+      return [states[i], value => { states[i] = typeof value === 'function' ? value(states[i]) : value; }];
+    },
+    useRef: init => {
+      const i = refIndex++;
+      if (!(i in refs)) refs[i] = { current: init };
+      return refs[i];
+    },
+    useEffect: () => {},
+  };
+  const { ActionMenu } = createSharedUi(React, {});
+  const render = () => { stateIndex = 0; refIndex = 0; return ActionMenu({ label: '更多', iconOnly: true, children: '项' }); };
+  const btn = tree => tree.props.children[0];
+  let tree = render();
+  const surfaceEl = { matches: () => true, hidePopover() {} };
+  tree.props.children[1].props.ref.current = surfaceEl;
+  // 先正常打开（未展开时按下并点击）
+  surfaceEl.matches = () => false;
+  btn(tree).props.onPointerDown();
+  btn(tree).props.onClick();
+  tree = render();
+  assert.equal(btn(tree).props['aria-expanded'], true);
+  // 再次按下按钮时浮层仍开着（浏览器随后会 light-dismiss），紧接 onClick 必须保持关闭而不弹回打开
+  surfaceEl.matches = () => true;
+  btn(tree).props.onPointerDown();
+  btn(tree).props.onClick();
+  tree = render();
+  assert.equal(btn(tree).props['aria-expanded'], false);
 });

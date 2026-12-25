@@ -6,7 +6,7 @@ import fs from 'node:fs/promises';
 import { createHash } from 'node:crypto';
 import { z } from 'zod';
 import { zipSync } from 'fflate';
-import { Library, sortBooks, catalogUrl } from '../features/cards/library/store.js';
+import { Library, sortBooks, catalogUrl, parseInProcess } from '../features/cards/library/store.js';
 import { libraryContract } from '../features/cards/contract.js';
 
 const contract = libraryContract(z);
@@ -179,4 +179,60 @@ test('书架：记录文件损坏时不覆盖；启动时清掉上次留下的�
   await assert.rejects(library.saveGroup({ name: '分组' }), /已损坏，未做任何修改/);
   assert.equal(await fs.readFile(path.join(root, 'library.json'), 'utf8'), '{坏了');
   assert.deepEqual(sortBooks([{ id: '1', title: '第10章', author: '' }, { id: '2', title: '第9章', author: '' }]).map(book => book.title), ['第9章', '第10章']);
+});
+
+test('回归 X5/X7：删书保存失败时自动恢复 .trash 目录；启动清理恢复仍在账本的 .trash 目录；parseInProcess 预取消立即拒收', async t => {
+  const { directory, library } = await shelf(t);
+  const imported = await upload(library, '保留书.txt', novel('保留书'));
+  const root = path.join(directory, 'whalewing-library');
+  const bookDir = path.join(root, 'books', imported.book.id);
+  // X5(1)：remove 写回 library.json 失败时，必须把 .trash-<id> 改名还回原位置，章节仍可读。
+  const originalSave = library.save.bind(library);
+  library.save = async () => { throw new Error('simulated save failure'); };
+  await assert.rejects(library.remove({ id: imported.book.id }), /simulated save failure/);
+  library.save = originalSave;
+  assert.equal((await fs.stat(bookDir)).isDirectory(), true, '保存失败后书籍目录必须立即恢复');
+  assert.equal((await library.open({ id: imported.book.id, chapter: 0 })).reading.chapter.title, '第一章 起');
+
+  // X5(2)：模拟进程在 rename 后、写盘前崩溃遗留 .trash-<id> 与孤立 .trash-orphan；重启 cleanup 应恢复已知书并清除孤立项。
+  await fs.rename(bookDir, path.join(root, 'books', `.trash-${imported.book.id}`));
+  await fs.mkdir(path.join(root, 'books', '.trash-orphan-book'), { recursive: true });
+  const restarted = new Library({ directory: async () => directory, validate });
+  await restarted.list();
+  assert.equal((await fs.stat(bookDir)).isDirectory(), true, '重启清理恢复账本中仍存在的 .trash 目录');
+  await assert.rejects(fs.stat(path.join(root, 'books', '.trash-orphan-book')), { code: 'ENOENT' });
+  assert.equal((await restarted.open({ id: imported.book.id, chapter: 0 })).reading.chapter.title, '第一章 起');
+
+  // X7 & R8-B10：parseInProcess 覆盖预取消、子进程 error→close（无 exit）、仅 close（无 exit）与成功 message→close。
+  const aborted = new AbortController();
+  aborted.abort(new Error('已取消解析'));
+  await assert.rejects(parseInProcess(novel('测试'), 'test.txt', aborted.signal), /已取消解析/);
+
+  const { EventEmitter } = await import('node:events');
+  const makeChild = () => {
+    const child = new EventEmitter();
+    child.stderr = new EventEmitter();
+    child.killed = false;
+    child.kill = () => { child.killed = true; };
+    child.send = () => {};
+    return child;
+  };
+  // 1) 启动失败只发 error → close（无 exit）：立即拒收 BOOK_PARSE，不挂起。
+  const errChild = makeChild();
+  const pErr = parseInProcess(novel('测试'), 'err.txt', undefined, () => errChild);
+  errChild.emit('error', new Error('spawn ENOENT'));
+  errChild.emit('close', null);
+  await assert.rejects(pErr, { code: 'BOOK_PARSE', message: /解析进程启动失败：spawn ENOENT/ });
+  // 2) 意外只发 close（无 exit）：立即拒收 BOOK_PARSE。
+  const closeChild = makeChild();
+  const pClose = parseInProcess(novel('测试'), 'close.txt', undefined, () => closeChild);
+  closeChild.emit('close', 1);
+  await assert.rejects(pClose, { code: 'BOOK_PARSE', message: /退出码 1/ });
+  // 3) 先发成功 message 再 close(0)：正常返回结果不被后续 close 干扰。
+  const okChild = makeChild();
+  const pOk = parseInProcess(novel('测试'), 'ok.txt', undefined, () => okChild);
+  const sampleBook = { title: '好书', author: '', chapters: [] };
+  okChild.emit('message', { ok: true, book: sampleBook });
+  okChild.emit('close', 0);
+  assert.deepEqual(await pOk, sampleBook);
 });

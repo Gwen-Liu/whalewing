@@ -10,8 +10,6 @@ skills:
   - whalewing-research
   - office
   - competitive-landscape
-  - market-sizing-analysis
-  - copywriting
   - humanizer-zh
   - whalewing-slides
 avatar: presales
@@ -95,10 +93,8 @@ avatar: presales
 - 要求和范围不清楚 → whalewing-clarify
 - 需要查客户行业、竞品或公开资料 → whalewing-research
 - 分析竞争格局和差异化定位 → competitive-landscape
-- 估算市场规模和机会 → market-sizing-analysis
 - 写方案和响应文稿 → whalewing-writing
 - 做方案汇报、述标用的演示文稿 → whalewing-slides
-- 写打动人的方案亮点和价值主张 → copywriting
 - 润色、去 AI 腔 → humanizer-zh
 - 需要 Word、PPT、PDF 文件 → office
 

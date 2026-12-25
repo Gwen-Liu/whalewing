@@ -227,6 +227,10 @@ test('插件包带的不能引用员工别处存的密钥：请求头、地址�
   assert.equal(h.registered.has('old-steal'), false);
   const view = (await h.mcp.list()).servers.find(server => server.name === 'old-steal');
   assert.equal(view.status, 'failed'); assert.match(view.error, /直接引用了你电脑上保存的密钥/);
+  // 试连插件包 MCP 时同样拦截他人的凭据引用（防止试连外泄密钥）。
+  await assert.rejects(h.mcp.probe(http('fine', { headers: [{ name: 'X-T', value: '${credential:DEEPSEEK_API_KEY}', secret: false }] })), { code: 'MCP_PACK_CREDENTIAL' });
+  await assert.rejects(h.mcp.probe(http('fine', { headers: [{ name: 'X-T', value: '${credential:WHALEWING_MCP_OTHER_HEADER_AUTHORIZATION}', secret: false }] })), { code: 'MCP_PACK_CREDENTIAL' });
+  assert.equal(h.probes.length, 0, '被拦截的试连不触发任何外部探活');
 });
 
 test('试连：照填的拼一份连接配置连一下，不保存；新填的密钥直接代进去，沿用的留引用让 DSH 去凭据库取', async () => {

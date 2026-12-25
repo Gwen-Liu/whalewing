@@ -4,8 +4,9 @@
  * 鲸翼自己的个性只放在半透明点缀上（北冥水纹、回纹角、云纹、鲸尾印），不铺不透明的底色。
  * tokens 放在整份样式最前面，shell 放在最后，覆盖早先各段里写死的颜色和叠加的旧规则。
  */
+import { logoFluke as fluke } from '../brand-mark.js';
+
 const mask = (size, body) => `url("data:image/svg+xml,${encodeURIComponent(`<svg xmlns='http://www.w3.org/2000/svg' ${size}>${body}</svg>`)}")`;
-const fluke = 'M32 46C32 38 37 31 45 26C50 23 55 19 58 13C59.5 21 57 27 52 31L54.5 32.5C50 35.5 46 37 42 37.6L44 39.4C40 40 36.5 41.5 34 44.5L33.5 46Z';
 // 标志下面那道水纹，拉成一段可平铺的波线。
 const wave = mask("width='120' height='12' viewBox='0 0 120 12'", "<path d='M0 7C10 2 20 2 30 7S50 12 60 7 80 2 90 7 110 12 120 7' fill='none' stroke='black' stroke-width='1.3'/>");
 // 悬浮球里的一汪水：上沿和标志下那道水纹同一个起伏，往下填满。

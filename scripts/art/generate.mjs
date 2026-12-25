@@ -12,6 +12,7 @@ const [list = 'characters.json', output = path.join(here, 'out'), concurrency = 
 const spec = JSON.parse(readFileSync(path.resolve(here, list), 'utf8'));
 mkdirSync(output, { recursive: true });
 const references = (process.env.WHALEWING_ART_REFS || '').split(';').filter(Boolean).map(file => path.resolve(file));
+if (references.some(file => /["\r\n&|<>^%!]/.test(file))) throw new Error('WHALEWING_ART_REFS 包含不安全字符');
 const queue = Object.entries(spec.characters).filter(([id]) => (!only.length || only.includes(id)) && !existsSync(path.join(output, `${id}.png`)));
 
 function run([id, brief]) {

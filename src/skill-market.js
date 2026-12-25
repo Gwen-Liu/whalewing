@@ -1,8 +1,10 @@
 import { abort, fail, frontmatter } from './vault.js';
+import { readBounded } from './bounded-read.js';
 
 // 技能市场只接 skills.sh（2026-11-09 用户定）：首页、搜索、下载都是它网站和命令行工具自己在用的公开地址，不用登录。
 export const marketOrigin = 'https://skills.sh';
 const listLimit = 60;
+const maxPageBytes = 8 * 1024 * 1024, maxDownloadBytes = 48 * 1024 * 1024, maxPreviewBytes = 32 * 1024 * 1024, maxPreviews = 50;
 const textDecoder = new TextDecoder('utf-8', { fatal: true });
 // owner/repo/skill：owner、repo 照 GitHub 的写法，skill 是技能名。
 const idPattern = /^[A-Za-z0-9][A-Za-z0-9._-]{0,99}\/[A-Za-z0-9._-]{1,100}\/[A-Za-z0-9._:-]{1,120}$/;
@@ -42,9 +44,10 @@ export class SkillMarket {
     this.homeCache = null; this.previews = new Map();
   }
 
-  async request(path, signal, kind = 'json') {
+  async request(path, signal, kind = 'json', limit = maxPageBytes) {
     let response;
-    try { response = await this.fetch(`${marketOrigin}${path}`, { headers: { accept: kind === 'json' ? 'application/json' : 'text/html' }, redirect: 'follow', signal: AbortSignal.any([signal, AbortSignal.timeout(this.timeoutMs)]) }); }
+    const reqSignal = AbortSignal.any([AbortSignal.timeout(this.timeoutMs), ...(signal ? [signal] : [])]);
+    try { response = await this.fetch(`${marketOrigin}${path}`, { headers: { accept: kind === 'json' ? 'application/json' : 'text/html' }, redirect: 'follow', signal: reqSignal }); }
     catch (error) {
       abort(signal);
       fail('MARKET_NETWORK', error?.name === 'TimeoutError' ? '连 skills.sh 超时了，请检查网络后重试' : `连不上 skills.sh：${error?.message || error}`);
@@ -52,7 +55,13 @@ export class SkillMarket {
     if (response.status === 404) fail('MARKET_MISSING', 'skills.sh 上找不到这项技能了，可能被作者删掉或改名');
     if (response.status === 429) fail('MARKET_BUSY', 'skills.sh 说请求太频繁，请过一分钟再试');
     if (!response.ok) fail('MARKET_NETWORK', `skills.sh 暂时没响应（${response.status}），请稍后重试`);
-    try { return kind === 'json' ? await response.json() : await response.text(); }
+    let raw;
+    try { raw = await readBounded(response, limit); }
+    catch { abort(signal); fail('MARKET_REPLY', 'skills.sh 返回的内容读不懂，请稍后重试'); }
+    if (!raw) fail('MARKET_REPLY', 'skills.sh 返回的内容过大，鲸翼不读');
+    const text = Buffer.from(raw.buffer, raw.byteOffset, raw.byteLength).toString('utf8');
+    if (kind !== 'json') return text;
+    try { return JSON.parse(text); }
     catch { abort(signal); fail('MARKET_REPLY', 'skills.sh 返回的内容读不懂，请稍后重试'); }
   }
 
@@ -79,8 +88,13 @@ export class SkillMarket {
   async download(id, signal) {
     if (!idPattern.test(id)) fail('MARKET_ID', '技能地址不对，请从发现页重新选择');
     const parts = id.split('/');
-    const value = await this.request(`/api/download/${parts.map(encodeURIComponent).join('/')}`, signal);
+    const value = await this.request(`/api/download/${parts.map(encodeURIComponent).join('/')}`, signal, 'json', maxDownloadBytes);
     const files = readFiles(value);
+    let total = 0;
+    for (const file of files) {
+      total += file.bytes.length;
+      if (total > maxPreviewBytes) fail('MARKET_REPLY', '这项技能体积超过 32 MB 上限，不能预览或安装');
+    }
     const hash = typeof value.hash === 'string' && /^[0-9a-f]{16,128}$/i.test(value.hash) ? value.hash : '';
     if (!hash) fail('MARKET_REPLY', 'skills.sh 没给出这项技能的指纹，不能确认下载完整，请稍后重试');
     return { files, hash };
@@ -96,8 +110,9 @@ export class SkillMarket {
     let data = {};
     try { ({ data } = frontmatter(content.replace(/^﻿/, ''))); } catch { /* 说明读不出来时界面写“没有说明”，装的时候技能库会再查格式。 */ }
     const scripts = files.filter(file => /\.(py|js|mjs|cjs|ts|sh|bash|ps1|bat|cmd|rb|pl|exe)$/i.test(file.path)).map(file => file.path);
+    this.previews.delete(id);
     this.previews.set(id, { at: this.now(), hash, files });
-    for (const [key, value] of this.previews) if (this.now() - value.at > 600000) this.previews.delete(key);
+    for (const [key, value] of this.previews) if (this.now() - value.at > 600000 || this.previews.size > maxPreviews) this.previews.delete(key);
     return {
       preview: {
         id, hash, name: typeof data.name === 'string' ? data.name : id.split('/').at(-1), description: typeof data.description === 'string' ? data.description.slice(0, 2000) : '',

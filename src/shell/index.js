@@ -38,19 +38,21 @@ export function createShell(require, validator, avatars) {
       let toast = null;
       let toastTimer;
       let toastSeq = 0;
+      let disposed = false;
       const listeners = new Set();
       // 提示统一出现在右上角：成功 4 秒、失败 8 秒后自动收起；带操作按钮的提示等员工处理，给了 duration（如“撤销”）的到时收起。
       // 鼠标停在提示上或键盘焦点进到提示里时暂停计时，离开后按剩下的时间接着走，来得及点“撤销”。
       let toastLeft = 0, toastSince = 0;
-      const countdown = ms => { toastLeft = ms; toastSince = Date.now(); toastTimer = setTimeout(() => publish(null), ms); };
+      const countdown = ms => { if (disposed) return; toastLeft = ms; toastSince = Date.now(); toastTimer = setTimeout(() => publish(null), ms); };
       const publish = (message, options = {}) => {
         clearTimeout(toastTimer); toastTimer = undefined; toastLeft = 0;
+        if (disposed) return;
         toast = message ? { id: ++toastSeq, text: String(message), kind: options.kind || 'success', action: options.action || null } : null;
         if (toast && (!toast.action || options.duration)) countdown(options.duration || (toast.kind === 'error' ? 8000 : 4000));
         for (const listener of listeners) listener();
       };
       const holdToast = () => { if (!toastTimer) return; clearTimeout(toastTimer); toastTimer = undefined; toastLeft = Math.max(0, toastLeft - (Date.now() - toastSince)); };
-      const releaseToast = () => { if (toast && !toastTimer && toastLeft) countdown(Math.max(1500, toastLeft)); };
+      const releaseToast = () => { if (!disposed && toast && !toastTimer && toastLeft) countdown(Math.max(1500, toastLeft)); };
       const subscribe = (listener) => { listeners.add(listener); return () => listeners.delete(listener); };
       const snapshot = () => toast;
       bridge.bindNotify(publish);
@@ -114,7 +116,7 @@ export function createShell(require, validator, avatars) {
       // 鲸翼给会话记专家、记派工、挂工作区、记办公工坊单子用的是 DSH 命令，DSH 会把它当成“运行了命令”画在对话里，
       // 露出一行 JSON（2026-11-14 真模型手测时看到）。这几条只给程序用，对话里不画；DSH 没有不显示的命令选项，按命令名登记空视图。
       for (const key of internalCommands) ctx.slots.inject('conversation.chat.commandview', () => ctx.slots.register({ name: 'conversation.chat.commandview', key }, Silent));
-      ctx.effect(() => () => { clearTimeout(toastTimer); listeners.clear(); toast = null; }, '鲸翼提示释放');
+      ctx.effect(() => () => { disposed = true; clearTimeout(toastTimer); toastTimer = undefined; bridge.bindNotify(() => {}); listeners.clear(); toast = null; }, '鲸翼提示释放');
   }
   return {
     inject: ['slots', 'locale', 'remote', 'remote.commands', 'remote.session', 'remote.agentPresets', 'sessions', 'workspaces', 'uiWorkspace', 'inputTriggers'],

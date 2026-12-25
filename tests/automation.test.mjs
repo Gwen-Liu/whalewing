@@ -322,18 +322,18 @@ test('资讯配置锁包住真实提交及回读；回读未知按原会话恢�
 test('自动任务严格契约覆盖六选一规则，拒绝多规则与任意额外字段', () => {
   const contract = automationContract(z), base = { action: 'create', sessionId: 'auto', purpose: 'custom', spec: { title: '任务', prompt: '执行指令' } };
   for (const selector of [{ after_seconds: 60 }, { at: '2026-10-13T00:00:00Z' }, { every_seconds: 60 }, { daily: { time: '08:00:00', time_zone: 'Asia/Shanghai' } }, { weekly: { time: '08:00:00', time_zone: 'Asia/Shanghai', weekdays: [1] } }, { cron: { expression: '0 8 * * *', time_zone: 'Asia/Shanghai' } }]) assert.ok(contract.input.parse({ ...base, spec: { ...base.spec, ...selector } }));
-  assert.throws(() => contract.input.parse({ ...base, spec: { ...base.spec, at: 'x', every_seconds: 60 } }));
-  assert.throws(() => contract.input.parse({ action: 'catalog', body: true }));
-  assert.throws(() => contract.input.parse({ ...base, purpose: 'other', spec: { ...base.spec, after_seconds: 60 } }));
+  assert.throws(() => contract.input.parse({ ...base, spec: { ...base.spec, at: 'x', every_seconds: 60 } }), { name: 'ZodError' });
+  assert.throws(() => contract.input.parse({ action: 'catalog', body: true }), { name: 'ZodError', message: /body|unrecognized/i });
+  assert.throws(() => contract.input.parse({ ...base, purpose: 'other', spec: { ...base.spec, after_seconds: 60 } }), { name: 'ZodError', message: /purpose|invalid_value|invalid_union/i });
   assert.ok(contract.input.parse({ action: 'create', sessionId: 'knowledge', purpose: 'knowledge', spec: { daily: { time: '00:15:00', time_zone: 'Asia/Shanghai' } } }));
   const thinking = { action: 'create', sessionId: 'thinking', purpose: 'thinking', spec: { weekly: { time: '07:00:00', time_zone: 'Asia/Shanghai', weekdays: [1] } } };
   assert.ok(contract.input.parse(thinking));
-  assert.throws(() => contract.input.parse({ ...thinking, workspaceScope: { mode: 'all', excludedWorkspaceIds: [] } }), '每周思考不收处理范围');
-  assert.throws(() => contract.input.parse({ ...thinking, spec: { ...thinking.spec, title: '改名', prompt: '指令' } }), '每周思考不收名称和指令');
+  assert.throws(() => contract.input.parse({ ...thinking, workspaceScope: { mode: 'all', excludedWorkspaceIds: [] } }), { name: 'ZodError', message: /workspaceScope|unrecognized/i }, '每周思考不收处理范围');
+  assert.throws(() => contract.input.parse({ ...thinking, spec: { ...thinking.spec, title: '改名', prompt: '指令' } }), { name: 'ZodError', message: /title|prompt|unrecognized/i }, '每周思考不收名称和指令');
   assert.ok(newsContract(z).scheduleInput.parse({ action: 'create', sessionId: 'news', purpose: 'news' }));
-  assert.throws(() => contract.input.parse({ action: 'create', sessionId: 'news', purpose: 'news' }));
-  assert.throws(() => contract.input.parse({ ...base, purpose: 'news' }));
-  assert.throws(() => contract.input.parse({ ...base, purpose: 'knowledge', spec: { ...base.spec, after_seconds: 60 } }));
+  assert.throws(() => contract.input.parse({ action: 'create', sessionId: 'news', purpose: 'news' }), { name: 'ZodError', message: /purpose|spec/i });
+  assert.throws(() => contract.input.parse({ ...base, purpose: 'news' }), { name: 'ZodError', message: /purpose/i });
+  assert.throws(() => contract.input.parse({ ...base, purpose: 'knowledge', spec: { ...base.spec, after_seconds: 60 } }), { name: 'ZodError', message: /daily|title|after_seconds|unrecognized/i });
 });
 
 test('目标版原生Schedule真实持久化、CAS、自然到期回执、取消与历史删除', async t => {
@@ -466,8 +466,8 @@ test('空选、已移除工作区、损坏范围和重复身份拒收，旧记�
   const h = fixture(), contract = automationContract(z);
   h.dependencies.listWorkspaces = async () => [{ workspaceId: 'a', path: '/a', sessionIds: [] }];
   const input = { action: 'create', sessionId: 'auto', purpose: 'custom', spec: { title: '任务', prompt: '员工指令', after_seconds: 60 } };
-  assert.throws(() => contract.input.parse({ ...input, workspaceScope: { mode: 'selected', workspaceIds: [] } }));
-  assert.throws(() => contract.input.parse({ ...input, workspaceScope: { mode: 'selected', workspaceIds: ['a', 'a'] } }));
+  assert.throws(() => contract.input.parse({ ...input, workspaceScope: { mode: 'selected', workspaceIds: [] } }), { name: 'ZodError', message: /workspaceIds|too_small/i });
+  assert.throws(() => contract.input.parse({ ...input, workspaceScope: { mode: 'selected', workspaceIds: ['a', 'a'] } }), { name: 'ZodError', message: /workspaceIds|重复|custom/i });
   await assert.rejects(h.owner.manage({ ...input, workspaceScope: { mode: 'selected', workspaceIds: ['missing'] } }), { code: 'WORKSPACE_MISSING' });
   await assert.rejects(h.owner.manage({ ...input, workspaceScope: { mode: 'all', excludedWorkspaceIds: ['a'] } }), { code: 'WORKSPACE_SCOPE' });
   assert.equal(h.records.length, 0);
@@ -569,7 +569,7 @@ test('自建任务挂到专家名下：先给任务会话选好专家再准备�
   const bind = h.calls.findIndex(call => Array.isArray(call) && call[0] === 'bind');
   assert.deepEqual(h.calls[bind], ['bind', 'auto', 'custom-1', '每天看 DSH 新版本']);
   assert.ok(bind < h.calls.indexOf('model') && h.calls.indexOf('model') < h.calls.indexOf('create'), h.calls.join(','));
-  assert.throws(() => contract.input.parse({ action: 'create', sessionId: 'thinking', purpose: 'thinking', expertId: 'custom-1', spec: { weekly: { time: '07:00:00', time_zone: 'Asia/Shanghai', weekdays: [1] } } }));
+  assert.throws(() => contract.input.parse({ action: 'create', sessionId: 'thinking', purpose: 'thinking', expertId: 'custom-1', spec: { weekly: { time: '07:00:00', time_zone: 'Asia/Shanghai', weekdays: [1] } } }), { name: 'ZodError', message: /expertId|unrecognized/i });
   // 没挂专家的照旧，不调用挂接。
   const plain = fixture();
   plain.dependencies.bindExpert = async () => { throw new Error('不该挂专家'); };

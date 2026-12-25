@@ -13,7 +13,7 @@ export function readSplit(key) {
   try {
     const ratio = Number(JSON.parse(window.localStorage.getItem(storageKey(key)) || 'null')?.ratio);
     return ratio > 0 && ratio < 1 ? ratio : null;
-  } catch { return null; }
+  } catch { /* 存储不可用或损坏时使用默认分割比例 */ return null; }
 }
 
 /** 记下这条线的比例；null 表示回到默认（删掉记录）。 */

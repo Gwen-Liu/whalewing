@@ -1,6 +1,7 @@
 import { writeFile } from 'node:fs/promises';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { fetchAaIndex } from '../src/model-world-aa.js';
+import { beijingDate } from '../src/beijing-date.js';
 
 /**
  * 从 Artificial Analysis 免费接口拉取智能指数，生成随插件发布的 src/model-world-index-data.js。
@@ -13,10 +14,10 @@ if (process.argv[1] && pathToFileURL(process.argv[1]).href === import.meta.url) 
   const key = process.env.WHALEWING_AA_API_KEY;
   if (!key) throw new Error('缺少环境变量 WHALEWING_AA_API_KEY');
   const { rows, version, count } = await fetchAaIndex(async url => {
-    const response = await fetch(url, { headers: { 'x-api-key': key }, redirect: 'error' });
+    const response = await fetch(url, { headers: { 'x-api-key': key }, redirect: 'error', signal: AbortSignal.timeout(30_000) });
     return { statusCode: response.status, content: await response.text() };
   });
-  const asOf = new Date().toISOString().slice(0, 10);
+  const asOf = beijingDate();
   const lines = rows.map(row => `  [${row.slice(0, 3).map(value => JSON.stringify(value)).join(', ')}, ${JSON.stringify(row[3])}],`);
   await writeFile(target, `// 生成来源：scripts/update-model-index.mjs（Artificial Analysis 免费接口）；请重新运行脚本更新，不要手改。\n`
     + `export const worldIndexAsOf = ${JSON.stringify(asOf)};\nexport const worldIndexVersion = ${JSON.stringify(version)};\n`

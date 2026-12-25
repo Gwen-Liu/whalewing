@@ -98,5 +98,7 @@ test('视频截图时间点：支持列出秒数与“每 N 秒”，超出时�
   assert.deepEqual(frameTimes('1, 99', 10), [1], '超出时长的时间点被忽略');
   assert.throws(() => frameTimes('99', 10), /超出视频时长/);
   assert.throws(() => frameTimes('每 1 秒', 100), /最多截取 50 张/);
+  assert.throws(() => frameTimes('每 0 秒', 60), /间隔须大于 0 秒/);
+  assert.throws(() => frameTimes('每 0.001 秒', 60), /最多截取 50 张/);
   assert.throws(() => frameTimes('abc', 10), /请填写时间点/);
 });

@@ -48,9 +48,11 @@ export function createView(kit, navigation) {
     const [sortDown, setSortDown] = useState(false);
     const [confirm, setConfirm] = useState(null);
     const [skills, setSkills] = useState([]);
-    const [total, setTotal] = useState(0);
     const [skill, setSkill] = useState(null);
     const [skillEditor, setSkillEditor] = useState(undefined);
+    const mineSeq = useRef(0);
+    const alive = useRef(true);
+    useEffect(() => () => { alive.current = false; }, []);
     const [market, setMarket] = useState(null);
     const [results, setResults] = useState(null);
     const [searching, setSearching] = useState(false);
@@ -58,6 +60,7 @@ export function createView(kit, navigation) {
     const upload = useRef(null);
     // MCP：列表只在切到 MCP 时读；有正在连或在重试的，每 3 秒再读一次 DSH 报的状态，连完就停。
     const [mcp, setMcp] = useState(null);
+    const [mcpFailed, setMcpFailed] = useState(false);
     const [mcpOpen, setMcpOpen] = useState(null);
     const [mcpEditor, setMcpEditor] = useState(null);
     const [mcpRemove, setMcpRemove] = useState(null);
@@ -66,10 +69,16 @@ export function createView(kit, navigation) {
     const expertList = useSyncExternalStore(expertsApi?.subscribeExperts ?? noSubscribe, expertsApi?.experts ?? noExperts, expertsApi?.experts ?? noExperts);
     useEffect(() => { if (kind === 'mcp' && expertsApi && !expertList.experts.length) expertsApi.loadExperts().catch(() => {}); }, [kind]);
     const mcpCommand = (action, extra = {}) => api.mcpRequest({ action, ...extra }, operation.current?.controller.signal);
-    const loadMcp = () => run(async () => { const value = await mcpCommand('list'); return () => setMcp(value); });
-    // 工作台同一时间只跑一个操作，忙时新操作会被丢掉：等不忙了再读。插件包的详情里也要看 MCP 连没连上。
+    const loadMcp = () => {
+      setMcpFailed(false);
+      return run(async () => {
+        try { const value = await mcpCommand('list'); return () => setMcp(value); }
+        catch (reason) { setMcpFailed(true); throw reason; }
+      });
+    };
+    // 工作台同一时间只跑一个操作，忙时新操作会被丢掉：等不忙了再读；失败后停止自动重试，由员工点重试/刷新触发。
     // 插件包页只是顺带看 MCP 连没连上：在后台读，不占着“忙”（占着的话员工这时上传插件包会被丢掉）。
-    useEffect(() => { if (active && kind === 'mcp' && !mcp && !busy) loadMcp(); }, [active, kind, busy, Boolean(mcp)]);
+    useEffect(() => { if (active && kind === 'mcp' && !mcp && !mcpFailed && !busy) loadMcp(); }, [active, kind, busy, Boolean(mcp), mcpFailed]);
     useEffect(() => {
       if (!active || kind !== 'plugins' || mcp) return;
       let live = true;
@@ -85,8 +94,11 @@ export function createView(kit, navigation) {
     }, [active, kind, connecting]);
     // 插件包：装好的列表“技能”和“插件”都要用（包里的技能也列在技能里）；市场只在“发现 · 插件”时读，读 GitHub 慢，不占着页面。
     const [packs, setPacks] = useState(null);
+    const [packsFailed, setPacksFailed] = useState(false);
     const [packMarkets, setPackMarkets] = useState(null);
+    const [packMarketsFailed, setPackMarketsFailed] = useState(false);
     const [marketsLoading, setMarketsLoading] = useState(false);
+    const [marketFailed, setMarketFailed] = useState(false);
     const [packOpen, setPackOpen] = useState(null);
     const [packPreview, setPackPreview] = useState(null);
     const [packRemove, setPackRemove] = useState(null);
@@ -94,18 +106,26 @@ export function createView(kit, navigation) {
     const [installing, setInstalling] = useState(false);
     const packUpload = useRef(null);
     const packCommand = (action, extra = {}) => api.packRequest({ action, ...extra }, operation.current?.controller.signal);
-    useEffect(() => { if (active && kind === 'plugins' && !packs && !busy) run(async () => { const value = await packCommand('list'); return () => setPacks(value.packs); }); }, [active, kind, busy, Boolean(packs)]);
+    const loadPacks = () => {
+      setPacksFailed(false);
+      return run(async () => {
+        try { const value = await packCommand('list'); return () => setPacks(value.packs); }
+        catch (reason) { setPacksFailed(true); throw reason; }
+      });
+    };
+    useEffect(() => { if (active && kind === 'plugins' && !packs && !packsFailed && !busy) loadPacks(); }, [active, kind, busy, Boolean(packs), packsFailed]);
     // 先拿马上有的几栏，GitHub 上的市场再逐个读，读完一栏补一栏。
     const fillMarket = (market, refresh) => api.packRequest({ action: 'market', id: market.id, ...(refresh ? { refresh: true } : {}) }).then(
       value => setPackMarkets(current => current?.map(item => item.id === market.id ? value.markets[0] ?? item : item)),
       reason => setPackMarkets(current => current?.map(item => item.id === market.id ? { ...item, loading: undefined, issue: reason.message || t('requestFailed') } : item)));
-    const adoptMarkets = (markets, refresh) => { setPackMarkets(markets); for (const market of markets) if (market.loading) fillMarket(market, refresh); };
+    const adoptMarkets = (markets, refresh) => { setPackMarketsFailed(false); setPackMarkets(markets); for (const market of markets) if (market.loading) fillMarket(market, refresh); };
     const readPackMarkets = refresh => {
+      setPackMarketsFailed(false);
       setMarketsLoading(true);
-      return api.packRequest({ action: 'market', ...(refresh ? { refresh: true } : {}) }).then(value => adoptMarkets(value.markets, refresh), reason => setError(reason.message || t('requestFailed'))).finally(() => setMarketsLoading(false));
+      return api.packRequest({ action: 'market', ...(refresh ? { refresh: true } : {}) }).then(value => adoptMarkets(value.markets, refresh), reason => { setPackMarketsFailed(true); setError(reason.message || t('requestFailed')); }).finally(() => setMarketsLoading(false));
     };
     const refreshMarket = market => { setPackMarkets(current => current?.map(item => item.id === market.id ? { ...item, issue: undefined, loading: true } : item)); fillMarket(market, true); };
-    useEffect(() => { if (active && kind === 'plugins' && view === 'discover' && !packMarkets && !marketsLoading) readPackMarkets(false); }, [active, kind, view, Boolean(packMarkets)]);
+    useEffect(() => { if (active && kind === 'plugins' && view === 'discover' && !packMarkets && !packMarketsFailed && !marketsLoading) readPackMarkets(false); }, [active, kind, view, Boolean(packMarkets), packMarketsFailed]);
     const openPackEntry = entry => {
       setPackPreview({ entry, preview: null });
       api.packRequest({ action: 'preview', entry: { market: entry.market, name: entry.name } }).then(
@@ -166,29 +186,58 @@ export function createView(kit, navigation) {
     const readExtensions = async () => extensionKey ? (await skillCommand('extensions')).extensions : [];
     // “我的”一次读完所有页：员工技能通常一两百项，列表里搜索、筛选、排序都在本页做。
     const readAll = async () => {
-      let offset = 0, entries = [], count = 0;
+      let offset = 0, entries = [];
       for (let page = 0; page < 100; page++) {
         const value = await skillCommand('list', { offset });
-        entries = entries.concat(value.entries); count = value.total;
+        entries = entries.concat(value.entries);
         if (!value.truncated || !value.entries.length) break;
         offset = value.offset + value.entries.length;
       }
-      return { entries, count };
+      return entries;
     };
-    const adopt = value => { setSkills(value.entries); setTotal(value.count); };
-    // 包里的技能也列在“技能”里，重读技能时一起重读装了哪些包。
-    const reloadMine = async () => { const value = await readAll(); const extra = await readExtensions(); const packList = (await packCommand('list')).packs; const scoped = await skillCommand('scopes').then(reply => reply.scopes, () => []); return () => { adopt(value); setExtensions(extra); setPacks(packList); setScopes(scoped); }; };
-    const loadMarket = refresh => run(async () => { const value = await skillCommand('market_home', refresh ? { refresh: true } : {}); return () => setMarket(value.market); });
+    // 单项 read/写回执不含 DSH 发现与目录级诊断；同版本时继承列表发现状态与列表诊断（单项自身新错误优先），版本已变时不继承旧判断。
+    const mergeListStatus = (entry, item) => {
+      if (!entry || !item || entry.hash !== item.hash) return entry;
+      const discovery = entry.discovery === 'unknown' && item.discovery && item.discovery !== 'unknown' ? item.discovery : entry.discovery;
+      const issue = entry.issue ?? item.issue;
+      return discovery === entry.discovery && issue === entry.issue ? entry : { ...entry, discovery, ...(issue ? { issue } : {}) };
+    };
+    // 包里的技能也列在“技能”里，重读技能时一起重读装了哪些包；用递增代次挡住迟到的旧列表响应，避免覆盖后续恢复或删除的结果。
+    const reloadMine = async () => {
+      const seq = ++mineSeq.current;
+      const entries = await readAll();
+      const extra = await readExtensions();
+      const packList = (await packCommand('list')).packs;
+      const scoped = await skillCommand('scopes').then(reply => reply.scopes, () => []);
+      const apply = () => {
+        if (!alive.current || mineSeq.current !== seq) return;
+        setSkills(entries); setExtensions(extra); setPacks(packList); setScopes(scoped);
+      };
+      apply.entries = entries;
+      return apply;
+    };
+    const loadMarket = refresh => {
+      setMarketFailed(false);
+      return run(async () => {
+        try { const value = await skillCommand('market_home', refresh ? { refresh: true } : {}); return () => setMarket(value.market); }
+        catch (reason) { setMarketFailed(true); throw reason; }
+      });
+    };
     const refreshTab = () => run(async () => {
-      if (kind === 'mcp') { const value = await mcpCommand('list'); return () => setMcp(value); }
+      if (kind === 'mcp') {
+        setMcpFailed(false);
+        try { const value = await mcpCommand('list'); return () => setMcp(value); }
+        catch (reason) { setMcpFailed(true); throw reason; }
+      }
       if (kind === 'plugins') {
-        const list = (await packCommand('list')).packs;
+        setPacksFailed(false);
+        const list = await packCommand('list').then(value => value.packs, reason => { setPacksFailed(true); throw reason; });
         const markets = view === 'discover' ? (await packCommand('market', { refresh: true })).markets : null;
         return () => { setPacks(list); if (markets) adoptMarkets(markets, true); };
       }
       const apply = await reloadMine();
       const home = view === 'discover' ? (await skillCommand('market_home', { refresh: true })).market : null;
-      return () => { apply(); if (home) setMarket(home); };
+      return () => { apply(); if (home) { setMarketFailed(false); setMarket(home); } };
     });
     // 扩展开关或换代时只重读来源技能；读不到时保留上次的结果并说明。
     useEffect(() => {
@@ -197,7 +246,7 @@ export function createView(kit, navigation) {
       skillCommand('extensions').then(value => { if (live) setExtensions(value.extensions); }, reason => { if (live) setError(reason.message || t('requestFailed')); });
       return () => { live = false; };
     }, [extensionKey]);
-    useEffect(() => { if (active && view === 'discover' && kind === 'skills' && !market && !busy) loadMarket(false); }, [active, view, kind, busy, Boolean(market)]);
+    useEffect(() => { if (active && view === 'discover' && kind === 'skills' && !market && !marketFailed && !busy) loadMarket(false); }, [active, view, kind, busy, Boolean(market), marketFailed]);
     // 发现页搜索：停手 400 毫秒再问 skills.sh，后发的结果盖掉先发的。
     useEffect(() => {
       if (view !== 'discover' || kind !== 'skills' || query.trim().length < 2) { setResults(null); setSearching(false); return; }
@@ -216,10 +265,10 @@ export function createView(kit, navigation) {
     const currentFilter = filterOptions.some(option => option.id === filter) ? filter : 'all';
     const switchView = next => { setView(next); setFilter('all'); setQuery(''); };
     const installedNames = new Set(rows.map(item => item.name));
-    const mcpSummary = mcp ? [`MCP ${mcpView.rows.length} 个`, `已连上 ${mcp.servers.filter(server => server.status === 'connected' && !server.packOff).length}`, mcpView.count('todo') > 0 && `要处理 ${mcpView.count('todo')}`].filter(Boolean).join(' · ') : '正在读 MCP…';
+    const mcpSummary = mcp ? [`MCP ${mcpView.rows.length} 个`, `已连上 ${mcp.servers.filter(server => server.status === 'connected' && !server.packOff).length}`, mcpView.count('todo') > 0 && `要处理 ${mcpView.count('todo')}`].filter(Boolean).join(' · ') : mcpFailed ? 'MCP 读取失败，请点右上角重试' : '正在读 MCP…';
     const projectCount = rows.filter(item => item.origin === 'project').length;
-    const skillSummary = [`技能 ${total + rows.filter(item => ['extension', 'pack', 'agents', 'project'].includes(item.origin)).length} 项`, `个人 ${count('mine')}`, count('agents') > 0 && `共用 ${count('agents')}`, ...extensions.map(extension => `${labelText(extension)} ${count(`ext:${extension.id}`)}`), count('pack') > 0 && `插件包 ${count('pack')}`, `内置 ${count('builtin')}`, projectCount > 0 && `项目里 ${projectCount}`, count('updated') > 0 && `${count('updated')} 项原件有更新`, count('review') > 0 && `${count('review')} 项待复核`, count('issue') > 0 && `${count('issue')} 项需要修复`].filter(Boolean).join(' · ');
-    const pluginSummary = packs ? [`插件包 ${packs.length} 个`, `开着 ${packView.count('on')}`, packView.count('off') > 0 && `停用 ${packView.count('off')}`, `技能 ${packs.reduce((sum, pack) => sum + pack.skills.length, 0)} 项`, `MCP ${packs.reduce((sum, pack) => sum + pack.mcp.length, 0)} 个`].filter(Boolean).join(' · ') : '正在读插件包…';
+    const skillSummary = [`技能 ${rows.length} 项`, `个人 ${count('mine')}`, count('agents') > 0 && `共用 ${count('agents')}`, ...extensions.map(extension => `${labelText(extension)} ${count(`ext:${extension.id}`)}`), count('pack') > 0 && `插件包 ${count('pack')}`, `内置 ${count('builtin')}`, projectCount > 0 && `项目里 ${projectCount}`, count('updated') > 0 && `${count('updated')} 项原件有更新`, count('review') > 0 && `${count('review')} 项待复核`, count('issue') > 0 && `${count('issue')} 项需要修复`].filter(Boolean).join(' · ');
+    const pluginSummary = packs ? [`插件包 ${packs.length} 个`, `开着 ${packView.count('on')}`, packView.count('off') > 0 && `停用 ${packView.count('off')}`, `技能 ${packs.reduce((sum, pack) => sum + pack.skills.length, 0)} 项`, `MCP ${packs.reduce((sum, pack) => sum + pack.mcp.length, 0)} 个`].filter(Boolean).join(' · ') : packsFailed ? '插件包读取失败，请点右上角重试' : '正在读插件包…';
     const summary = kind === 'plugins' ? pluginSummary : kind === 'mcp' ? mcpSummary : skillSummary;
 
     const openSkill = item => item.origin === 'pack' ? openPackSkill(item.pack, item) : item.origin === 'agents' || item.origin === 'project' ? run(async () => {
@@ -232,7 +281,8 @@ export function createView(kit, navigation) {
       }
       const value = await skillCommand('read', { id: item.id });
       if (!value.entry) throw new Error(t('skillMissing'));
-      return () => setSkill(value.entry);
+      const entry = mergeListStatus(value.entry, item);
+      return () => setSkill(entry);
     });
     const [teamEditor, setTeamEditor] = useState(null);
     const saveTeamSkill = async content => {
@@ -241,10 +291,10 @@ export function createView(kit, navigation) {
       setTeamEditor(null); setSkill(entry); notify(t('skillSaved'));
     };
     const editSkill = () => skill.origin === 'extension' ? (setTeamEditor(skill), setSkill(null)) : run(async () => { const current = await api.resolveSkillEdit(skill, operation.current.controller.signal); if (!current) throw new Error(t('skillMissing')); return () => { setSkill(null); setSkillEditor(current); }; });
-    const toggleSkill = () => run(async () => { await skillCommand(skill.state === 'active' ? 'disable' : 'restore', { name: skill.name, expectedHash: skill.hash }); const apply = await reloadMine(); return () => { apply(); setSkill(null); }; }, 'skillToggled');
+    const toggleSkill = () => run(async () => { mineSeq.current += 1; await skillCommand(skill.state === 'active' ? 'disable' : 'restore', { name: skill.name, expectedHash: skill.hash }); const apply = await reloadMine(); return () => { apply(); setSkill(null); }; }, 'skillToggled');
     const readEvolution = async (name, state) => {
-      const all = await readAll();
-      const entry = all.entries.find(item => item.origin === 'evolution' && item.name === name && item.state === state);
+      const entries = await readAll();
+      const entry = entries.find(item => item.origin === 'evolution' && item.name === name && item.state === state);
       if (!entry) throw new Error(t('skillMissing'));
       return (await skillCommand('read', { id: entry.id })).entry;
     };
@@ -254,20 +304,22 @@ export function createView(kit, navigation) {
     };
     const runConfirm = () => {
       if (confirm.kind === 'rollback') return run(async () => {
+        mineSeq.current += 1;
         // 回退以当前 active 的版本为前提，停用文件不是发布前备份。
         const saved = await skillCommand('rollback', { name: confirm.name, expectedHash: confirm.expectedHash });
         const restored = await readEvolution(confirm.name, 'active');
         if (saved.hash !== restored.hash) throw Object.assign(new Error(t('conflict')), { code: 'conflict' });
         const apply = await reloadMine();
-        return () => { apply(); setSkill(restored); setConfirm(null); };
+        return () => { apply(); setSkill(mergeListStatus(restored, apply.entries.find(item => item.id === restored.id))); setConfirm(null); };
       }, 'skillRolledBack');
       const action = confirm.kind;
       return run(async () => {
+        mineSeq.current += 1;
         const result = await skillCommand(action, { id: skill.id, expectedHash: skill.hash, ...(skill.baseHash === undefined ? {} : { expectedBaseHash: skill.baseHash }) });
         if ((await skillCommand('read', { id: skill.id })).entry !== null) throw new Error(t('skillReadback'));
         const base = action === 'reset' ? (await skillCommand('read', { id: result.baseId })).entry : null;
         const apply = await reloadMine();
-        return () => { apply(); setSkill(base); setConfirm(null); };
+        return () => { apply(); setSkill(base ? mergeListStatus(base, apply.entries.find(item => item.id === base.id)) : null); setConfirm(null); };
       }, action === 'remove' ? 'skillRemoved' : 'skillResetDone');
     };
     const pickUpload = event => {
@@ -276,13 +328,15 @@ export function createView(kit, navigation) {
       if (!file) return;
       if (file.size > 10 * 1024 * 1024) { setError('上传的文件太大了，技能压缩包最多 10 MB', null); return; }
       run(async () => {
+        mineSeq.current += 1;
         const value = await skillCommand('upload', { fileName: file.name, data: await fileData(file) });
         const apply = await reloadMine();
-        return () => { apply(); setView('mine'); setSkill(value.entry); notify(`已上传技能「${value.entry.name}」`); };
+        return () => { apply(); setView('mine'); setSkill(mergeListStatus(value.entry, apply.entries.find(item => item.id === value.entry.id))); notify(`已上传技能「${value.entry.name}」`); };
       });
     };
     const openMarket = item => { setMarketItem({ item, preview: null }); run(async () => { const value = await skillCommand('market_preview', { id: item.id }); return () => setMarketItem(current => current?.item.id === item.id ? { item, preview: value.preview } : current); }); };
     const installMarket = () => run(async () => {
+      mineSeq.current += 1;
       const { item, preview } = marketItem;
       const value = await skillCommand('market_install', { id: item.id, expectedHash: preview.hash });
       const apply = await reloadMine();
@@ -374,7 +428,24 @@ export function createView(kit, navigation) {
       mcpEditor && h(McpEditor, { key: mcpEditor.server?.name ?? mcpEditor.item?.id ?? 'custom', spec: mcpEditor, taken: mcpTaken, t, onClose: () => setMcpEditor(null), onSave: saveMcp, onProbe: probeMcp }),
       mcpRemove && h(ConfirmDialog, { title: '删除 MCP', message: `删除「${mcpRemove.title}」？会从 DSH 配置里删掉，凭据库里它的密钥也一起删掉；专家以后就用不了它的工具。`, confirmLabel: '删除', cancelLabel: t('cancel'), danger: true, busy, onCancel: () => setMcpRemove(null), onConfirm: removeMcp }),
       teamEditor && h(TeamSkillEditor, { key: teamEditor.id, skill: teamEditor, t, onClose: () => setTeamEditor(null), onSave: content => saveTeamSkill(content).catch(reason => notify(reason.message || t('requestFailed'), { kind: 'error' })) }),
-      skillEditor !== undefined && h(SkillEditor, { key: skillEditor?.id || 'new-skill', api, entry: skillEditor, t, notify, onClose: () => setSkillEditor(undefined), onSaved: async entry => { const value = await readAll(); adopt(value); setSkillEditor(undefined); setView('mine'); setSkill(entry); notify(t('skillSaved')); } }));
+      skillEditor !== undefined && h(SkillEditor, { key: skillEditor?.id || 'new-skill', api, entry: skillEditor, t, notify, onClose: () => setSkillEditor(undefined), onSaved: async entry => {
+        const seq = ++mineSeq.current;
+        setSkillEditor(undefined);
+        setView('mine');
+        setSkill(entry);
+        setSkills(current => [...current.filter(item => item.id !== entry.id), entry]);
+        notify(t('skillSaved'));
+        try {
+          const entries = await readAll();
+          if (alive.current && mineSeq.current === seq) {
+            setSkills(entries);
+            const matched = entries.find(item => item.id === entry.id);
+            if (matched) setSkill(current => current && current.id === entry.id && current.hash === entry.hash ? mergeListStatus(current, matched) : current);
+          }
+        } catch (reason) {
+          if (alive.current && mineSeq.current === seq) setError(reason.message || t('requestFailed'));
+        }
+      } }));
     return active ? body : null;
   };
 }

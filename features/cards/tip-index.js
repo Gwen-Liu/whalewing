@@ -1,7 +1,7 @@
-const day = 86400000;
+import { beijingDate } from '../../src/beijing-date.js';
+export { beijingDate };
 
-/** 北京时间的日期（YYYY-MM-DD）。 */
-export const beijingDate = now => new Date(now + 8 * 3600000).toISOString().slice(0, 10);
+const day = 86400000;
 
 /**
  * 当天首页展示的是当期第几条技巧：按日期在当期条目里轮换。

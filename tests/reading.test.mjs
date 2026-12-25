@@ -57,7 +57,7 @@ test('改开关马上存下；“按我的情况来挑”关了，带日记那�
   assert.deepEqual((await h.call({ action: 'settings', settings: { ...readingDefaults, diary: true, review: 3 } })).settings, { ...readingDefaults, diary: true, review: 3 });
   assert.equal((await h.call({ action: 'home' })).home.settings.review, 3);
   assert.equal((await h.call({ action: 'settings', settings: { ...readingDefaults, personal: false, diary: true } })).settings.diary, false);
-  assert.throws(() => contract.reading.manage.parse({ action: 'settings', settings: { ...readingDefaults, review: 1 } }));
+  assert.throws(() => contract.reading.manage.parse({ action: 'settings', settings: { ...readingDefaults, review: 1 } }), { name: 'ZodError', message: /review/ });
 });
 
 test('划线只存在本机记录里：按书列出、首页算出每本几条；不写知识库', async t => {
@@ -75,8 +75,8 @@ test('划线只存在本机记录里：按书列出、首页算出每本几条�
 
 test('反例：一次划线超过 300 字、只有一个字都不收', async t => {
   const h = await setup(t);
-  assert.throws(() => contract.reading.manage.parse({ action: 'highlight', ...fresh({ text: '字'.repeat(readingLimits.text + 1) }) }));
-  assert.throws(() => contract.reading.manage.parse({ action: 'highlight', ...fresh({ text: ' 字 ' }) }));
+  assert.throws(() => contract.reading.manage.parse({ action: 'highlight', ...fresh({ text: '字'.repeat(readingLimits.text + 1) }) }), { name: 'ZodError', message: /text/ });
+  assert.throws(() => contract.reading.manage.parse({ action: 'highlight', ...fresh({ text: ' 字 ' }) }), { name: 'ZodError', message: /text/ });
   assert.equal((await h.call({ action: 'home' })).home.counts.highlights, 0);
 });
 

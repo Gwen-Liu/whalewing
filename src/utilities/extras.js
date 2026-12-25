@@ -10,15 +10,19 @@ const fail = message => { throw new Error(message); };
 const resultFile = (name, mime, bytes) => { if (!bytes.length || bytes.length > LIMITS.output) fail('输出为空或超过 100 MiB'); return { name, mime, bytes }; };
 const needCanvas = () => { if (typeof globalThis.createImageBitmap !== 'function' || typeof globalThis.OffscreenCanvas !== 'function') fail('当前环境不支持后台图片处理，请使用 DSH 桌面端'); };
 
+const releaseCanvas = canvas => { if (canvas) { canvas.width = 0; canvas.height = 0; } };
+
 async function readImage(file) {
   const bytes = new Uint8Array(await file.arrayBuffer());
   if (bytes.length !== file.size) fail('读取结果与所选图片大小不一致');
   const info = inspectImage(bytes, file.name);
   const bitmap = await createImageBitmap(new Blob([bytes], { type: info.mime }));
-  try { checkDecoded(bitmap, info); } catch (error) { bitmap.close?.(); throw error; }
-  const canvas = new OffscreenCanvas(bitmap.width, bitmap.height), context = canvas.getContext('2d', { willReadFrequently: true });
-  context.drawImage(bitmap, 0, 0); bitmap.close?.();
-  return { canvas, context, mime: info.mime, width: canvas.width, height: canvas.height };
+  try {
+    checkDecoded(bitmap, info);
+    const canvas = new OffscreenCanvas(bitmap.width, bitmap.height), context = canvas.getContext('2d', { willReadFrequently: true });
+    context.drawImage(bitmap, 0, 0);
+    return { canvas, context, mime: info.mime, width: canvas.width, height: canvas.height };
+  } finally { bitmap.close?.(); }
 }
 async function encode(canvas, mime) {
   const type = mime === 'image/jpeg' ? 'image/jpeg' : mime === 'image/webp' ? 'image/webp' : 'image/png';
@@ -85,17 +89,19 @@ async function imageRegionTask(tool, files, options) {
   needCanvas(); validateFiles(files, 'image');
   if (files.length !== 1) fail('请选择一张图片');
   const image = await readImage(files[0]);
-  const area = region(options, image.width, image.height);
-  const pixels = image.context.getImageData(0, 0, image.width, image.height);
-  if (tool === 'image-mosaic') {
-    const block = Math.round(options.block);
-    if (!Number.isInteger(block) || block < 2 || block > 200) fail('马赛克方块大小为 2–200 像素');
-    mosaic(pixels.data, image.width, area, block);
-  } else inpaint(pixels.data, image.width, image.height, area);
-  image.context.putImageData(pixels, 0, 0);
-  const output = await encode(image.canvas, image.mime);
-  const action = tool === 'image-mosaic' ? '打码' : '去水印';
-  return { summary: `已对 ${area.width} × ${area.height} 像素区域${action}`, files: [resultFile(`${safeBase(files[0].name)}-${action}.${extension(output.mime)}`, output.mime, output.bytes)], listing: [] };
+  try {
+    const area = region(options, image.width, image.height);
+    const pixels = image.context.getImageData(0, 0, image.width, image.height);
+    if (tool === 'image-mosaic') {
+      const block = Math.round(options.block);
+      if (!Number.isInteger(block) || block < 2 || block > 200) fail('马赛克方块大小为 2–200 像素');
+      mosaic(pixels.data, image.width, area, block);
+    } else inpaint(pixels.data, image.width, image.height, area);
+    image.context.putImageData(pixels, 0, 0);
+    const output = await encode(image.canvas, image.mime);
+    const action = tool === 'image-mosaic' ? '打码' : '去水印';
+    return { summary: `已对 ${area.width} × ${area.height} 像素区域${action}`, files: [resultFile(`${safeBase(files[0].name)}-${action}.${extension(output.mime)}`, output.mime, output.bytes)], listing: [] };
+  } finally { releaseCanvas(image.canvas); }
 }
 
 async function gridTask(files, options) {
@@ -104,17 +110,21 @@ async function gridTask(files, options) {
   const rows = Number(options.rows), columns = Number(options.columns);
   if (![rows, columns].every(value => Number.isInteger(value) && value >= 1 && value <= 10) || rows * columns < 2) fail('请设置 1–10 行、1–10 列，至少切成 2 块');
   const image = await readImage(files[0]);
-  const entries = {}, base = safeBase(files[0].name), listing = [];
-  for (let row = 0; row < rows; row++) for (let column = 0; column < columns; column++) {
-    const left = Math.round(column * image.width / columns), top = Math.round(row * image.height / rows);
-    const width = Math.round((column + 1) * image.width / columns) - left, height = Math.round((row + 1) * image.height / rows) - top;
-    const tile = new OffscreenCanvas(width, height);
-    tile.getContext('2d').drawImage(image.canvas, left, top, width, height, 0, 0, width, height);
-    const output = await encode(tile, image.mime), name = `${base}-${row + 1}-${column + 1}.${extension(output.mime)}`;
-    entries[name] = output.bytes; listing.push(`${name}：${width} × ${height}`);
-  }
-  const zip = zipSync(entries, { level: 0 });
-  return { summary: `已切成 ${rows} 行 × ${columns} 列，共 ${rows * columns} 张`, files: [resultFile(`${base}-宫格切图.zip`, 'application/zip', zip)], listing };
+  try {
+    const entries = {}, base = safeBase(files[0].name), listing = [];
+    for (let row = 0; row < rows; row++) for (let column = 0; column < columns; column++) {
+      const left = Math.round(column * image.width / columns), top = Math.round(row * image.height / rows);
+      const width = Math.round((column + 1) * image.width / columns) - left, height = Math.round((row + 1) * image.height / rows) - top;
+      const tile = new OffscreenCanvas(width, height);
+      try {
+        tile.getContext('2d').drawImage(image.canvas, left, top, width, height, 0, 0, width, height);
+        const output = await encode(tile, image.mime), name = `${base}-${row + 1}-${column + 1}.${extension(output.mime)}`;
+        entries[name] = output.bytes; listing.push(`${name}：${width} × ${height}`);
+      } finally { releaseCanvas(tile); }
+    }
+    const zip = zipSync(entries, { level: 0 });
+    return { summary: `已切成 ${rows} 行 × ${columns} 列，共 ${rows * columns} 张`, files: [resultFile(`${base}-宫格切图.zip`, 'application/zip', zip)], listing };
+  } finally { releaseCanvas(image.canvas); }
 }
 
 const qrLevels = ['L', 'M', 'Q', 'H'];
@@ -135,9 +145,11 @@ export function qrSvg(matrix, margin = 4) {
 }
 async function qrPng(matrix, pixels, margin = 4) {
   const size = matrix.count + margin * 2, scale = Math.max(1, Math.floor(pixels / size)), canvas = new OffscreenCanvas(size * scale, size * scale), context = canvas.getContext('2d');
-  context.fillStyle = '#fff'; context.fillRect(0, 0, canvas.width, canvas.height); context.fillStyle = '#000';
-  for (let row = 0; row < matrix.count; row++) for (let column = 0; column < matrix.count; column++) if (matrix.dark(row, column)) context.fillRect((column + margin) * scale, (row + margin) * scale, scale, scale);
-  return new Uint8Array(await (await canvas.convertToBlob({ type: 'image/png' })).arrayBuffer());
+  try {
+    context.fillStyle = '#fff'; context.fillRect(0, 0, canvas.width, canvas.height); context.fillStyle = '#000';
+    for (let row = 0; row < matrix.count; row++) for (let column = 0; column < matrix.count; column++) if (matrix.dark(row, column)) context.fillRect((column + margin) * scale, (row + margin) * scale, scale, scale);
+    return new Uint8Array(await (await canvas.convertToBlob({ type: 'image/png' })).arrayBuffer());
+  } finally { releaseCanvas(canvas); }
 }
 const qrName = (text, index) => `${String(index + 1).padStart(3, '0')}-${text.replace(/[<>:"/\\|?*\x00-\x1f\s]/g, '_').slice(0, 40) || '二维码'}`;
 
@@ -150,10 +162,12 @@ async function qrTask(tool, files, options, text) {
       try {
         if (problems[index]) fail(problems[index]);
         const image = await readImage(file);
-        const pixels = image.context.getImageData(0, 0, image.width, image.height);
-        const code = jsQR(pixels.data, image.width, image.height, { inversionAttempts: 'attemptBoth' });
-        listing.push(`${file.name}：${code ? code.data : '未识别到二维码'}`);
-        if (code) found.push(code.data);
+        try {
+          const pixels = image.context.getImageData(0, 0, image.width, image.height);
+          const code = jsQR(pixels.data, image.width, image.height, { inversionAttempts: 'attemptBoth' });
+          listing.push(`${file.name}：${code ? code.data : '未识别到二维码'}`);
+          if (code) found.push(code.data);
+        } finally { releaseCanvas(image.canvas); }
       } catch (error) {
         failures.push([file.name, failureReason(error)]); listing.push(`${file.name}：失败，${failureReason(error)}`);
       }

@@ -48,7 +48,7 @@ export function createWorkshopView(React, { workerSource, ToolboxView, RegionPic
     '.ww-page .ww-chip.ww-ws-dock{padding:0;gap:0;overflow:hidden;max-width:min(22rem,100%);border-color:color-mix(in srgb,var(--ww-brand) 45%,var(--ww-line-2));color:var(--ww-ink)}.ww-page .ww-chip.ww-ws-dock:hover{background:transparent}.ww-ws-dock button{display:inline-flex;align-items:center;gap:6px;height:100%;min-height:0;margin:0;padding:0;border:0;border-radius:0;background:none;font:inherit;color:inherit;cursor:pointer}.ww-ws-dock button:hover{background:var(--ww-tint)}.ww-ws-dock .ww-ws-dock-open{padding:0 8px 0 12px;min-width:0}.ww-ws-dock-name{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.ww-ws-dock small{color:var(--ww-ink-2);white-space:nowrap;font-variant-numeric:tabular-nums}.ww-ws-dock .ww-ws-dock-x{width:30px;justify-content:center;color:var(--ww-ink-2);border-left:1px solid var(--ww-line)}',
     '.ww-ws-spin{flex:none;width:12px;height:12px;box-sizing:border-box;border:2px solid var(--ww-line-2);border-top-color:var(--ww-brand);border-radius:50%;animation:ww-ws-spin .9s linear infinite}@keyframes ww-ws-spin{to{transform:rotate(360deg)}}.ww-page .ww-chip.ww-ws-dock[data-state=done]{border-color:color-mix(in srgb,var(--ww-ok) 55%,var(--ww-line-2));animation:ww-ws-ping 1.4s ease 1}.ww-ws-dock[data-state=done] svg,.ww-ws-dock[data-state=saved] svg{color:var(--ww-ok)}.ww-page .ww-chip.ww-ws-dock[data-state=failed]{border-color:color-mix(in srgb,var(--ww-err) 55%,var(--ww-line-2))}@keyframes ww-ws-ping{30%{box-shadow:0 0 0 5px color-mix(in srgb,var(--ww-ok) 28%,transparent)}}@media (prefers-reduced-motion:reduce){.ww-ws-spin,.ww-page .ww-chip.ww-ws-dock{animation:none}}',
     '.ww-ws-hero{display:flex;flex-direction:column;gap:14px;max-width:min(100%,46rem);margin:clamp(8px,6cqi,48px) auto 0;width:100%}.ww-ws-hero h3{margin:0;font:600 clamp(20px,3.2cqi,26px)/1.3 var(--ww-serif)}.ww-ws-hero>p{margin:0;color:var(--ww-ink-2)}',
-    '.ww-ws-composer{border:1px solid var(--ww-line-2);border-radius:16px;background:var(--ww-surface);padding:10px 12px;display:flex;flex-direction:column;gap:8px;transition:border-color .15s}.ww-ws-composer.drag{border-color:var(--ww-accent);border-style:dashed}',
+    '.ww-ws-composer{border:1px solid var(--ww-line-2);border-radius:16px;background:var(--ww-surface);padding:10px 12px;display:flex;flex-direction:column;gap:8px;transition:border-color .15s}.ww-ws-composer.drag{border-color:var(--ww-brand);border-style:dashed}',
     '.ww-ws-composer textarea{width:100%;border:0!important;background:transparent!important;resize:vertical;min-height:2.6em;font:inherit;color:var(--ww-ink);outline:none;box-shadow:none!important;padding:4px 2px!important}',
     '.ww-ws-tray{display:flex;flex-wrap:wrap;gap:6px}.ww-ws-file{display:inline-flex;align-items:center;gap:6px;max-width:100%;padding:3px 6px 3px 8px;border:1px solid var(--ww-line);border-radius:9px;font-size:12.5px;background:var(--ww-surface-2,transparent)}.ww-ws-file b{font-weight:600;font-size:10px;color:var(--ww-ink-2)}.ww-ws-file span{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.ww-ws-file small{color:var(--ww-ink-3,var(--ww-ink-2))}.ww-ws-file button{border:0!important;background:none!important;padding:0 4px!important;min-height:0!important;cursor:pointer;color:var(--ww-ink-2)}',
     '.ww-ws-bar{display:flex;align-items:center;gap:8px;flex-wrap:wrap}.ww-ws-bar .grow{flex:1}.ww-ws-hint{font-size:12px;color:var(--ww-ink-2)}.ww-ws-path{font-size:12px;color:var(--ww-warn)}.ww-ws-pathbox{display:flex;flex-direction:column;gap:6px;padding:8px 10px;border:1px solid var(--ww-line-2);border-radius:10px;font-size:12.5px}.ww-ws-pathname{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:var(--ww-ink-2)}.ww-ws-pathlist{display:flex;flex-direction:column;max-height:min(16rem,40vh);overflow:auto}.ww-ws-pathlist .ww-choice{margin:0;padding:3px 0;min-height:0;align-items:center}.ww-ws-pathlist .ww-choice input[type=checkbox]{margin-top:0}.ww-ws-pathlist .ww-choice small{display:inline;margin-left:8px;color:var(--ww-ink-3)}',
@@ -61,8 +61,8 @@ export function createWorkshopView(React, { workerSource, ToolboxView, RegionPic
     '.ww-ws-job{display:flex;flex-direction:column;gap:10px}.ww-ws-work{border:1px solid var(--ww-line);border-radius:14px;background:var(--ww-surface);min-width:0;padding:12px 6px 6px}',
     '.ww-ws-work-head{display:flex;align-items:center;gap:8px;flex-wrap:wrap;padding:0 10px 4px}.ww-ws-work-head b{font-weight:600}.ww-ws-status{margin-left:auto;font-size:12px;color:var(--ww-ink-2)}.ww-ws-status.ok{color:var(--ww-ok)}.ww-ws-status.warn{color:var(--ww-warn)}.ww-ws-status.err{color:var(--ww-err)}',
     '.ww-ws-steps{list-style:none;margin:0;padding:4px 4px 6px;display:flex;flex-direction:column;gap:1px}.ww-ws-step{border-radius:10px}.ww-ws-step.open{background:var(--ww-tint)}',
-    '.ww-ws-shead{all:unset;box-sizing:border-box;display:grid;grid-template-columns:20px auto minmax(0,1fr) auto 14px;align-items:center;column-gap:10px;row-gap:1px;width:100%;padding:7px 8px;border-radius:10px}button.ww-ws-shead{cursor:pointer}button.ww-ws-shead:hover{background:var(--ww-hover,var(--ww-tint))}button.ww-ws-shead:focus-visible{outline:2px solid var(--ww-accent)}',
-    '.ww-ws-sic{width:20px;height:20px;border-radius:50%;display:inline-grid;place-items:center;font-size:11px;border:1px solid var(--ww-line-2);color:var(--ww-ink-2)}.ww-ws-step[data-state=done] .ww-ws-sic{border-color:transparent;color:var(--ww-ok)}.ww-ws-step[data-state=run] .ww-ws-sic{border-color:var(--ww-accent);color:var(--ww-accent)}.ww-ws-step[data-state=need] .ww-ws-sic,.ww-ws-step[data-state=error] .ww-ws-sic{border-color:transparent;background:var(--ww-warn);color:var(--ww-surface)}',
+    '.ww-ws-shead{all:unset;box-sizing:border-box;display:grid;grid-template-columns:20px auto minmax(0,1fr) auto 14px;align-items:center;column-gap:10px;row-gap:1px;width:100%;padding:7px 8px;border-radius:10px}button.ww-ws-shead{cursor:pointer}button.ww-ws-shead:hover{background:var(--ww-hover,var(--ww-tint))}button.ww-ws-shead:focus-visible{outline:2px solid var(--ww-brand)}',
+    '.ww-ws-sic{width:20px;height:20px;border-radius:50%;display:inline-grid;place-items:center;font-size:11px;border:1px solid var(--ww-line-2);color:var(--ww-ink-2)}.ww-ws-step[data-state=done] .ww-ws-sic{border-color:transparent;color:var(--ww-ok)}.ww-ws-step[data-state=run] .ww-ws-sic{border-color:var(--ww-brand);color:var(--ww-brand)}.ww-ws-step[data-state=need] .ww-ws-sic,.ww-ws-step[data-state=error] .ww-ws-sic{border-color:transparent;background:var(--ww-warn);color:var(--ww-surface)}',
     '.ww-ws-stool{font-weight:600;white-space:nowrap}.ww-ws-sarg{font-size:12.5px;color:var(--ww-ink-2);min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.ww-ws-smeta{font-size:12px;color:var(--ww-ink-2);white-space:nowrap}.ww-ws-step[data-state=wait] .ww-ws-stool{font-weight:500;color:var(--ww-ink-2)}.ww-ws-step.open .ww-ws-chev{transform:rotate(90deg)}.ww-ws-chev{transition:transform .15s;color:var(--ww-ink-2)}',
     '.ww-ws-sdet{margin:0 10px 0 38px;padding:2px 0 12px;display:flex;flex-direction:column;gap:8px;font-size:12.5px}.ww-ws-kv{display:grid;grid-template-columns:auto minmax(0,1fr);column-gap:14px;row-gap:4px;margin:0}.ww-ws-kv dt{color:var(--ww-ink-2);white-space:nowrap}.ww-ws-kv dd{margin:0;overflow-wrap:anywhere}',
     '.ww-ws-seen{display:flex;gap:6px;font-size:12px;color:var(--ww-ink-2);padding:2px 12px 8px}.ww-ws-seen.read{color:var(--ww-ink)}',
@@ -70,7 +70,7 @@ export function createWorkshopView(React, { workerSource, ToolboxView, RegionPic
     '.ww-ws-results{display:grid;grid-template-columns:repeat(auto-fill,minmax(min(100%,16rem),1fr));gap:10px;margin:0 10px 10px}.ww-ws-result{border:1px solid var(--ww-line);border-radius:12px;padding:10px;display:flex;flex-direction:column;gap:8px;min-width:0}.ww-ws-result img{max-width:100%;max-height:12rem;object-fit:contain;border-radius:8px;align-self:flex-start;background:var(--ww-tint)}.ww-ws-result .ww-ws-bar{gap:6px}',
     '.ww-ws-skel{display:flex;gap:8px;padding:8px 10px 12px}.ww-ws-skel i{flex:1;height:40px;border-radius:10px;background:var(--ww-tint);animation:ww-ws-pulse 1.2s ease-in-out infinite alternate}@keyframes ww-ws-pulse{to{opacity:.45}}',
     // 底部输入框原来也叫 ww-ws-dock，和上面的胶囊重名，“交给小鲸”被套上胶囊里按钮的样子（没有边距和圆角），2026-12-16 改名。
-    '.ww-ws-foot{position:sticky;bottom:0;padding-top:8px;background:linear-gradient(transparent,var(--ww-page,var(--dsw-alias-bg-layer-1)) 40%)}',
+    '.ww-ws-foot{position:sticky;bottom:0;padding-top:8px;background:linear-gradient(transparent,var(--ww-surface,var(--dsw-alias-bg-layer-1)) 40%)}',
     '.ww-ws-drawer{position:fixed;z-index:1100;top:var(--dsh-frame-top-clearance,0px);right:0;bottom:0;width:min(100%,24rem);background:var(--ww-raised);border-left:1px solid var(--ww-line-2);box-shadow:var(--dsw-elevation-prominent);display:flex;flex-direction:column}.ww-ws-drawer header{display:flex;align-items:center;gap:8px;padding:14px 16px;border-bottom:1px solid var(--ww-line)}.ww-ws-drawer header b{flex:1}.ww-ws-drawer .body{flex:1;overflow:auto;padding:14px 16px;display:flex;flex-direction:column;gap:12px}.ww-ws-drawer footer{padding:12px 16px;border-top:1px solid var(--ww-line);display:flex;flex-direction:column;gap:8px}.ww-ws-drawer label{display:flex;flex-direction:column;gap:4px;font-size:12.5px}.ww-ws-drawer label small{color:var(--ww-ink-2)}',
     '.ww-ws-scrim{position:fixed;inset:0;z-index:1099;background:color-mix(in srgb,var(--dsw-alias-label-primary) 18%,transparent)}',
     '.ww-ws-toast{position:fixed;z-index:1101;top:calc(var(--dsh-frame-top-clearance,0px) + 12px);right:16px;max-width:min(calc(100% - 32px),22rem);padding:10px 14px;border-radius:12px;background:var(--ww-raised);border:1px solid var(--ww-line-2);box-shadow:var(--dsw-elevation-prominent);font-size:13px}',
@@ -176,12 +176,21 @@ export function createWorkshopView(React, { workerSource, ToolboxView, RegionPic
     const [toast, setToast] = React.useState(null);
     const toastTimer = React.useRef(null);
     // “最近做过”（2026-11-14 用户定做）：做好的一单记下做法，换上新文件照原样再做一遍，直接交给功能项，不经过小鲸、不花 token。
-    const storageOf = () => { try { return platform.localStorage ?? null; } catch { return null; } };
+    const storageOf = () => { try { return platform.localStorage ?? null; } catch { /* 沙箱禁用 localStorage 时跳过持久化 */ return null; } };
     const [recent, setRecent] = React.useState(() => readRecent(storageOf()));
     const [replay, setReplay] = React.useState(null);
     const replayInput = React.useRef(null);
-    // 右上角提示：成功 4 秒自己消失，可以带一个动作（比如“在文件夹显示”）。
-    const say = (text, action) => { setToast({ text, action }); platform.clearTimeout?.(toastTimer.current); toastTimer.current = platform.setTimeout?.(() => setToast(null), 4000); };
+    // 右上角提示：接进工作台时统一走外壳 notify（与其它页签共用同一套提示和停留时长），脱离工作台单独使用时才退回内置浮条。
+    const say = (text, action) => {
+      if (host?.notify) {
+        const wrapped = action && { label: action.label, run: () => Promise.resolve().then(action.run).catch(error => host.notify(`打不开：${error?.message || '文件位置不可用'}`, { kind: 'error' })) };
+        host.notify(text, { kind: 'info', duration: 4000, ...(wrapped ? { action: wrapped } : {}) });
+        return;
+      }
+      setToast({ text, action });
+      platform.clearTimeout?.(toastTimer.current);
+      toastTimer.current = platform.setTimeout?.(() => setToast(null), 4000);
+    };
     const turns = store.current.turns;
     const latest = sessionId => [...turns].reverse().find(turn => turn.job.sessionId === sessionId);
 
@@ -192,7 +201,17 @@ export function createWorkshopView(React, { workerSource, ToolboxView, RegionPic
       if (file.pasted) meta.pasted = true;
       try {
         if (imageTypes.has(type) && typeof platform.createImageBitmap === 'function') { const bitmap = await platform.createImageBitmap(file); meta.width = bitmap.width; meta.height = bitmap.height; bitmap.close?.(); }
-        if (type === 'xlsx') meta.sheets = (await exec.headers([file])).slice(0, 50).map(table => ({ name: table.label.slice(0, 64), ...(Number.isInteger(table.rows) && table.rows >= 0 ? { rows: table.rows } : {}), headers: table.headers.slice(0, 200).map(value => String(value).slice(0, 120)) }));
+        if (type === 'xlsx') {
+          try {
+            meta.sheets = (await exec.headers([file])).slice(0, 200).map(table => ({ name: table.label.slice(0, 64), ...(Number.isInteger(table.rows) && table.rows >= 0 ? { rows: table.rows } : {}), headers: table.headers.slice(0, 200).map(value => String(value).slice(0, 120)) }));
+          } catch {
+            // 表头读取失败时至少拿全量工作表名，确保 result-outline.js 脱敏不会因为 meta.sheets 缺失而失效。
+            if (typeof exec.sheets === 'function') {
+              const names = await exec.sheets([file]);
+              if (names.length) meta.sheets = names.slice(0, 200).map(name => ({ name: String(name).slice(0, 64), headers: [] }));
+            }
+          }
+        }
         // CSV 和 Excel 一样给表头；第一行看着就是数据的（没写表头）不给，小鲸要看得先问员工。
         if (type === 'csv') { const table = await exec.csvHeaders(file); meta.rows = table.rows; if (!table.data) meta.headers = table.headers.slice(0, 200).map(value => String(value).slice(0, 120)); }
       } catch { /* 描述读不出来不影响交给小鲸，功能项处理时会说清楚。 */ }
@@ -436,10 +455,12 @@ export function createWorkshopView(React, { workerSource, ToolboxView, RegionPic
     async function rerun(turn, index, options) {
       const job = turn.job, changed = new Set();
       turn.steps[index].call.options = options;
+      let currentIndex = index;
       try {
         for (let i = index; i < turn.steps.length; i++) {
           const step = turn.steps[i];
           if (!step.call || !step.result || (i > index && !step.call.inputs.some(id => changed.has(id)))) continue;
+          currentIndex = i;
           step.state = 'run'; refresh();
           const raw = await exec.run(step.tool, step.call.inputs.map(id => job.files.get(id).file), step.call.options, step.call.text, step.call.inputs);
           if (raw?.needs) throw new Error('这一步要先框好位置');
@@ -456,7 +477,7 @@ export function createWorkshopView(React, { workerSource, ToolboxView, RegionPic
         }
         turn.recorded = false;
         say('按你调的重新做好了。直接交给功能项做的，没经过小鲸，不花 token。');
-      } catch (error) { turn.steps[index].state = 'error'; turn.steps[index].error = error?.message || '没做成'; say(`没做成：${turn.steps[index].error}`); }
+      } catch (error) { turn.steps[currentIndex].state = 'error'; turn.steps[currentIndex].error = error?.message || '没做成'; say(`没做成：${turn.steps[currentIndex].error}`); }
       refresh();
     }
 

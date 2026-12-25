@@ -32,6 +32,24 @@ async function files(dir) {
   return result;
 }
 
+/** 从“## 先加载再动手”对照表提取所有点名技能标识（不预先按白名单过滤，避免退役或拼错的技能名被漏掉）。 */
+function routedSkills(prompt) {
+  const section = prompt.split('\n## 先加载再动手\n')[1].split('\n## ')[0];
+  return [...section.matchAll(/→ ([^\n]+)/gu)].flatMap(match => match[1].split('；')[0].split(/[、，,\s]+/u).filter(Boolean));
+}
+
+function assertRoleRouting(role) {
+  const routed = routedSkills(role.prompt);
+  assert.ok(routed.length > 0, `${role.id} 缺少路由技能`);
+  for (const name of routed) {
+    assert.match(name, /^[a-z0-9]+(?:-[a-z0-9]+)*$/u, `${role.id} 对照表包含非技能标识：${name}`);
+    assert.ok(role.skills.includes(name), `${role.id} 的对照表点名了未绑定或已退役的 ${name}`);
+  }
+  for (const name of role.skills.filter(item => !skillNames.includes(item))) {
+    assert.ok(routed.includes(name), `${role.id} 绑定了 ${name} 却没写什么情况下加载`);
+  }
+}
+
 test('内置专家和随包模板库的标识、名称和专业提示词完整', () => {
   assert.deepEqual(roles.map(r => r.id), ['manager', 'requirements', 'design', 'development', 'testing', 'operations', 'data', 'research', 'writing', 'marketing']);
   assert.deepEqual(roles.map(r => r.name), ['小鲸助手', '产品专家', '设计专家', '研发专家', '测试专家', '运维专家', '数据专家', '研究专家', '写作专家', '运营专家']);
@@ -53,12 +71,8 @@ test('内置专家和随包模板库的标识、名称和专业提示词完整',
     assert.deepEqual(sections, ['核心使命', '擅长与边界', '底线', '工作流程', ...sections.slice(4, -4), '交付物模板', '质量自检', '先加载再动手', '交付'], role.id);
     assert.match(role.prompt, /\n## 底线\n\n1\. /u, role.id);
     assert.ok(role.prompt.length > 1500 && role.prompt.length < 32000, role.id);
-    // 对照表里点名的技能必须真的绑定在这位专家身上，否则提示词让模型去加载一个注入里没有列出的技能。
-    const known = new Set([...allExperts.flatMap(item => item.skills), 'office']);
-    const routed = [...role.prompt.split('\n## 先加载再动手\n')[1].split('\n## ')[0].matchAll(/→ ([^\n]+)/gu)].flatMap(match => match[1].split(/[；、，\s]+/u).filter(word => known.has(word)));
-    assert.ok(routed.length > 0, role.id);
-    for (const name of routed) assert.ok(role.skills.includes(name), `${role.id} 的对照表点名了未绑定的 ${name}`);
-    for (const name of role.skills.filter(name => !skillNames.includes(name))) assert.ok(routed.includes(name), `${role.id} 绑定了 ${name} 却没写什么情况下加载`);
+    // 对照表里点名的技能必须全部是真实存在且真的绑定在这位专家身上的技能；主检查与反例测试共用唯一 assertRoleRouting，防止两套断言漂移。
+    assertRoleRouting(role);
   }
   for (const phrase of ['主会话', '全部专家', '当前授权', '同一文件', '原生子代理', '不上传个人知识', '先调查', '先看再改', '失败两次', '不编', '亲自验证', '先加载再动手', '原样转达']) assert.ok(commonPrompt.includes(phrase), phrase);
   // 2026-11-14 专家改前改后两轮对比里两轮都出现的问题：每次跑测试都要放宽权限、临时文件留在工作区根目录、用例漏界线。
@@ -72,6 +86,12 @@ test('内置专家和随包模板库的标识、名称和专业提示词完整',
   const development = roles.find(r => r.id === 'development').prompt;
   for (const phrase of ['不打补丁', '根因', '简单优先', '改动精准', '注释写“为什么”', '不逐行翻译']) assert.ok(development.includes(phrase), phrase);
   assert.match(expertTemplates.find(r => r.id === 'implementation').prompt, /Excel.*脚本/u);
+});
+
+test('专家技能路由反例：对照表残留已退役技能名或他岗未绑定技能名必须失败', () => {
+  const manager = roles.find(role => role.id === 'manager');
+  assert.throws(() => assertRoleRouting({ ...manager, prompt: manager.prompt.replace('\n## 交付\n', '\n- 旧画布 → json-canvas\n\n## 交付\n') }), /未绑定或已退役的 json-canvas/);
+  assert.throws(() => assertRoleRouting({ ...manager, prompt: manager.prompt.replace('\n## 交付\n', '\n- 写代码 → whalewing-coding\n\n## 交付\n') }), /未绑定或已退役的 whalewing-coding/);
 });
 
 test('专家模板文件：内置与模板库逐个往返一致，格式不对的拒收并说明原因', async () => {
@@ -190,7 +210,7 @@ test('收录的开源技能与来源清单逐项一致：中文说明、固定�
 
 test('小鲸默认保留原技能并绑定可复制的插件管理方法', async () => {
   const manager = roles.find(role => role.id === 'manager');
-  assert.deepEqual(manager.skills, [...skillNames, 'whalewing-clarify', 'whalewing-writing', 'office', 'whalewing-plugin-management', 'whalewing-toolbox', 'obsidian-markdown', 'obsidian-bases', 'json-canvas']);
+  assert.deepEqual(manager.skills, [...skillNames, 'whalewing-clarify', 'whalewing-writing', 'office', 'whalewing-plugin-management', 'whalewing-toolbox', 'obsidian-markdown', 'obsidian-bases']);
   assert.ok(roles.filter(role => role.id !== 'manager').every(role => !role.skills.includes('whalewing-plugin-management')));
   const features = await readFile(join(root, '../features/index.js'), 'utf8');
   assert.match(features, /id: 'assistant', kind: 'base', skills: \['whalewing-plugin-management'\]/u);
@@ -404,22 +424,22 @@ test('分发反例：未知二进制、冒名原件与伪造 raw 均不取得格
   for (const name of policy.raw.keys()) {
     const bytes = await readFile(join(root, name));
     await assert.rejects(checkDistributedFile(name, Buffer.concat([bytes, Buffer.from('\nforged')]), policy), /外部原文必须逐字节完整/);
-    await assert.rejects(checkDistributedFile(name, Buffer.from('普通文本\uFFFD'), policy));
-    await assert.rejects(checkDistributedFile(name, Buffer.from([0xff]), policy));
-    await assert.rejects(checkDistributedFile(name, Buffer.concat([Buffer.from([0xef, 0xbb, 0xbf]), bytes]), policy));
+    await assert.rejects(checkDistributedFile(name, Buffer.from('普通文本\uFFFD'), policy), { code: 'ERR_ASSERTION', message: /THIRD_PARTY_NOTICES\.txt/ });
+    await assert.rejects(checkDistributedFile(name, Buffer.from([0xff]), policy), { code: 'ERR_ENCODING_INVALID_ENCODED_DATA' });
+    await assert.rejects(checkDistributedFile(name, Buffer.concat([Buffer.from([0xef, 0xbb, 0xbf]), bytes]), policy), { code: 'ERR_ASSERTION', message: /THIRD_PARTY_NOTICES\.txt/ });
   }
-  for (const body of ['正文 \n', '正文\r\n']) await assert.rejects(checkDistributedFile('skills/first-party.md', Buffer.from(body), policy));
+  for (const body of ['正文 \n', '正文\r\n']) await assert.rejects(checkDistributedFile('skills/first-party.md', Buffer.from(body), policy), { code: 'ERR_ASSERTION', message: /skills\/first-party\.md/ });
 });
 
 test('分发反例：文本与二进制可读字段中的隐私和凭据仍拒收', async () => {
   const policy = { binary: new Map(), raw: new Map() };
   for (const body of ['C:\\private\\notes', 'sample-user', '示例客户', 'api_key=abcdefghijklmnop']) {
-    await assert.rejects(checkDistributedFile('skills/example.md', Buffer.from(body), policy));
+    await assert.rejects(checkDistributedFile('skills/example.md', Buffer.from(body), policy), { code: 'ERR_ASSERTION', message: /skills\/example\.md/ });
     for (const encoding of ['utf8', 'utf16le']) {
       const bytes = Buffer.from(body + '\0', encoding);
       for (const prefix of [Buffer.alloc(0), Buffer.from([255])]) {
-        assert.throws(() => checkBinaryPrivacy(Buffer.concat([prefix, bytes]), 'webp', 'fixture.webp'));
-        if (encoding === 'utf16le') assert.throws(() => checkBinaryPrivacy(Buffer.concat([prefix, Buffer.from(bytes).swap16()]), 'webp', 'fixture.webp'));
+        assert.throws(() => checkBinaryPrivacy(Buffer.concat([prefix, bytes]), 'webp', 'fixture.webp'), { code: 'ERR_ASSERTION', message: /fixture\.webp/ });
+        if (encoding === 'utf16le') assert.throws(() => checkBinaryPrivacy(Buffer.concat([prefix, Buffer.from(bytes).swap16()]), 'webp', 'fixture.webp'), { code: 'ERR_ASSERTION', message: /fixture\.webp/ });
       }
     }
   }
@@ -435,11 +455,11 @@ test('分发反例：图片压缩文字与字体声明的非NUL正文也检查�
     // 只构造文字块，验证扫描本身；真实分发图像另走固定指纹与 sharp 格式校验。
     const chunk = Buffer.alloc(payload.length + 12);
     chunk.writeUInt32BE(payload.length); chunk.write(type, 4); payload.copy(chunk, 8);
-    assert.throws(() => checkBinaryPrivacy(Buffer.concat([Buffer.alloc(8), chunk]), 'png', 'fixture.png'));
+    assert.throws(() => checkBinaryPrivacy(Buffer.concat([Buffer.alloc(8), chunk]), 'png', 'fixture.png'), { code: 'ERR_ASSERTION', message: /fixture\.png/ });
   }
   const value = Buffer.from(body.toString(), 'utf16le').swap16(), font = Buffer.alloc(46 + value.length);
   font.write('OTTO'); font.writeUInt16BE(1, 4); font.write('name', 12); font.writeUInt32BE(28, 20);
   font.writeUInt16BE(1, 30); font.writeUInt16BE(18, 32); font.writeUInt16BE(3, 34);
   font.writeUInt16BE(value.length, 42); value.copy(font, 46);
-  assert.throws(() => checkBinaryPrivacy(font, 'otf', 'fixture.otf'));
+  assert.throws(() => checkBinaryPrivacy(font, 'otf', 'fixture.otf'), { code: 'ERR_ASSERTION', message: /fixture\.otf/ });
 });

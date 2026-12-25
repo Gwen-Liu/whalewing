@@ -80,13 +80,22 @@ function vendor(entry) {
     if (privatePath.test(text)) throw new Error(`${name}/${relative}：含盘符路径 ${text.match(privatePath)[0]}，请在清单 replace 里改成占位`);
     if (credentials.test(text)) throw new Error(`${name}/${relative}：含像凭据的示例 ${text.match(credentials)[0]}，请在清单 replace 里改成占位`);
   }
+  if (!/^[a-z0-9][a-z0-9-]{0,79}$/.test(name)) throw new Error(`非法技能标识：${name}`);
   if (files.size > 500) throw new Error(`${name}：文件数超过技能包上限`);
   const target = path.join(skillsRoot, name);
-  fs.rmSync(target, { recursive: true, force: true });
-  for (const [relative, text] of files) {
-    const file = path.join(target, ...relative.split('/'));
-    fs.mkdirSync(path.dirname(file), { recursive: true });
-    fs.writeFileSync(file, text);
+  const staging = path.join(skillsRoot, `.staging-${name}-${process.pid}-${Date.now()}`);
+  fs.rmSync(staging, { recursive: true, force: true });
+  try {
+    for (const [relative, text] of files) {
+      const file = path.join(staging, ...relative.split('/'));
+      if (!path.resolve(file).startsWith(path.resolve(staging) + path.sep)) throw new Error(`${name}：非法相对路径 ${relative}`);
+      fs.mkdirSync(path.dirname(file), { recursive: true });
+      fs.writeFileSync(file, text);
+    }
+    fs.rmSync(target, { recursive: true, force: true });
+    fs.renameSync(staging, target);
+  } finally {
+    fs.rmSync(staging, { recursive: true, force: true });
   }
   return files.size;
 }

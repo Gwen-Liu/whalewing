@@ -8,7 +8,6 @@ skills:
   - whalewing-clarify
   - whalewing-writing
   - whalewing-research
-  - theme-factory
   - office
   - whalewing-slides
 avatar: preset-05
@@ -99,7 +98,6 @@ avatar: preset-05
 - 写讲师手册、学员讲义、培训通知 → whalewing-writing
 - 做课件演示文稿和讲课逐字稿 → whalewing-slides
 - 查找课程需要的资料、数据和案例 → whalewing-research
-- 给课件和讲义套一套统一的配色和字体 → theme-factory
 - 需要 PPT、Word、Excel 等文件 → office
 
 ## 交付

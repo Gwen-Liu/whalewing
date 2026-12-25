@@ -29,14 +29,14 @@ export function expertContract(z) {
     z.strictObject({ action: z.literal('roster_mark'), id, state: z.enum(['picked', 'returned']) }),
     z.strictObject({ action: z.literal('roster_settings'), idleDays: z.number().int().min(0).max(365) }),
     z.strictObject({ action: z.literal('memory'), id }),
-    z.strictObject({ action: z.literal('memory_save'), id, rules: z.array(text.min(1).max(600)).max(60), progress: z.array(text.min(1).max(600)).max(60) }),
+    z.strictObject({ action: z.literal('memory_save'), id, rules: z.array(text.min(1).max(600)).max(60).optional(), progress: z.array(text.min(1).max(600)).max(60).optional(), expectedHash: text.max(128), baseRulesHash: text.max(128).optional(), baseProgressHash: text.max(128).optional() }),
     z.strictObject({ action: z.literal('memory_summary') }),
   ]);
   const modelItem = z.object({ id: text, name: text, description: text.optional(), reasoning: z.object({ efforts: z.array(z.object({ id: text, name: text, description: text.optional() })), defaultEffort: text.optional() }).optional() });
   const result = z.union([
     z.strictObject({ experts: z.array(listed), deleted: z.array(deleted), roster: roster.optional() }),
     z.strictObject({ roster }),
-    z.strictObject({ memory: z.strictObject({ path: text, empty: z.boolean(), rules: z.array(text), progress: z.array(text), over: z.boolean() }) }),
+    z.strictObject({ memory: z.strictObject({ path: text, empty: z.boolean(), rules: z.array(text), progress: z.array(text), over: z.boolean(), hash: text.optional(), rulesHash: text.optional(), progressHash: text.optional() }) }),
     z.strictObject({ memories: z.record(z.string(), z.number().int().nonnegative()) }),
     // 随包模板库：创建出来的是员工的自定义专家；avatar 是插件自带头像的标识，浏览器换成图片。
     z.strictObject({ templates: z.array(z.strictObject({ id, name: text, description: text, prompt: text, skills: z.array(text), avatar: text.nullable() })) }),

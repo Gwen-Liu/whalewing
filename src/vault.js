@@ -37,6 +37,13 @@ const maintained = name => !name.includes('/') || ['00-系统/规则/', '00-系�
 const pluginFolders = ['00-系统/规则', '00-系统/模板'];
 const timeStamp = (now = new Date()) => `${localDate(now)}-${[now.getHours(), now.getMinutes(), now.getSeconds()].map(value => String(value).padStart(2, '0')).join('')}`;
 
+const parseVaultJson = (text, code, message) => {
+  let value;
+  try { value = JSON.parse(text); } catch { fail(code, message); }
+  if (!value || typeof value !== 'object' || Array.isArray(value)) fail(code, message);
+  return value;
+};
+
 /** 随包规则、模板、根级入口与 Obsidian 视图；.base 只接受 00-系统/Bases 下的文件。 */
 async function bundleFiles(date) {
   bundleSource ??= (async () => {
@@ -50,7 +57,7 @@ async function bundleFiles(date) {
     };
     await walk(templateRoot);
     return { version: digest(JSON.stringify(files)), files };
-  })();
+  })().catch(error => { bundleSource = undefined; throw error; });
   const source = await bundleSource;
   const all = source.files.map(({ name, raw }) => {
     const content = raw.replaceAll('__DATE__', date);
@@ -307,7 +314,7 @@ export class Vault {
   async initialized() {
     const marker = await this.resolve('.whalewing/settings.json', true);
     if (!(await exists(marker))) return false;
-    const settings = JSON.parse((await this.readInternal('.whalewing/settings.json')).content);
+    const settings = parseVaultJson((await this.readInternal('.whalewing/settings.json')).content, 'CONFIG', '知识库配置文件（settings.json）已损坏');
     if (settings.schema !== 1 || !Array.isArray(settings.sources)) fail('CONFIG', '知识库配置版本或来源列表损坏');
     return true;
   }
@@ -331,7 +338,7 @@ export class Vault {
     catch (error) { if (error.code === 'EEXIST') fail('BUSY', '初始化正在进行；异常退出后请停止宿主并检查 init.lock 再恢复'); throw error; }
     const initializedFiles = [];
     try {
-      const date = recovery ? JSON.parse(recovery.content).date : localDate();
+      const date = recovery ? parseVaultJson(recovery.content, 'RECOVERY', '初始化恢复记录损坏').date : localDate();
       if (typeof date !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(date)) fail('RECOVERY', '初始化恢复记录损坏');
       if (!recovery) await this.atomic('.whalewing/initializing.json', JSON.stringify({ date }) + '\n', signal);
       for (const folder of [...zones, ...layout]) await fs.mkdir(path.join(this.root, ...folder.split('/')), { recursive: true });
@@ -377,10 +384,10 @@ export class Vault {
     await this.requireReady();
     const date = localDate(), bundle = await bundleFiles(date);
     const recorded = await this.readInternal('.whalewing/bundle.json');
-    if (recorded && JSON.parse(recorded.content).version === bundle.version) return { upgraded: false, added: [], updated: [], kept: [], retired: [], replaced: [] };
+    if (recorded && parseVaultJson(recorded.content, 'CONFIG', '随包版本清单（bundle.json）已损坏').version === bundle.version) return { upgraded: false, added: [], updated: [], kept: [], retired: [], replaced: [] };
     return this.locked(async () => {
       const previous = (await this.readInternal('.whalewing/bundle.json'))?.content;
-      const previousManifest = previous ? JSON.parse(previous) : null;
+      const previousManifest = previous ? parseVaultJson(previous, 'CONFIG', '随包版本清单（bundle.json）已损坏') : null;
       const shipped = previousManifest ? previousManifest.files || {} : null;
       const seeded = new Set(previousManifest?.seeded ?? []);
       for (const folder of [...zones, ...layout]) await fs.mkdir(await this.resolve(folder, true), { recursive: true });
@@ -458,7 +465,7 @@ export class Vault {
     };
     for (const folder of pluginFolders) await walk(folder);
     for (const entry of await fs.readdir(this.root, { withFileTypes: true })) if (entry.isFile() && /\.md$/i.test(entry.name) && !shipped.has(entry.name)) found.push(entry.name);
-    return found.filter(name => { try { relativeName(name, true); return name.length <= 180; } catch { return false; } }).sort();
+    return found.filter(name => { try { relativeName(name, true); return name.length <= 180; } catch { /* 不合规文件名不纳入根级笔记列表 */ return false; } }).sort();
   }
 
   /** 原样挪进另存文件夹（同一个盘，直接改名），保留原来的路径层级。 */
@@ -598,7 +605,7 @@ export class Vault {
       await this.checkExpected(clean, expectedHash);
       const backup = await this.readInternal(`.whalewing/recovery/${digest(clean)}.json`);
       if (!backup) fail('NO_RECOVERY', '没有该笔记的恢复内容');
-      const recovered = JSON.parse(backup.content);
+      const recovered = parseVaultJson(backup.content, 'RECOVERY', '恢复内容文件已损坏');
       if (recovered.path !== clean || digest(recovered.content) !== recovered.hash) fail('RECOVERY', '恢复内容校验失败');
       validateNote(recovered.content, clean);
       await this.atomic(clean, recovered.content, signal);
@@ -696,7 +703,8 @@ export class Vault {
     for (let offset = 0; offset < names.length; offset += 8) batches.push(names.slice(offset, offset + 8));
     for (const batch of batches) {
       abort(signal);
-      const results = await Promise.all(batch.map(name => this.read(name).then(record => ({ name, record }), error => ({ name, error }))));
+      // files() 已校验知识库就绪并返回安全相对路径；直接走 readInternal 避免每篇重复读盘解析 settings.json。
+      const results = await Promise.all(batch.map(name => this.readInternal(name).then(record => record ? { name, record } : { name, error: Object.assign(new Error('没有这篇笔记'), { code: 'NOT_FOUND' }) }, error => ({ name, error }))));
       abort(signal);
       for (const { name, record, error } of results) {
         if (error) {
@@ -718,7 +726,7 @@ export class Vault {
         }
         const position = tokens.length ? Math.max(0, record.content.toLocaleLowerCase().indexOf(tokens[0]) - 50) : 0;
         // 路径放在属性后面：笔记属性里写一个 path 盖不掉真实路径。
-        notes.push({ ...metadata, path: name, excerpt: record.content.slice(position, position + 240), hash: record.hash, readOnly: record.readOnly });
+        notes.push({ ...metadata, path: name, excerpt: record.content.slice(position, position + 240), hash: record.hash, readOnly: readOnlyNote(name) });
       }
     }
     return { notes, truncated: total > notes.length, total };
@@ -907,7 +915,7 @@ export class Vault {
 
   async settings() {
     await this.requireReady();
-    return JSON.parse((await this.readInternal('.whalewing/settings.json')).content);
+    return parseVaultJson((await this.readInternal('.whalewing/settings.json')).content, 'CONFIG', '知识库配置文件（settings.json）已损坏');
   }
 
   async updateSettings(update, signal) {

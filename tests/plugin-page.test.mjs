@@ -165,7 +165,8 @@ test('名称普通RPC超时只结束本地等待，重试不叠加，旧连接�
   const pending = deferred(); let reads = 0;
   const f = await fixture({ featureFrame: frame(0, [extension()]), pluginManager: { listBundles(...args) { assert.equal(args.length, 0, '真实描述没有取消参数'); return ++reads === 1 ? pending.promise : Promise.resolve({ ok: true, value: [{ name: 'dsh-whalewing-hello', meta: { title: '当前名称' } }] }); } } });
   view(f); f.flushEffects(); await tick();
-  const deadline = [...f.timers].find(([, item]) => item.delay === 10_000);
+  // 截止按“发出时刻 + 10 秒”减去已过的毫秒排定，机器忙时会是 9999 毫秒（2026-12-16 全量回归里遇到），只认 10 秒内的那一个。
+  const deadline = [...f.timers].find(([, item]) => item.delay > 9_000 && item.delay <= 10_000);
   assert.ok(deadline); f.timers.delete(deadline[0]); deadline[1].fn();
   assert.ok(text(view(f)).includes('名称暂未读取，暂按包名显示'));
   const retry = button(view(f), '重试'); assert.equal(retry.props.disabled, true); retry.props.onClick();

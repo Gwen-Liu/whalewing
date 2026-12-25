@@ -42,27 +42,41 @@ export function createSharedUi(React, avatars) {
   function ActionMenu({ label, children, iconOnly = false, icon = 'more', className = '', text, align = 'end' }) {
     const anchor = useRef(null);
     const surface = useRef(null);
+    // 浏览器 popover="auto" 在按下按钮时会先 light-dismiss 关掉浮层，随后 click 若盲目取反会立刻重开；按下时记下是否已展开。
+    const wasOpenOnDown = useRef(false);
     const [open, setOpen] = useState(false);
     useClosedPopover(surface, () => setOpen(false));
     useEffect(() => {
       if (!open || !surface.current) return;
       const element = surface.current;
       // 按钮下面放不下就开到按钮上面，不盖住按钮（2026-11-11：知识积累功能条最底下的齿轮，盖住了就点不回去）；
-      // 里面展开一段变高了也重新摆一次。
+      // 里面展开一段变高了也重新摆一次；桌面版标题栏下方留足顶边避让。
       const place = () => {
+        if (!anchor.current || !surface.current) return;
         const box = anchor.current.getBoundingClientRect(), width = element.offsetWidth, height = element.offsetHeight;
+        const root = typeof document === 'undefined' ? null : document.documentElement;
+        const desktop = Boolean(root && (root.dataset?.platform === 'darwin' || root.hasAttribute?.('data-windows-titlebar')));
+        const clearance = desktop ? (parseFloat(window.getComputedStyle?.(root)?.getPropertyValue('--dsh-frame-top-clearance')) || 0) : 0;
+        const minTop = Math.max(12, clearance + 12);
         element.style.left = `${Math.max(12, Math.min(align === 'start' ? box.left : box.right - width, window.innerWidth - width - 12))}px`;
         const below = box.bottom + 6, above = box.top - 6 - height;
-        element.style.top = `${Math.max(12, Math.min(below + height > window.innerHeight - 12 && above >= 12 ? above : below, window.innerHeight - height - 12))}px`;
+        element.style.top = `${Math.max(minTop, Math.min(below + height > window.innerHeight - 12 && above >= minTop ? above : below, window.innerHeight - height - 12))}px`;
       };
-      element.showPopover(); place(); element.querySelector('button:not(:disabled),input:not(:disabled)')?.focus();
+      try { element.showPopover?.(); } catch { /* 分离或重复打开时不抛中断渲染。 */ }
+      place();
+      element.querySelector?.('button:not(:disabled),input:not(:disabled)')?.focus?.();
       const grown = typeof window.ResizeObserver === 'function' ? new window.ResizeObserver(place) : null;
       grown?.observe(element);
       window.addEventListener('resize', place); window.addEventListener('scroll', place, true);
-      return () => { grown?.disconnect(); window.removeEventListener('resize', place); window.removeEventListener('scroll', place, true); if (element.matches(':popover-open')) element.hidePopover(); };
+      return () => { grown?.disconnect(); window.removeEventListener('resize', place); window.removeEventListener('scroll', place, true); try { if (element.matches?.(':popover-open')) element.hidePopover?.(); } catch { /* 卸载时忽略已分离节点的 popover 状态。 */ } };
     }, [open]);
-    return h('div', { className: 'ww-action-menu' }, h('button', { type: 'button', ref: anchor, title: label, 'aria-label': label, 'aria-expanded': open, 'aria-haspopup': 'dialog', className: [iconOnly ? 'ww-icon-button' : 'ww-menu-trigger', className].filter(Boolean).join(' '), onClick: () => setOpen(value => !value) }, h(Glyph, { name: icon }), !iconOnly && (text ?? label)),
-      h('div', { className: 'ww-menu-surface', ref: surface, popover: 'auto', role: 'dialog', 'aria-label': label, onClick: event => { if (event.target.closest('button:not(:disabled)')) { surface.current?.hidePopover(); setOpen(false); } }, onKeyDown: event => { if (event.key === 'Escape') { event.preventDefault(); surface.current.hidePopover(); setOpen(false); anchor.current.focus(); } } }, children));
+    const toggle = () => {
+      if (wasOpenOnDown.current) { wasOpenOnDown.current = false; setOpen(false); return; }
+      setOpen(value => !value);
+    };
+    const closeSurface = () => { try { surface.current?.hidePopover?.(); } catch { /* 节点已关闭或分离。 */ } setOpen(false); };
+    return h('div', { className: 'ww-action-menu' }, h('button', { type: 'button', ref: anchor, title: label, 'aria-label': label, 'aria-expanded': open, 'aria-haspopup': 'dialog', className: [iconOnly ? 'ww-icon-button' : 'ww-menu-trigger', className].filter(Boolean).join(' '), onPointerDown: () => { wasOpenOnDown.current = Boolean(surface.current?.matches?.(':popover-open')); }, onClick: toggle }, h(Glyph, { name: icon }), !iconOnly && (text ?? label)),
+      h('div', { className: 'ww-menu-surface', ref: surface, popover: 'auto', role: 'dialog', 'aria-label': label, onClick: event => { if (event.target?.closest?.('button:not(:disabled)')) closeSurface(); }, onKeyDown: event => { if (event.key === 'Escape') { event.preventDefault(); closeSurface(); anchor.current?.focus?.(); } } }, children));
   }
 
   /** 内置专家用原创插画头像；自定义专家未设置头像时，按名字稳定分配一个预置头像。 */

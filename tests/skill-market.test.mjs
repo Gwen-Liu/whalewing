@@ -28,9 +28,9 @@ function fakeSite(routes) {
     asked.push(url);
     options.signal.throwIfAborted();
     const route = routes[url.slice(marketOrigin.length)];
-    if (!route) return { ok: false, status: 404, json: async () => ({}), text: async () => '' };
+    if (!route) return new Response('', { status: 404 });
     const value = typeof route === 'function' ? route() : route;
-    return { ok: true, status: 200, json: async () => value, text: async () => String(value) };
+    return new Response(typeof value === 'string' ? value : JSON.stringify(value), { status: 200 });
   };
   return { fetch, asked };
 }

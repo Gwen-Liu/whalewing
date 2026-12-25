@@ -39,7 +39,7 @@ export default class Cards extends Service {
           catch (error) { if (error.code === 'NOT_FOUND') return null; throw error; }
         },
         write: (relative, content, expectedHash, signal) => this.host.execute({ action: 'write', path: relative, content, expectedHash }, { kind: 'human', signal }),
-        peek: relative => this.host.vault.readInternal(relative),
+        peek: (relative, signal) => { abort(signal); return this.host.vault.readInternal(relative); },
       },
     });
     this.resource = new LockedDomain({
@@ -173,14 +173,18 @@ export default class Cards extends Service {
   /** 资讯会话和每日记忆、每周思考的会话同一套做法，由定时任务功能负责。 */
   createNewsSession(sessionId, signal, fresh = false) { return this.ctx.whalewingAutomation.claimTaskSession(sessionId, 'news', signal, fresh); }
   async manageSchedules(raw, signal, { waitForWrites = false } = {}) {
-    const input = contract.scheduleInput.parse(raw);
-    signal = AbortSignal.any([this.resource.signal, AbortSignal.timeout(newsLimits.deadlineMs), ...(signal ? [signal] : [])]);
-    const operation = this.resource.run(async () => {
-      if (input.action === 'initializeNews') return this.initializeNews(signal);
-      const owner = await this.newsOwner(signal);
-      const automation = this.ctx.whalewingAutomation.automation;
-      return owner.withScheduleSpec(input.sessionId, spec => waitForWrites ? automation.manageWhenIdle({ ...input, spec }, signal) : automation.manage({ ...input, spec }, signal), signal);
-    });
-    try { const result = contract.scheduleResult.parse(await operation); this.defaultNewsError = undefined; return result; } catch (error) { throw new RemoteError(error.code || error.name || 'ERROR', error.message, error.recovery ? { sessionId: error.sessionId, recovery: error.recovery } : {}); }
+    try {
+      const input = contract.scheduleInput.parse(raw);
+      signal = AbortSignal.any([this.resource.signal, AbortSignal.timeout(newsLimits.deadlineMs), ...(signal ? [signal] : [])]);
+      const operation = this.resource.run(async () => {
+        if (input.action === 'initializeNews') return this.initializeNews(signal);
+        const owner = await this.newsOwner(signal);
+        const automation = this.ctx.whalewingAutomation.automation;
+        return owner.withScheduleSpec(input.sessionId, spec => waitForWrites ? automation.manageWhenIdle({ ...input, spec }, signal) : automation.manage({ ...input, spec }, signal), signal);
+      });
+      const result = contract.scheduleResult.parse(await operation);
+      this.defaultNewsError = undefined;
+      return result;
+    } catch (error) { throw new RemoteError(error.code || error.name || 'ERROR', error.message, error.recovery ? { sessionId: error.sessionId, recovery: error.recovery } : {}); }
   }
 }

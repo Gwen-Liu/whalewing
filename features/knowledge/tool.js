@@ -21,11 +21,11 @@ export const routineTampered = '这次到点送来的指令和鲸翼内置的指
  * 能让任何会话的模型改任何任务的指令、给任何会话加任务，所以“这是每日记忆的会话”不等于“现在跑的是每日记忆”：
  * 最近一条输入是定时送达、而里面的指令不是鲸翼内置的（当前版或发布过的旧版），就是被改过。员工自己在这个会话里说话不算。
  */
-export function tamperedRoutine(session, purpose) {
+export function tamperedRoutine(session, purpose, knownWorkspaces) {
   const input = latestInput(session);
   if (!isScheduledDelivery(input)) return false;
   const prompts = deliveredPrompts(input);
-  return !prompts || !prompts.every(prompt => trustedBuiltInPrompt(purpose, prompt));
+  return !prompts || !prompts.every(prompt => trustedBuiltInPrompt(purpose, prompt, knownWorkspaces));
 }
 export function apply(ctx) {
   const parameters = {
@@ -53,7 +53,13 @@ export function apply(ctx) {
         const purpose = exec.agent ? ctx.sessionProjections?.stateOf(exec.agent.session, 'whalewingAutomation')?.purpose : undefined;
         const builtIn = routinePurposes.has(purpose);
         // 被改过的定时指令：这一轮什么都不做（不免审批、不读会话、不读写知识库），只把原因告诉模型。
-        if (builtIn && tamperedRoutine(exec.agent.session, purpose)) throw Object.assign(new Error(routineTampered), { code: 'ROUTINE_PROMPT' });
+        if (builtIn) {
+          let workspaces;
+          if (purpose === 'knowledge' && ctx.get('workspaceRegistry')) {
+            try { workspaces = await ctx.whalewing.listWorkspaces(exec.signal); } catch { workspaces = undefined; }
+          }
+          if (tamperedRoutine(exec.agent.session, purpose, workspaces)) throw Object.assign(new Error(routineTampered), { code: 'ROUTINE_PROMPT' });
+        }
         const routine = routineWrites.has(args.action) && builtIn;
         if (!noApproval.has(args.action) && !routine) {
           const policy = ctx.sandboxPolicy.resolve(exec.agent ? { session: exec.agent.session } : {});

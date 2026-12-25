@@ -44,6 +44,10 @@ test('账本按北京时间的日期记，按时间段取出每天合计和每�
   assert.deepEqual(window.days.map(day => [day.day, usageTokens(day), day.calls]), [['2026-11-11', 0, 0], ['2026-11-12', 550, 2]]);
   assert.deepEqual(window.rows.map(row => [row.provider, row.model, usageTokens(row)]), [['b', 'm2', 500], ['a', 'm1', 50]], '用得多的在前，窗口外的不算');
   pruneLedger(ledger, '2026-11-12', 1); assert.deepEqual(Object.keys(ledger.days), ['2026-11-12']);
+  // 恶意键名不触发原型污染或 Object.prototype 属性碰撞。
+  foldUsage(ledger, '__proto__', 'constructor', 'prototype', usageOf({ inputTokens: 99 }));
+  assert.equal(({}).constructor, Object);
+  assert.equal(Object.prototype.inputTokens, undefined);
 });
 
 test('摊平目录：手动对应优先于按名字对；账本里的渠道型号先按配好的那一项对，配置删了的再按名字对一次', () => {

@@ -94,7 +94,7 @@ export function registerHandoffView(ctx, kit, api) {
         h('span', null, text('done', { expert: meta.expertName, title: meta.title })),
         h('button', { type: 'button', className: 'ww-icon-button', onClick: () => handoff.open(meta) }, text('open')),
         h('button', { type: 'button', className: 'ww-icon-button', onClick: () => handoff.copy(meta) }, text('copy'))),
-      h('details', null, h('summary', null, text('draft')), ...meta.draft.split('\n').map(line => h('div', null, line || ' '))));
+      h('details', null, h('summary', null, text('draft')), ...meta.draft.split('\n').map((line, index) => h('div', { key: index }, line || ' '))));
   }
   /**
    * 派出去直接开工的任务（2026-11-08 起）：进度从那个任务会话的投影里实时读，做完显示交付开头；按钮直接打开任务，
@@ -108,8 +108,9 @@ export function registerHandoffView(ctx, kit, api) {
     const live = React.useSyncExternalStore(api.subscribeSessions, () => api.dispatchStatus(meta.sessionId), () => null);
     const status = live?.status ?? 'unknown';
     const values = { expert: meta.expertName, title: meta.title };
-    // 2026-11-08 第三版：只占一行，专家干活的过程和交付在专家团队页中间那栏看。
-    const role = api.experts?.().experts.find(item => item.name === meta.expertName);
+    // 2026-11-08 第三版：只占一行，专家干活的过程和交付在专家团队页中间那栏看。优先按不变的 expertId 查找，兼容旧记录回退按名称找。
+    const experts = api.experts?.().experts ?? [];
+    const role = (meta.expertId && experts.find(item => item.id === meta.expertId)) || experts.find(item => item.name === meta.expertName);
     const line = text(`dispatch_${status}`, values);
     return h('div', { className: 'ww-handoff', 'data-tool': toolName, 'data-state': 'started', 'data-status': status }, h('style', null, handoffCss),
       h('div', { className: 'ww-row' },

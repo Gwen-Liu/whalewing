@@ -276,7 +276,7 @@ export class ExpertRegistry extends Service {
       }
       if (input.action === 'memory') return { memory: await this.memory.read(this.get(input.id)) };
       if (input.action === 'memory_save') {
-        await this.memory.save(this.get(input.id), { rules: input.rules, progress: input.progress }, signal);
+        await this.memory.save(this.get(input.id), { rules: input.rules, progress: input.progress, expectedHash: input.expectedHash, baseRulesHash: input.baseRulesHash, baseProgressHash: input.baseProgressHash }, signal);
         return { memory: await this.memory.read(this.get(input.id)) };
       }
       if (input.action === 'memory_summary') return { memories: await this.memory.counts() };

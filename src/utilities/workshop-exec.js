@@ -21,9 +21,9 @@ export const readLimit = 20000;
  */
 export function tidyName(name, inputName) {
   let result = String(name || '');
-  const base = inputName ? String(inputName).replace(/.[^.]+$/, '') : '';
+  const base = inputName ? String(inputName).replace(/\.[^.]+$/, '') : '';
   if (base && result.startsWith(`1-${base}`)) result = result.slice(2);
-  return result.replace(/(?:-处理)+(?=.[^.]+$)/, '-处理') || name;
+  return result.replace(/(?:-处理)+(?=\.[^.]+$)/, '-处理') || name;
 }
 
 /** Worker 认的处理名：同一实现的直达入口用 action，Excel / CSV 互转看方向。 */
@@ -82,6 +82,12 @@ export function createExecutor({ workerSource, platform = globalThis, prepareAud
   async function headers(files) {
     const result = await worker({ tool: 'excel-headers', files, options: {} });
     return result.tables ?? [];
+  }
+
+  /** 表格的工作表名列表：表头读失败（如超大表）时兜底给脱敏表名列表用。 */
+  async function sheets(files) {
+    const result = await worker({ tool: 'excel-sheets', files, options: {} });
+    return result.sheets ?? [];
   }
 
   /** CSV 的表头和数据行数；第一行看着就是数据的，data 为真。 */
@@ -159,5 +165,5 @@ export function createExecutor({ workerSource, platform = globalThis, prepareAud
     return { ...result, truncated: result.truncated || to < lines.length };
   }
 
-  return { run, headers, csvHeaders, read };
+  return { run, headers, sheets, csvHeaders, read };
 }

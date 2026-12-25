@@ -7,18 +7,20 @@ import { Context } from '@deepseek-ai/cordis';
 import { TypertRegistry } from '@deepseek-ai/dsh-typert-registry';
 import { z } from 'zod';
 import { mountFeatures } from './feature-fixture.mjs';
+import { teardown } from './teardown.mjs';
 import { Vault } from '../src/vault.js';
 import { knowledgeContract } from '../features/knowledge/contract.js';
 
 const contract = knowledgeContract(z);
 const note = (title, body = '', aliases = []) => `---\ntype: atomic\nstatus: seedling\ncreated: 2026-10-09\nupdated: 2026-10-09\naliases: ${JSON.stringify(aliases)}\n---\n# ${title}\n\n${body}\n`;
 async function fixture(t, limits = {}) {
+  const defer = teardown(t);
   const directory = await fs.mkdtemp(path.join(os.tmpdir(), 'whalewing-knowledge-'));
   const vault = new Vault(path.join(directory, 'vault'), limits);
   await vault.initialize();
-  t.after(() => fs.rm(directory, { recursive: true, force: true }));
+  defer(() => fs.rm(directory, { recursive: true, force: true }));
   const write = async (name, body = '', aliases = []) => vault.write(name, note(path.posix.basename(name, '.md'), body, aliases), (await vault.readInternal(name))?.hash || '');
-  return { vault, directory, write };
+  return { vault, directory, write, defer };
 }
 
 test('Wiki文件名、路径、别名、标题与块引用共享阅读/反链/图谱解释', async t => {
@@ -159,7 +161,7 @@ test('无关坏编码或超大笔记不阻断正常笔记阅读保存，恢复�
 });
 
 test('无会话正式Host入口采用严格同源契约，模型/定时动作与身份字段不进入服务', async t => {
-  const { directory } = await fixture(t);
+  const { directory, defer } = await fixture(t);
   const ctx = new Context();
   new TypertRegistry(ctx);
   let creates = 0;
@@ -167,8 +169,8 @@ test('无会话正式Host入口采用严格同源契约，模型/定时动作与
   ctx.provide('sessions', { create() { creates++; }, flush() { assert.fail('不应落盘会话'); } });
   ctx.provide('sessionQuery', {}); ctx.provide('skills', {});
   const { service, knowledge } = await mountFeatures(ctx, directory, { vaultRoot: path.join(directory, 'direct-vault') }, false);
-  t.after(() => ctx.fiber.dispose());
-  for (const input of [{ action: 'schedule_run' }, { action: 'source_read' }, { action: 'status', caller: { kind: 'human' } }, { action: 'status', domain: 'skill' }]) await assert.rejects(knowledge.manage(input));
+  defer(() => ctx.fiber.dispose());
+  for (const input of [{ action: 'schedule_run' }, { action: 'source_read' }, { action: 'status', caller: { kind: 'human' } }, { action: 'status', domain: 'skill' }]) await assert.rejects(knowledge.manage(input), { code: 'ZodError' });
   const status = await knowledge.manage({ action: 'status' });
   contract.result.parse(status); assert.equal(status.initialized, true); assert.equal(creates, 0);
   const name = '40-知识/依据.md';

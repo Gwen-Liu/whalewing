@@ -149,5 +149,6 @@ export function createHostBridge(ctx, t, explainError) {
     modes: async () => unwrap(await ctx.remote.agentPresets.list()).presets.map(preset => ({ ...preset, name: preset.name === undefined && Object.hasOwn(presetNameKeys, preset.id) ? presetText(presetNameKeys[preset.id]) : preset.name ?? preset.id })),
     openPlugins: () => ctx.layout.selectPanel('plugins'), open: id => ctx.uiWorkspace.openSession(id),
     workspaces: () => ctx.workspaces.list.getSnapshot(), subscribeWorkspaces: fn => ctx.workspaces.list.subscribe(fn),
+    archivedSessions: () => { try { return ctx.workspaces?.list?.getSnapshot?.()?.archivedSessionIds ?? []; } catch { /* 工作区列表未就绪时按无归档会话处理 */ return []; } },
   };
 }

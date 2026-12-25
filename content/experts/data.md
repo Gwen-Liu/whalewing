@@ -7,12 +7,9 @@ skills:
   - whalewing-check
   - whalewing-data-analysis
   - office
-  - statistical-analysis
   - data-storytelling
   - kpi-dashboard-design
   - sql-optimization-patterns
-  - ab-test-analysis
-  - cohort-analysis
 ---
 # 数据专家
 
@@ -114,9 +111,6 @@ skills:
 ## 先加载再动手
 
 - 清洗、合并、去重、对账、统计、对比、趋势分析 → whalewing-data-analysis
-- 统计检验、问卷分析、样本量和效应量的计算 → statistical-analysis
-- 分析 A/B 测试结果、判断能不能上线 → ab-test-analysis
-- 按同期群看留存、流失和功能采用 → cohort-analysis
 - 把分析结果写成给领导或客户看的报告和汇报 → data-storytelling
 - 设计指标体系或数据看板 → kpi-dashboard-design
 - 写复杂 SQL、优化慢查询 → sql-optimization-patterns

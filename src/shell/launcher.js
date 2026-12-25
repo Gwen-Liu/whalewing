@@ -16,7 +16,7 @@ const idPattern = /^[a-z][a-z0-9]*(?:-[a-z0-9]+)*$/;
 const idList = value => Array.isArray(value) ? [...new Set(value.filter(id => typeof id === 'string' && id.length <= 80 && idPattern.test(id)))] : null;
 
 /** 员工钉过的页签；没钉过（或记的东西读不出来）返回 null，页头用默认的那几个。 */
-export const readPins = () => { try { return idList(JSON.parse(window.localStorage.getItem(pinsKey) || 'null')?.pins); } catch { return null; } };
+export const readPins = () => { try { return idList(JSON.parse(window.localStorage.getItem(pinsKey) || 'null')?.pins); } catch { /* 存储不可用或损坏时回退默认页签 */ return null; } };
 export const writePins = pins => { try { window.localStorage.setItem(pinsKey, JSON.stringify({ pins })); } catch { /* 存不下就只在这次打开里有效。 */ } };
 /** 扩展带来的页签：told 是提示过“在全部功能里”的，opened 是员工打开过的（没打开过的标“新装的”）。 */
 export const readSeen = () => {

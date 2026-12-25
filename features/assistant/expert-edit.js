@@ -48,6 +48,9 @@ export function expertEditInput(args) {
     skills: list(args.skills, '技能', 40), avatar: avatar(args.avatar),
   };
   if (fields.name && /[\r\n]/.test(fields.name)) fail('名字只写一行');
+  if (fields.name && [...fields.name].length > 40) fail('名字最多 40 字');
+  if (fields.description && [...fields.description].length > 240) fail('介绍最多 240 字');
+  if (fields.prompt && fields.prompt.length > 32000) fail('岗位说明最多 32000 字');
   const rules = list(args.rules, '开头的规矩', 20) ?? [], progress = list(args.progress, '开头的进度', 20) ?? [];
   if (!creating && (rules.length || progress.length)) fail('改专家时不带记忆；要改记忆请用 whalewing_memory（填 expertId）');
   if (!creating && Object.values(fields).every(value => value === undefined)) fail('没有要改的内容');

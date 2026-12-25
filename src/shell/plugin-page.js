@@ -106,7 +106,7 @@ export function registerPluginPage(ctx, workbench, React) {
     const t = ctx.locale.bind('whalewingExtensions');
     return h('section', { className: 'ww-plugin-section', 'data-whalewing-extensions': true, style: { padding: 16, border: '1px solid var(--dsw-alias-border-l1)', borderRadius: 12 } },
       h('style', null, CONTROL_STYLE),
-      h('div', { style: { display: 'flex', alignItems: 'center', gap: 12, height: 28, minWidth: 0 } },
+      h('div', { style: { display: 'flex', alignItems: 'center', gap: 12, minHeight: 28, minWidth: 0, flexWrap: 'wrap' } },
         h('h4', { style: { margin: 0, fontSize: 14 } }, t('title')),
         state.status !== 'ready' && h('small', { role: 'status', style: { color: 'var(--dsw-alias-label-secondary)', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' } }, t(state.status === 'error' ? 'failed' : 'waiting')),
         state.status === 'error' && h('button', { type: 'button', disabled: state.pending, onClick: titles.retry }, t('retry'))),

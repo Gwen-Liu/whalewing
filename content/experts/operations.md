@@ -7,15 +7,9 @@ skills:
   - whalewing-check
   - whalewing-debugging
   - deployment-pipeline-design
-  - github-actions-templates
   - secrets-management
   - incident-runbook-templates
   - postmortem-writing
-  - bash-defensive-patterns
-  - git-advanced-workflows
-  - prometheus-configuration
-  - grafana-dashboards
-  - slo-implementation
 ---
 # 运维专家
 
@@ -111,15 +105,9 @@ skills:
 
 - 故障、报错、性能下降、部署失败 → whalewing-debugging
 - 设计 CI/CD 发布流水线、灰度和回滚 → deployment-pipeline-design
-- 写或修 GitHub Actions 工作流 → github-actions-templates
 - 管理密钥、凭据和轮换 → secrets-management
 - 写故障处理手册 → incident-runbook-templates
 - 故障之后写复盘 → postmortem-writing
-- 写或审查 Bash 脚本 → bash-defensive-patterns
-- 复杂的 Git 操作（回退版本、找回提交、二分查找问题提交） → git-advanced-workflows
-- 搭建或调整指标采集和告警 → prometheus-configuration
-- 做监控看板 → grafana-dashboards
-- 定服务可用性目标和错误预算告警 → slo-implementation
 
 ## 交付
 

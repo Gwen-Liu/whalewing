@@ -33,7 +33,7 @@ export function createReadGate({ waitMs = readWaitMs, setTimer = setTimeout, cle
     if (known.files.has(file)) return Promise.resolve('file');
     const once = known.once.get(file);
     known.once.delete(file);
-    if (once === where) return Promise.resolve('once');
+    if (once?.where === where) return Promise.resolve('once');
     if (known.denied.has(file)) return Promise.resolve('deny');
     return new Promise(resolve => {
       // 上一次没等到点头留下的同一个文件的卡片，换成这一次的。
@@ -55,7 +55,7 @@ export function createReadGate({ waitMs = readWaitMs, setTimer = setTimeout, cle
     const known = grants(job), live = permit.live;
     if (kind === 'file') known.files.add(permit.file);
     if (kind === 'deny') known.denied.add(permit.file);
-    if (kind === 'once' && !live) known.once.set(permit.file, permit.where);
+    if (kind === 'once' && !live) known.once.set(permit.file, { where: permit.where, armed: true });
     if (live) take(turn, permit, kind === 'file' ? 'first' : kind);
     else turn.permits = turn.permits.filter(item => item !== permit);
     // 同一个文件还排着的几次，跟着这次的决定走；“只这一次”不带上它们。
@@ -73,14 +73,22 @@ export function createReadGate({ waitMs = readWaitMs, setTimer = setTimeout, cle
     return gone.length > 0;
   }
 
-  /** 员工又说话了：以前的“不给看”不再拦着，没人等的旧卡片撤掉（小鲸还要看的话会重新问）。 */
+  /** 员工又说话了：以前的“不给看”清掉；刚点“只这一次”触发的那次续发保留一轮，再往后没消费的“只这一次”清掉；没人等的旧卡片撤掉。 */
   function reset(job, turns) {
-    grants(job).denied.clear();
+    const known = grants(job);
+    known.denied.clear();
+    for (const [file, entry] of [...known.once]) {
+      if (entry.armed) known.once.set(file, { ...entry, armed: false });
+      else known.once.delete(file);
+    }
     for (const turn of turns) if (turn.job === job) turn.permits = cards(turn).filter(item => item.live);
   }
 
-  /** 小鲸不用看也做完了：没人等的旧卡片撤掉。 */
-  const finish = turn => { turn.permits = cards(turn).filter(item => item.live); };
+  /** 小鲸不用看也做完了：没人等的旧卡片和本轮未消费的“只这一次”撤掉。 */
+  const finish = turn => {
+    turn.permits = cards(turn).filter(item => item.live);
+    if (turn.job?.reading) turn.job.reading.once.clear();
+  };
   /** 页面关掉：不留计时器，等着的都算撤回。 */
   const close = turns => { for (const turn of turns) for (const permit of [...cards(turn)]) if (permit.live) take(turn, permit, 'gone'); };
   const deny = (job, file) => { grants(job).denied.add(file); };

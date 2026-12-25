@@ -320,7 +320,7 @@ test('“…”里的“刷新”重新读取当前页，仍停在原页签', as
   await withPage(browser, t, async ({ page, errors }) => {
     await openWhaleWing(page, dsh.url);
     await showTab(page, '技能中心');
-    // 新装的临时 DSH 里只有随包技能，摘要里的数就是插件 content/skills 里的项数（需求§技能：共 94 项）；项数对不对由 skills.test.mjs 核对，这条只看刷新前后不变。
+    // 新装的临时 DSH 里只有随包技能，摘要里的数就是插件 content/skills 里的项数（需求§技能：共 42 项）；项数对不对由 skills.test.mjs 核对，这条只看刷新前后不变。
     const count = `技能 ${bundledSkills.length} 项`;
     const summary = pageHead(page).locator('p').first();
     await page.waitForFunction(([element, text]) => element.textContent.trim().startsWith(text), [await summary.elementHandle(), count]);

@@ -110,7 +110,7 @@ test('真实原生loader下载失败和未注册均可重新请求，不缓存�
   for (const failure of ['transport', 'registration']) {
     let tries = 0;
     const f = await loader((_url, name) => { if (name === 'client.toolbox.js' && ++tries === 1) { if (failure === 'transport') throw new Error('传输中断'); return '// 缺少注册'; } });
-    await assert.rejects(f.load('client.toolbox.js'));
+    await assert.rejects(f.load('client.toolbox.js'), failure === 'transport' ? /传输中断/ : /client\.toolbox\.js|register|未注册|chunk/i);
     assert.equal(typeof (await f.load('client.toolbox.js')).createViews, 'function'); assert.equal(tries, 2);
   }
 });

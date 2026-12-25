@@ -47,7 +47,7 @@ export function applyManagement(ctx) {
       }
       // DSH 0.3.0 删了 tools.view：原生是否已经提供、是否被限制藏起来，只能从根注册表列得到的条目判断。
       // 会话看得到就是已有；部署层有、会话却看不到就是被限制藏了，都不补入。PTC 下两边都列不到，照常补入。
-      const lookup = read => { try { return read(); } catch { return undefined; } };
+      const lookup = read => { try { return read(); } catch { /* 查询受限时按工具不可见处理 */ return undefined; } };
       function sync(agent) {
         if (closing) return;
         const record = records.get(agent);

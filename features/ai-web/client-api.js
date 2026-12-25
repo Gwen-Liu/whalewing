@@ -17,7 +17,7 @@ export function createAiWebClient(bridge, t, z, workbenchSession, knowledge) {
     // AI 入口 → 浏览器标签的对应关系，按工作台会话分开；只是个人偏好，存不下也不影响打开。
     const aiTabs = {
       key: 'whalewing.aiWebTabs.v1',
-      read() { try { const value = JSON.parse(window.localStorage.getItem(this.key)); return value && typeof value === 'object' ? value : {}; } catch { return {}; } },
+      read() { try { const value = JSON.parse(window.localStorage.getItem(this.key)); return value && typeof value === 'object' ? value : {}; } catch { /* 存储不可用或损坏时回退空映射 */ return {}; } },
       remember(sessionId, entryId, tabId, openIds) {
         const all = this.read();
         const live = new Set(openIds);
@@ -67,21 +67,23 @@ export function createAiWebClient(bridge, t, z, workbenchSession, knowledge) {
      * 员工在右侧栏把这个 AI 的标签关掉了也返回空，还有别的 AI 标签开着就标那一个（2026-11-02）。入口还在不在由页面按目录核对。
      */
     function currentAiInConversation() {
+      let saved, sessionId;
       try {
-        const saved = JSON.parse(window.localStorage.getItem(aiWebCurrentKey)), sessionId = window.localStorage.getItem(aiWebKey);
-        if (!sessionId || saved?.sessionId !== sessionId || typeof saved.entryId !== 'string') return '';
-        // 会话列表还没读完时不据此判断，免得刚回来时误把“正在用”去掉。
-        const sessions = bridge.sessionSnapshot();
-        if (sessions?.phase === 'ready' && !sessions.byId?.[sessionId]) return '';
-        const archived = bridge.workspaces()?.archivedSessionIds;
-        if (Array.isArray(archived) && archived.includes(sessionId)) return '';
-        const open = openEntries(sessionId);
-        if (open === null || open.includes(saved.entryId)) return saved.entryId;
-        return open[0] ?? '';
-      } catch { return ''; }
+        saved = JSON.parse(window.localStorage.getItem(aiWebCurrentKey));
+        sessionId = window.localStorage.getItem(aiWebKey);
+      } catch { return ''; /* 浏览器存储不可用或损坏时忽略本机记录 */ }
+      if (!sessionId || saved?.sessionId !== sessionId || typeof saved.entryId !== 'string') return '';
+      // 会话列表还没读完时不据此判断，免得刚回来时误把“正在用”去掉。
+      const sessions = bridge.sessionSnapshot();
+      if (sessions?.phase === 'ready' && !sessions.byId?.[sessionId]) return '';
+      const archived = bridge.workspaces()?.archivedSessionIds;
+      if (Array.isArray(archived) && archived.includes(sessionId)) return '';
+      const open = openEntries(sessionId);
+      if (open === null || open.includes(saved.entryId)) return saved.entryId;
+      return open[0] ?? '';
     }
     /** 「AI 网页」会话的 id（没建过时为空串），开始页的“返回鲸翼”按钮据此只在这个会话里出现。 */
-    function aiWebSessionId() { try { return window.localStorage.getItem(aiWebKey) || ''; } catch { return ''; } }
+    function aiWebSessionId() { try { return window.localStorage.getItem(aiWebKey) || ''; } catch { /* 存储不可用时按未建会话处理 */ return ''; } }
     /**
      * 原版 DSH 不能在鲸翼页面上显示右侧浏览器，打开 AI 时会切到「AI 网页」会话。员工把最后一个 AI 标签关掉时，
      * 如果正看着这个会话，就自动回到鲸翼的 AI 网页页签，不把人留在空会话里（2026-11-02 用户反馈）。
@@ -101,6 +103,10 @@ export function createAiWebClient(bridge, t, z, workbenchSession, knowledge) {
         if (tabs.some(tab => tab.sessionId === sessionId && tab.kind === 'browser')) return;
         bridge.showWorkbench?.('ai-web');
       });
+    }
+    function unwatchAiTabs() {
+      if (!watching) return;
+      const stop = watching; watching = null; stop();
     }
     async function ensureAiWebSession(signal) {
       let id;
@@ -165,24 +171,34 @@ export function createAiWebClient(bridge, t, z, workbenchSession, knowledge) {
 
     // —— 提问台和带回来（2026-11-13）——
     // 鲸翼和网页之间只有剪贴板这一条路：不替员工在网页里输入，也读不到网页里的内容。
+    // 私密背景和笔记正文只保留在当前会话内存中，不把完整明文持久化进 localStorage；localStorage 仅记元数据与文本摘要。
     const askKey = `${NS}:aiweb-ask:${origin}`, asksKey = `${NS}:aiweb-asks:${origin}`;
     const readJson = (key, fallback) => { try { return JSON.parse(window.localStorage.getItem(key)) ?? fallback; } catch { return fallback; } };
-    const writeJson = (key, value) => { try { window.localStorage.setItem(key, JSON.stringify(value)); return true; } catch { return false; } };
+    const writeJson = (key, value) => { try { window.localStorage.setItem(key, JSON.stringify(value)); return true; } catch { /* 存储不可写时返回 false 由上层提示 */ return false; } };
+    const removeKey = key => { try { window.localStorage.removeItem(key); } catch { /* 忽略清理异常 */ } };
+    const textDigest = value => {
+      const text = String(value ?? '').trim();
+      let h = 0x811c9dc5;
+      for (let i = 0; i < text.length; i += 1) { h ^= text.charCodeAt(i); h = Math.imul(h, 0x01000193); }
+      return `${text.length}:${(h >>> 0).toString(16)}`;
+    };
+    let liveAsk = null;
     const today = () => { const now = new Date(), two = value => String(value).padStart(2, '0'); return `${now.getFullYear()}-${two(now.getMonth() + 1)}-${two(now.getDate())}`; };
     const needKnowledge = () => { if (typeof knowledge !== 'function') throw failure('知识积累还没连上，请稍后重试', 'knowledge_missing'); return knowledge; };
     async function copyText(text) {
       try { await globalThis.navigator.clipboard.writeText(text); return; } catch { /* DSH 没放行时用老办法。 */ }
-      let copied = false;
+      let copied = false, area = null;
       try {
-        const area = document.createElement('textarea');
+        area = document.createElement('textarea');
         area.value = text; area.setAttribute('readonly', ''); area.style.cssText = 'position:fixed;left:-9999px;top:0';
         document.body.appendChild(area); area.select();
-        copied = document.execCommand('copy'); area.remove();
+        copied = document.execCommand('copy');
       } catch { copied = false; }
+      finally { area?.remove(); }
       if (!copied) throw failure('没能放进剪贴板（DSH 或系统没放行）。请点“看一眼要发的内容”，在里面全选后自己复制', 'clipboard_denied');
     }
     /** 读不了剪贴板时返回空串，由界面改成“在这里按 Ctrl V”。 */
-    async function readClipboard() { try { return String(await globalThis.navigator.clipboard.readText() || ''); } catch { return ''; } }
+    async function readClipboard() { try { return String(await globalThis.navigator.clipboard.readText() || ''); } catch { /* 剪贴板无权限时改由界面引导手动粘贴 */ return ''; } }
     /** 《关于我》的正文；没有这篇或是空的时说清去哪写。 */
     async function loadBackground(signal) {
       let note;
@@ -207,15 +223,41 @@ export function createAiWebClient(bridge, t, z, workbenchSession, knowledge) {
       }
       return notes;
     }
-    /** 最近发出去的那一问，12 小时内有效；贴回答时用它起名字、写“问的什么”。 */
+    /** 最近发出去的那一问，12 小时内有效；过期主动清除 localStorage，贴回答时用它起名字、写“问的什么”。 */
     function currentAsk() {
-      const ask = readJson(askKey, null);
-      return ask && typeof ask.text === 'string' && Date.now() - Number(ask.at) < 12 * 3600 * 1000 ? ask : null;
+      const stored = readJson(askKey, null);
+      if (stored) {
+        if (Date.now() - Number(stored.at) >= 12 * 3600 * 1000) {
+          removeKey(askKey);
+          if (liveAsk?.at === stored.at) liveAsk = null;
+          return null;
+        }
+        const meta = {
+          question: typeof stored.question === 'string' ? stored.question : '',
+          entries: Array.isArray(stored.entries) ? stored.entries : [],
+          background: Boolean(stored.background),
+          notes: Array.isArray(stored.notes) ? stored.notes : [],
+          at: Number(stored.at),
+          notePath: typeof stored.notePath === 'string' ? stored.notePath : '',
+          ...(typeof stored.textDigest === 'string' ? { textDigest: stored.textDigest } : {}),
+        };
+        if (liveAsk && liveAsk.at === meta.at) return { ...meta, text: liveAsk.text, notePath: meta.notePath || liveAsk.notePath };
+        // 兼容历史已写入 text 的旧记录：读出后仍可用，但不主动向 localStorage 续写私密正文。
+        if (typeof stored.text === 'string') return { ...meta, text: stored.text, textDigest: meta.textDigest || textDigest(stored.text) };
+        return meta;
+      }
+      if (liveAsk && Date.now() - liveAsk.at < 12 * 3600 * 1000) return { ...liveAsk };
+      liveAsk = null;
+      return null;
     }
-    /** 发出去：全部内容放进剪贴板，记下这一问，再依次打开这几家。打开由调用方给（原版和宿主适配版走法不同）。 */
+    /** 发出去：全部内容放进剪贴板，内存记完整文本、localStorage 只记元数据与摘要，再依次打开这几家。 */
     async function sendAsk({ entries, question, text, background = false, notes = [] }, openMany, signal) {
       await copyText(text);
-      writeJson(askKey, { question, text, entries: entries.map(entry => entry.id), background, notes, at: Date.now(), notePath: '' });
+      const at = Date.now(), digest = textDigest(text);
+      const entryIds = entries.map(entry => entry.id);
+      const safeNotes = notes.map(note => typeof note === 'string' ? note : { path: note.path, title: note.title });
+      liveAsk = { question, text, textDigest: digest, entries: entryIds, background, notes: safeNotes, at, notePath: '' };
+      writeJson(askKey, { question, textDigest: digest, entries: entryIds, background, notes: safeNotes, at, notePath: '' });
       await openMany(entries, signal);
     }
     /** 常用问法只是本机偏好：存不下时照常用，只是下次没有。 */
@@ -242,8 +284,12 @@ export function createAiWebClient(bridge, t, z, workbenchSession, knowledge) {
         const name = attempt === 1 ? base : `${base} ${attempt}`;
         try {
           const saved = await write({ action: 'write', path: `10-收件箱/${name}.md`, content: answerNote({ name, question: ask?.question || '', date, section }), expectedHash: '' }, signal);
+          if (ask && liveAsk && liveAsk.at === ask.at) liveAsk = { ...liveAsk, notePath: saved.path };
           const stored = readJson(askKey, null);
-          if (ask && stored && stored.at === ask.at) writeJson(askKey, { ...stored, notePath: saved.path });
+          if (ask && stored && stored.at === ask.at) {
+            const { text: _drop, ...rest } = stored;
+            writeJson(askKey, { ...rest, notePath: saved.path });
+          }
           return { path: saved.path, name, appended: false };
         } catch (error) { if (error?.code !== 'CONFLICT') throw error; }
       }
@@ -251,9 +297,9 @@ export function createAiWebClient(bridge, t, z, workbenchSession, knowledge) {
     }
 
   return {
-    openManyInConversation, copyText, readClipboard, loadBackground, findNotes, loadNotes, currentAsk, sendAsk, savedAsks, saveAsks, saveAnswer, openEntries,
+    openManyInConversation, copyText, readClipboard, loadBackground, findNotes, loadNotes, currentAsk, sendAsk, savedAsks, saveAsks, saveAnswer, openEntries, textDigest,
     showKnowledge: () => bridge.showWorkbench?.('knowledge'), notify: (...args) => bridge.notify(...args),
-    aiWebRequest, openBrowser, openAiInConversation, currentAiInConversation, subscribeTabs, tabsSnapshot, aiWebSessionId, watchAiTabs,
+    aiWebRequest, openBrowser, openAiInConversation, currentAiInConversation, subscribeTabs, tabsSnapshot, aiWebSessionId, watchAiTabs, unwatchAiTabs,
     backToWorkbench: () => bridge.showWorkbench?.('ai-web'), retain: bridge.retain,
     supportsInlinePresentation: bridge.canFocusPresentation, browserAvailable: bridge.browserAvailable, browserMounted: bridge.browserMounted,
     ensureWorkbench: workbenchSession.ensureWorkbench,

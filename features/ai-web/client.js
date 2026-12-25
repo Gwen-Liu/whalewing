@@ -4,8 +4,8 @@ import { aiWebEntries } from './catalog.js';
 import { registerFeature, useFeature } from '../../src/shell/feature.js';
 
 /** AI 网页只持有自己的浏览器租约，助手和它通过中立呈现服务协调。 */
-export function createView({ React, ActionMenu, useDiscard, Modal, ConfirmDialog, Glyph }) {
-  const AiWebView = createAiWebView(React, { useDiscard, Modal, ConfirmDialog, Glyph });
+export function createView({ React, ActionMenu, useDiscard, Modal, ConfirmDialog, Glyph }, sharedView) {
+  const AiWebView = sharedView ?? createAiWebView(React, { useDiscard, Modal, ConfirmDialog, Glyph });
   const { createElement: h, useState, useRef, useEffect, useSyncExternalStore } = React;
   return function AiWebFeature({ active, workbench }) {
     const { api, t, notify, bind } = useFeature(React, workbench, 'ai-web');
@@ -129,7 +129,8 @@ export function createBringBack(kit, api) {
         if (!alive.current) return;
         // Windows 的剪贴板会把换行换成回车加换行，比对和放进框里之前先换回来。
         const copied = value.replace(/\r\n/g, '\n');
-        if (copied.trim() && copied.trim() !== ask?.text?.trim()) setText(copied);
+        const sameAsAsk = Boolean(ask && (ask.text ? copied.trim() === ask.text.trim() : ask.textDigest && api.textDigest?.(copied) === ask.textDigest));
+        if (copied.trim() && !sameAsAsk) setText(copied);
         setReading(false); box.current?.focus();
       });
       api.aiWebRequest({ action: 'list' }).then(value => { if (alive.current) setCatalog(value.entries); }, () => { /* 读不到自定义入口时用随包目录。 */ });
@@ -167,16 +168,20 @@ export function createBringBack(kit, api) {
     const ask = api.currentAsk();
     const recopy = () => api.copyText(ask.text).then(() => api.notify('问题又放进剪贴板了，到网页的输入框里按 Ctrl V'), error => api.notify(error.message, { kind: 'error' }));
     return h(React.Fragment, null,
-      ask && h('button', { type: 'button', style: heroButton, title: '把刚才那一问再放进剪贴板', onClick: recopy }, '再复制问题'),
+      ask?.text && h('button', { type: 'button', style: heroButton, title: '把刚才那一问再放进剪贴板', onClick: recopy }, '再复制问题'),
       h('button', { type: 'button', style: heroButton, title: '把你在网页里复制的回答存进知识积累的收件箱', onClick: () => setPasting(true) }, '贴进来'),
       pasting && h(Paste, { sessionId, onClose: () => setPasting(false) }));
   };
 }
 
 export function apply(ctx) {
-  return registerFeature(ctx, 'ai-web', createView, { contract: aiWebContract, namespace: 'whalewingAiWeb', entries: (scope, kit, api) => {
+  // 视图与浏览器工具栏共用同一个 createAiWebView 通道实例，避免工具栏永远收不到投影更新。
+  let shared = null;
+  const viewOf = kit => (shared ??= createAiWebView(kit.React, kit));
+  return registerFeature(ctx, 'ai-web', kit => createView(kit, viewOf(kit)), { contract: aiWebContract, namespace: 'whalewingAiWeb', entries: (scope, kit, api) => {
+    scope.effect(() => () => api.unwatchAiTabs?.());
     scope.slots.inject('conversation.hero.options', () => scope.slots.register({ name: 'conversation.hero.options', id: 'whalewing-ai-web-bring', order: 101 }, createBringBack(kit, api)));
-    scope.slots.inject('browser.toolbar.actions', () => scope.slots.register({ name: 'browser.toolbar.actions', id: 'whalewing-ai-picker', order: 10 }, createAiWebView(kit.React).Toolbar));
+    scope.slots.inject('browser.toolbar.actions', () => scope.slots.register({ name: 'browser.toolbar.actions', id: 'whalewing-ai-picker', order: 10 }, viewOf(kit).Toolbar));
     scope.slots.inject('conversation.hero.options', () => scope.slots.register({ name: 'conversation.hero.options', id: 'whalewing-ai-web-back', order: 100 }, createBackToWorkbench(kit.React, api)));
   } });
 }

@@ -7,6 +7,7 @@ import { Vault } from '../src/vault.js';
 import { SkillLibrary } from '../src/skills.js';
 import { WhalewingCore, conversationText, schedulePrefix } from '../src/service.js';
 import { seedBundledSkills } from './skill-seed.mjs';
+import { teardown } from './teardown.mjs';
 
 const note = body => `---\ntype: atomic\nstatus: seedling\ncreated: 2026-10-08\nupdated: 2026-10-08\naliases: []\n---\n# 来源\n${body}\n`;
 const name = 'whalewing-user-regression';
@@ -23,8 +24,9 @@ test('链接检查接受带扩展名的双链和相对Markdown，忽略代码示
   assert.ok(invalid.issues.some(item => item.includes('失效 Markdown 链接 ./缺失.md')));
 });
 async function setup(t) {
+  const defer = teardown(t);
   const root = await fs.mkdtemp(path.join(os.tmpdir(), 'whalewing-regression-'));
-  t.after(() => fs.rm(root, { recursive: true, force: true }));
+  defer(() => fs.rm(root, { recursive: true, force: true }));
   const vault = new Vault(path.join(root, 'vault'));
   await vault.initialize();
   const source = await vault.write('40-知识/来源.md', note('旧内容'), '');
@@ -92,7 +94,7 @@ test('分页冻结截止点，追加的自身工具日志不进入在途批次',
   const { root } = await setup(t);
   const events = [{ seq: 0, type: 'user/message', time: '2026-10-08T00:00:00Z', data: { content: [{ type: 'text', text: '真实依据' }] } }, { seq: 1, type: 'tool/result', time: '2026-10-08T00:00:00Z', data: {} }];
   const core = new WhalewingCore(path.join(root, 'pages'), { skillsRoot: path.join(root, 'skills'), readSession: async () => ({ session: {}, inheritedEventCount: 0, events }), schedule: () => undefined }, { maxEvents: 1 });
-  t.after(() => core.dispose());
+  teardown(t)(() => core.dispose());
   const caller = { kind: 'human', agent: { session: { id: 'source' } } };
   await core.execute({ action: 'initialize' }, caller);
   await core.execute({ action: 'source_add', sessionId: 'source' }, caller);

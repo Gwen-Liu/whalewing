@@ -15,7 +15,7 @@ export const zh = {
   "newsConfigureSchedule": "管理资讯计划",
   "newsInitialize": "重试默认资讯计划",
   "newsDiagnostics": "查看运行详情",
-  "newsHelp": "本地模型根据明确配置的 RSS/Atom 来源精选，每期最多十条，不代表覆盖全球所有网站；阅读和配置不会采集新闻或调用模型",
+  "newsHelp": "本地模型根据明确配置的 RSS/Atom 来源精选，每期最多八条，不代表覆盖全球所有网站；阅读和配置不会采集新闻或调用模型",
   "newsWindow": "本期发布时间窗口（北京时间）",
   "newsAdd": "添加领域",
   "newsEdit": "编辑领域",

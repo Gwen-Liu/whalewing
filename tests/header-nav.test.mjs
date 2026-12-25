@@ -294,7 +294,7 @@ test('扩展登记页签时可以选分组、写一句用途，界面收到的�
   assert.deepEqual(frame.features[0].tab, tab);
   assert.deepEqual(workbenchContract(z).snapshot.parse(frame).features[0].tab, tab);
   for (const group of navGroups) assert.doesNotThrow(() => workbenchContract(z).snapshot.parse({ revision: 1, features: [{ ...frame.features[0], tab: { group } }] }));
-  assert.throws(() => workbenchContract(z).snapshot.parse({ revision: 1, features: [{ ...frame.features[0], tab: { group: 'tools' } }] }), '分组名不用“工具”，也不接受清单以外的');
+  assert.throws(() => workbenchContract(z).snapshot.parse({ revision: 1, features: [{ ...frame.features[0], tab: { group: 'tools' } }] }), { name: 'ZodError', message: /group/ }, '分组名不用“工具”，也不接受清单以外的');
   controller.abort(); await feature.dispose();
 });
 

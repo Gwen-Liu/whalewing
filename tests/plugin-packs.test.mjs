@@ -13,6 +13,7 @@ import { PackMarket, resolveSource, githubRepo, builtinMarkets } from '../src/pa
 import { makeMcp } from './mcp-fake-dsh.mjs';
 import { skillLibraryContract } from '../features/skills/contract.js';
 import { seedBundledSkills } from './skill-seed.mjs';
+import { teardown } from './teardown.mjs';
 
 const contract = skillLibraryContract(z);
 const file = (name, text) => ({ path: name, bytes: Buffer.from(text) });
@@ -139,12 +140,16 @@ test('市场里一个包放在哪：同仓库文件夹、GitHub 仓库、带子�
   assert.deepEqual(builtinMarkets.map(item => item.id), ['whalewing'], '默认只有鲸翼精选（用户定：不要 Anthropic 的市场）');
 });
 
+// 假 GitHub 在本机，不给几秒的时限：全量并行时机器很忙，原来的 5 秒曾经不够（2026-12-16）；卡住由每条测试的总上限兜底。
+const patience = () => new AbortController().signal;
+
 async function makeLibrary(t) {
   const root = await fs.mkdtemp(path.join(os.tmpdir(), 'whalewing-packs-'));
-  t.after(() => fs.rm(root, { recursive: true, force: true }));
+  const defer = teardown(t);
+  defer(() => fs.rm(root, { recursive: true, force: true }));
   const skills = path.join(root, 'skills');
   await seedBundledSkills(skills);
-  return { root, library: new SkillLibrary(new Vault(path.join(root, 'vault')), skills) };
+  return { root, defer, library: new SkillLibrary(new Vault(path.join(root, 'vault')), skills) };
 }
 
 /** 假的 GitHub：市场清单和仓库压缩包都从这里给，记下下载了几次。 */
@@ -165,41 +170,41 @@ test('插件包市场：鲸翼精选读本地，GitHub 市场读清单；读不�
   const { library } = await makeLibrary(t);
   const github = fakeGithub();
   const market = new PackMarket(library.packs, { fetch: github.fetch });
-  const home = await market.home(false, AbortSignal.timeout(5000));
+  const home = await market.home(false, patience());
   assert.deepEqual(home.map(item => item.id), ['whalewing']);
   assert.deepEqual(home[0].entries.map(entry => entry.title), ['录音进第二大脑', '出行规划', '飞书办公', '联网搜索']);
-  await assert.rejects(market.addMarket('owner/empty', AbortSignal.timeout(5000)), /没有插件包市场清单/);
-  await assert.rejects(market.home(false, AbortSignal.timeout(5000), 'nope'), { code: 'PACK_MISSING' });
-  await assert.rejects(market.addMarket('not a repo', AbortSignal.timeout(5000)), { code: 'PACK_INPUT' });
-  const added = await market.addMarket('https://github.com/owner/market', AbortSignal.timeout(5000));
+  await assert.rejects(market.addMarket('owner/empty', patience()), /没有插件包市场清单/);
+  await assert.rejects(market.home(false, patience(), 'nope'), { code: 'PACK_MISSING' });
+  await assert.rejects(market.addMarket('not a repo', patience()), { code: 'PACK_INPUT' });
+  const added = await market.addMarket('https://github.com/owner/market', patience());
   assert.deepEqual(added.map(item => [item.id, Boolean(item.loading)]), [['whalewing', false], ['github:owner/market', false]]);
-  assert.deepEqual((await market.home(true, AbortSignal.timeout(5000))).map(item => [item.id, Boolean(item.loading)]), [['whalewing', false], ['github:owner/market', true]], '刷新时 GitHub 上的市场先标“正在读”，不拖住鲸翼精选');
+  assert.deepEqual((await market.home(true, patience())).map(item => [item.id, Boolean(item.loading)]), [['whalewing', false], ['github:owner/market', true]], '刷新时 GitHub 上的市场先标“正在读”，不拖住鲸翼精选');
   const mine = added.find(item => item.id === 'github:owner/market');
   assert.equal(mine.title, 'owner-market'); assert.equal(mine.removable, true);
   assert.deepEqual(mine.entries.map(entry => [entry.name, entry.installable, entry.own]), [['remote-pack', true, true], ['npm-pack', false, undefined]]);
-  await assert.rejects(market.addMarket('owner/market', AbortSignal.timeout(5000)), { code: 'PACK_INPUT' }, '不重复加');
-  const removed = await market.removeMarket('github:owner/market', AbortSignal.timeout(5000));
+  await assert.rejects(market.addMarket('owner/market', patience()), { code: 'PACK_INPUT' }, '不重复加');
+  const removed = await market.removeMarket('github:owner/market', patience());
   assert.equal(removed.some(item => item.id === 'github:owner/market'), false);
-  await assert.rejects(market.removeMarket('whalewing', AbortSignal.timeout(5000)), { code: 'PACK_INPUT' }, '内置的市场不能移除');
+  await assert.rejects(market.removeMarket('whalewing', patience()), { code: 'PACK_INPUT' }, '内置的市场不能移除');
 });
 
 test('装插件包：预览暂存，只装看过的那一份；技能交给 DSH 发现（停用后不发现），记录里带来源；卸载整个删掉', async t => {
-  const { library } = await makeLibrary(t);
+  const { library, defer } = await makeLibrary(t);
   const github = fakeGithub();
   const market = new PackMarket(library.packs, { fetch: github.fetch });
-  await market.addMarket('owner/market', AbortSignal.timeout(5000));
-  const { stage, pack, source } = await market.preview({ entry: { market: 'github:owner/market', name: 'remote-pack' } }, AbortSignal.timeout(5000));
+  await market.addMarket('owner/market', patience());
+  const { stage, pack, source } = await market.preview({ entry: { market: 'github:owner/market', name: 'remote-pack' } }, patience());
   assert.equal(pack.title, '远程包'); assert.deepEqual(source, { kind: 'market', label: 'owner-market', market: 'github:owner/market', entry: 'remote-pack', repo: 'owner/market', path: 'packs/remote' });
   assert.throws(() => market.staged(stage, 'other'), { code: 'PACK_CHANGED' });
   assert.throws(() => market.staged('missing', pack.hash), { code: 'PACK_STALE' });
   assert.equal(github.calls.filter(url => url.includes('codeload')).length, 1);
-  await market.preview({ entry: { market: 'github:owner/market', name: 'remote-pack' } }, AbortSignal.timeout(5000));
+  await market.preview({ entry: { market: 'github:owner/market', name: 'remote-pack' } }, patience());
   assert.equal(github.calls.filter(url => url.includes('codeload')).length, 1, '十分钟内同一仓库不重复下载');
-  await assert.rejects(market.preview({ entry: { market: 'github:owner/market', name: 'npm-pack' } }, AbortSignal.timeout(5000)), { code: 'PACK_SOURCE' });
+  await assert.rejects(market.preview({ entry: { market: 'github:owner/market', name: 'npm-pack' } }, patience()), { code: 'PACK_SOURCE' });
 
   const record = { name: pack.name, title: pack.title, source, enabled: true, skills: pack.skills, mcp: [], skippedMcp: [], skipped: pack.skipped, issues: pack.issues };
-  await library.packs.install(market.staged(stage, pack.hash).pack, record, AbortSignal.timeout(5000));
-  await assert.rejects(library.packs.install(pack, record, AbortSignal.timeout(5000)), { code: 'PACK_EXISTS' });
+  await library.packs.install(market.staged(stage, pack.hash).pack, record, patience());
+  await assert.rejects(library.packs.install(pack, record, patience()), { code: 'PACK_EXISTS' });
   const installedDir = path.join(library.root, ...packArea.split('/'), 'remote-pack');
   assert.equal(await fs.readFile(path.join(installedDir, 'server.mjs'), 'utf8'), 'console.log(1)', '包的文件原样放好');
   assert.equal((await library.packs.load()).length, 1);
@@ -208,7 +213,7 @@ test('装插件包：预览暂存，只装看过的那一份；技能交给 DSH 
 
   const control = { signal: new AbortController().signal, invalidate() {} };
   const provider = new WhalewingSkillProvider({ logger: { warn() {} }, inject() {}, get() {}, on() { return () => {}; } }, control, library, () => ({ features: [] }));
-  t.after(() => provider.dispose());
+  defer(() => provider.dispose());
   const names = async () => { const value = await provider.list(control); return (Array.isArray(value) ? value : value.candidates).map(item => item.name); };
   assert.ok((await names()).includes('route-plan'), '开着的包里的技能 DSH 能发现');
   await library.packs.update('remote-pack', { enabled: false });
@@ -225,14 +230,14 @@ test('插件包原地更新：文件换成新的一份，包自己的数据（.d
   const { library } = await makeLibrary(t);
   const v1 = readPack(samplePack('remote-pack'));
   const recordOf = (pack, extra = {}) => ({ name: pack.name, title: pack.title, version: pack.version, hash: pack.hash, source: { kind: 'upload', label: '上传' }, enabled: false, skills: pack.skills, mcp: [], skippedMcp: [], skipped: pack.skipped, issues: pack.issues, ...extra });
-  await assert.rejects(library.packs.replace(v1, recordOf(v1), AbortSignal.timeout(5000)), { code: 'PACK_MISSING' }, '没装过的不能更新');
-  await library.packs.install(v1, recordOf(v1), AbortSignal.timeout(5000));
+  await assert.rejects(library.packs.replace(v1, recordOf(v1), patience()), { code: 'PACK_MISSING' }, '没装过的不能更新');
+  await library.packs.install(v1, recordOf(v1), patience());
   const dir = path.join(library.root, ...packArea.split('/'), 'remote-pack');
   await fs.writeFile(path.join(dir, '.data', 'cache.json'), '{"kept":true}');
   const files = samplePack('remote-pack').map(item => item.path === 'skills/route-plan/SKILL.md' ? file(item.path, skill('route-plan', '新版的说明')) : item.path === 'server.mjs' ? file(item.path, 'console.log(2)') : item);
   const v2 = readPack([...files, file('skills/day-trip/SKILL.md', skill('day-trip'))]);
   assert.notEqual(v2.hash, v1.hash);
-  const updated = await library.packs.replace(v2, recordOf(v2, { version: '1.3.0' }), AbortSignal.timeout(5000));
+  const updated = await library.packs.replace(v2, recordOf(v2, { version: '1.3.0' }), patience());
   assert.equal(updated.version, '1.3.0'); assert.equal(updated.enabled, false, '开没开照旧（记录由调用方带过来）');
   assert.deepEqual(updated.skills.map(item => item.name), ['day-trip', 'route-plan'], '新版加的技能也在');
   assert.equal(await fs.readFile(path.join(dir, 'server.mjs'), 'utf8'), 'console.log(2)', '包的文件换成新版');
@@ -241,7 +246,7 @@ test('插件包原地更新：文件换成新的一份，包自己的数据（.d
   assert.deepEqual((await fs.readdir(path.dirname(dir))).filter(name => name.startsWith('.')), [], '挪到一边的旧文件夹删掉了');
   // 新版太大装不上：旧的原样留着。
   const tooBig = { ...v2, files: [...v2.files, ...Array.from({ length: 3 }, (_, i) => ({ path: `big-${i}.bin`, bytes: Buffer.alloc(15 * 1024 * 1024) }))] };
-  await assert.rejects(library.packs.replace(tooBig, recordOf(v2), AbortSignal.timeout(20000)));
+  await assert.rejects(library.packs.replace(tooBig, recordOf(v2), patience()), { code: 'PACK_SIZE' });
   assert.equal(await fs.readFile(path.join(dir, 'server.mjs'), 'utf8'), 'console.log(2)');
   assert.equal((await library.packs.load()).length, 1);
 });
@@ -269,9 +274,9 @@ test('插件包带的 MCP：向 DSH 的 MCP 管理器登记；包停用就撤回
 test('鲸翼精选的四个包都能读：每个都有技能，MCP 的要填项有中文名，密钥标成密钥', async t => {
   const { library } = await makeLibrary(t);
   const market = new PackMarket(library.packs, { fetch: async () => { throw new Error('offline'); } });
-  const home = await market.home(false, AbortSignal.timeout(5000));
+  const home = await market.home(false, patience());
   for (const entry of home[0].entries) {
-    const { pack } = await market.preview({ entry: { market: 'whalewing', name: entry.name } }, AbortSignal.timeout(5000));
+    const { pack } = await market.preview({ entry: { market: 'whalewing', name: entry.name } }, patience());
     assert.equal(pack.title, entry.title); assert.deepEqual(pack.issues, [], entry.name);
     assert.ok(pack.skills.length >= 1, entry.name); assert.ok(pack.mcp.length >= 1, entry.name);
     for (const plan of pack.mcp) {
@@ -279,4 +284,39 @@ test('鲸翼精选的四个包都能读：每个都有技能，MCP 的要填项�
       for (const field of plan.fields) { assert.match(field.label, /[\u4e00-\u9fa5]|Key|ID|Secret/, field.id); if (/key|secret/i.test(field.id)) assert.equal(field.secret, true, field.id); }
     }
   }
+});
+
+test('回归 B5/B4：损坏的 pack-markets.json 报 PACK_STORAGE 不静默清空；replace 保留 .data 文件且回滚失败保留备份报 RECOVERY_PACK', async t => {
+  const { library } = await makeLibrary(t);
+  const market = new PackMarket(library.packs, { fetch: async () => new Response(JSON.stringify({ name: 'test-market', plugins: [{ name: 'demo', source: './demo' }] }), { status: 200 }) });
+  const packsRoot = path.join(library.root, ...packArea.split('/'));
+  const marketsFile = path.join(library.root, '.system', 'whalewing', 'pack-markets.json');
+  await fs.mkdir(path.dirname(marketsFile), { recursive: true });
+  await fs.writeFile(marketsFile, '{corrupt json', 'utf8');
+  await assert.rejects(market.addMarket('owner/repo'), { code: 'PACK_STORAGE' });
+  assert.equal(await fs.readFile(marketsFile, 'utf8'), '{corrupt json', '损坏文件不被静默清空覆盖');
+
+  // B4：原位更新保留 .data 文件（而非仅目录），且若新文件拷入失败+回滚也失败时保留备份目录并抛 RECOVERY_PACK。
+  const v1Pack = readPack(samplePack('data-keep'), { rootFor: name => library.packs.absolute(name) });
+  const v1Record = { name: v1Pack.name, title: v1Pack.title, description: v1Pack.description, version: v1Pack.version, author: v1Pack.author, homepage: v1Pack.homepage, installedAt: new Date().toISOString(), enabled: true, source: { kind: 'zip', label: 'v1' }, skills: v1Pack.skills, mcp: [], skippedMcp: [], skipped: v1Pack.skipped, issues: [] };
+  await library.packs.install(v1Pack, v1Record);
+  const packDir = library.packs.absolute('data-keep');
+  const dataPath = path.join(packDir, '.data');
+  await fs.rm(dataPath, { recursive: true, force: true });
+  await fs.writeFile(dataPath, 'keep-me-file', 'utf8');
+  const v2Files = samplePack('data-keep').map(item => item.path === 'server.mjs' ? file('server.mjs', 'console.log(2)') : item);
+  const v2Pack = readPack(v2Files, { rootFor: name => library.packs.absolute(name) });
+  await library.packs.replace(v2Pack, { ...v1Record, version: '1.2.1' });
+  assert.equal(await fs.readFile(dataPath, 'utf8'), 'keep-me-file', '原地更新保留 .data 文件');
+
+  // 备份成功（第一波 copyEntry 走真实拷贝）后，主更新拷入和回滚拷入均失败 -> 抛 RECOVERY_PACK 且保留旧版备份目录。
+  const originalCopy = library.packs.copyEntry;
+  library.packs.copyEntry = async (from, to) => {
+    if (to.startsWith(packDir)) throw new Error('simulated disk error');
+    return originalCopy(from, to);
+  };
+  await assert.rejects(library.packs.replace(v2Pack, { ...v1Record, version: '1.2.2' }), { code: 'RECOVERY_PACK' });
+  library.packs.copyEntry = originalCopy;
+  const entries = await fs.readdir(packsRoot);
+  assert.ok(entries.some(name => name.startsWith('.data-keep-old-')), '回滚失败时备份目录必须留存以供恢复');
 });

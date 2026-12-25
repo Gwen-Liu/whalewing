@@ -110,29 +110,40 @@ export class DispatchBook {
     await this.table.put(entry.sessionId, dispatchRecord.parse({ ...entry, createdAt: this.now(), reported: null }));
   }
   async status(sessionId) {
-    try { return foldDispatch((await this.readSession(sessionId))?.events); }
-    catch { return null; }
+    try { return { ok: true, value: foldDispatch((await this.readSession(sessionId))?.events) }; }
+    catch { return { ok: false, value: null }; }
   }
   async result(sessionId) {
     if (!this.table.get(sessionId)) return null;
     const snapshot = await this.readSession(sessionId);
     return { dispatch: foldDispatch(snapshot?.events), reply: latestReply(snapshot?.events) };
   }
-  /** 这一轮要告诉小鲸的；同时把这次列出的“做完了”记成已汇报。没有要说的返回空串。 */
+  /** 这一轮要告诉小鲸的；同时把这次实际列出的“做完了”记成已汇报，并清理超过七天的旧记录。没有要说的返回空串。 */
   async digest() {
-    const lines = [], reported = [];
-    const records = [...this.table.keys()].map(id => this.table.get(id)).filter(item => item && this.now() - item.createdAt < recentMs).sort((a, b) => a.createdAt - b.createdAt);
-    for (const item of records) {
-      const current = await this.status(item.sessionId);
-      const status = current?.status ?? 'unknown';
-      if (finished.has(status) && item.reported === status) continue;
-      const head = `- ${item.expertName} · ${item.title}（标识 ${item.sessionId}）：${statusText[status]}`;
-      lines.push(status === 'completed' && current?.reply ? `${head}。交付开头：${current.reply.replace(/\s+/g, ' ')}` : `${head}。`);
-      if (finished.has(status)) reported.push({ ...item, reported: status });
+    const entries = [], expired = [];
+    const now = this.now();
+    for (const id of [...this.table.keys()]) {
+      const item = this.table.get(id);
+      if (!item) continue;
+      if (now - item.createdAt >= recentMs) { expired.push(id); continue; }
+      entries.push(item);
     }
-    for (const item of reported) await this.table.put(item.sessionId, item);
-    if (!lines.length) return '';
-    return ['【派出去的事 · 非用户原话】下面是你交给专家的任务现在的情况，由鲸翼按那些任务的记录整理：', ...lines.slice(-12),
+    for (const id of expired) await this.table.delete?.(id);
+    entries.sort((a, b) => a.createdAt - b.createdAt);
+    const items = [];
+    for (const item of entries) {
+      const read = await this.status(item.sessionId);
+      // 临时读会话失败不把状态永久标成 reported: 'unknown'，下次仍可重读真实进度。
+      const status = read.ok ? (read.value?.status ?? 'unknown') : 'unknown';
+      if (read.ok && finished.has(status) && item.reported === status) continue;
+      const head = `- ${item.expertName} · ${item.title}（标识 ${item.sessionId}）：${statusText[status]}`;
+      const line = status === 'completed' && read.value?.reply ? `${head}。交付开头：${read.value.reply.replace(/\s+/g, ' ')}` : `${head}。`;
+      items.push({ line, mark: read.ok && finished.has(status) ? { ...item, reported: status } : null });
+    }
+    const shown = items.slice(-12);
+    for (const entry of shown) if (entry.mark) await this.table.put(entry.mark.sessionId, entry.mark);
+    if (!shown.length) return '';
+    return ['【派出去的事 · 非用户原话】下面是你交给专家的任务现在的情况，由鲸翼按那些任务的记录整理：', ...shown.map(entry => entry.line),
       '做完的向员工汇报，要完整交付用 whalewing_handoff_result 读；在等审批的提醒员工去那个任务里批；出错、被停下的说明情况，问员工要不要重新派。不要为同一件事再派一次。',
       '标识只用来调用 whalewing_handoff_result；跟员工说的时候用专家和任务名（员工点小鲸对话里的派工卡片就能打开任务），不要把标识写出来。'].join('\n');
   }

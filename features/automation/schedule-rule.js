@@ -53,7 +53,7 @@ function zoned(year, month, day, hour, minute, second, ms, zone) {
   }).sort((a, b) => a - b);
   return matches.length ? matches[0] : null;
 }
-const zoneValid = zone => { try { partsAt(0, zone); return true; } catch { return false; } };
+const zoneValid = zone => { try { partsAt(0, zone); return true; } catch { /* Intl 拒收非法时区名时返回 false */ return false; } };
 
 function parseTime(text) {
   const match = /^(\d{2}):(\d{2})(?::(\d{2})(?:\.(\d{1,3}))?)?$/.exec(String(text ?? ''));

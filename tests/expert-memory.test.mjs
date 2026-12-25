@@ -151,3 +151,94 @@ test('记忆超过上限时截断并标出来，提醒合并', async t => {
   assert.equal(context.over, true);
   assert.ok([...context.text].length <= limits.memory + 1);
 });
+
+test('回归 X3/X2/B8/R3：500字条目可存、分节哈希三方合并支持61条删减至1条、无基准拒收已有记忆覆写、原位改frontmatter认主', async t => {
+  const { z } = await import('zod');
+  const { expertContract } = await import('../features/experts/contract.js');
+  const contract = expertContract(z);
+  const { vault, memory } = await fixture(t);
+  const expert = { id: 'development', name: '研发专家' };
+  // X3：先拆日期再校验正文 500 字上限，满 500 字不误拒，501 字仍拒收。
+  const maxBody = '字'.repeat(limits.entry);
+  await memory.save(expert, { rules: [`2026-11-01 ${maxBody}`], progress: [], expectedHash: '' });
+  assert.equal((await memory.read(expert)).rules[0], `2026-11-01 ${maxBody}`);
+  const firstRead = await memory.read(expert);
+  await assert.rejects(memory.save(expert, { rules: [`2026-11-01 ${maxBody}超`], progress: [], expectedHash: firstRead.hash, baseRulesHash: firstRead.rulesHash, baseProgressHash: firstRead.progressHash }), { code: 'MEMORY_INPUT' });
+
+  // R3：已有记忆时不提供 expectedHash 或传空串无分节基准必须拒收 CONFLICT，绝不静默覆盖。
+  await assert.rejects(memory.save(expert, { rules: ['无基准试图覆盖'], progress: [] }), { code: 'CONFLICT' });
+  await assert.rejects(memory.save(expert, { rules: ['空基准试图覆盖'], progress: [], expectedHash: '' }), { code: 'CONFLICT' });
+  assert.equal((await memory.read(expert)).rules[0], `2026-11-01 ${maxBody}`);
+
+  // X2：打开编辑快照后并发往另一节 add，保存只改规矩时保留并发写入的进度；并发改同一节时拒收 CONFLICT。
+  const base = await memory.read(expert);
+  assert.ok(base.hash && base.rulesHash && base.progressHash);
+  await memory.add(expert, '进度', '并发记入的新进度');
+  const savePayload = contract.input.parse({
+    action: 'memory_save',
+    id: expert.id,
+    rules: [...base.rules, '新增规矩'],
+    expectedHash: base.hash,
+    baseRulesHash: base.rulesHash,
+    baseProgressHash: base.progressHash,
+  });
+  await memory.save(expert, savePayload);
+  const merged = await memory.read(expert);
+  assert.equal(merged.rules.length, 2);
+  assert.equal(merged.progress.length, 1);
+  assert.match(merged.progress[0], /并发记入的新进度/);
+
+  const beforeConflict = await memory.read(expert);
+  await memory.add(expert, '规矩', '并发改了同一节规矩');
+  await assert.rejects(memory.save(expert, {
+    rules: ['员工这边也改了规矩'],
+    expectedHash: beforeConflict.hash,
+    baseRulesHash: beforeConflict.rulesHash,
+    baseProgressHash: beforeConflict.progressHash,
+  }), { code: 'CONFLICT' });
+  assert.ok((await memory.read(expert)).rules.some(line => line.includes('并发改了同一节规矩')), '冲突不覆盖并发写入');
+
+  // R3 长列表删减：通过 add 累计 61 条进度，既允许只改规矩保留 61 条进度，也允许把 61 条进度删减到 1 条并过契约严格校验。
+  const longExpert = { id: 'long-list-expert', name: '长列表专家' };
+  for (let i = 1; i <= 61; i++) await memory.add(longExpert, '进度', `阶段 ${i}`);
+  const longBase = await memory.read(longExpert);
+  assert.equal(longBase.progress.length, 61);
+  const editRulesOnly = contract.input.parse({
+    action: 'memory_save',
+    id: longExpert.id,
+    rules: ['只改规矩不动进度'],
+    expectedHash: longBase.hash,
+    baseRulesHash: longBase.rulesHash,
+    baseProgressHash: longBase.progressHash,
+  });
+  await memory.save(longExpert, editRulesOnly);
+  const afterRules = await memory.read(longExpert);
+  assert.equal(afterRules.rules.length, 1);
+  assert.equal(afterRules.progress.length, 61, '未改的长列表进度原样保留');
+
+  const trimPayload = contract.input.parse({
+    action: 'memory_save',
+    id: longExpert.id,
+    progress: ['2026-11-08 精简后只留一条'],
+    expectedHash: afterRules.hash,
+    baseRulesHash: afterRules.rulesHash,
+    baseProgressHash: afterRules.progressHash,
+  });
+  await memory.save(longExpert, trimPayload);
+  const trimmed = await memory.read(longExpert);
+  assert.equal(trimmed.progress.length, 1, '61 条长列表应能正常删减至 1 条并保存');
+  assert.equal(trimmed.rules.length, 1);
+
+  // B8：先建好目录缓存，再原位改写某同名文件加上 expert 属性（不触发目录 mtime 变更），写入仍认出属主不误报 MEMORY_TAKEN。
+  const other = { id: 'custom-inplace', name: '原位改写专家' };
+  const filePath = memoryFileName(other);
+  await vault.write(filePath, '---\ntype: atomic\nstatus: seedling\ncreated: 2026-11-08\nupdated: 2026-11-08\naliases: []\n---\n\n# 原位改写专家\n', '');
+  assert.equal((await memory.read(other)).empty, true, '预热目录缓存');
+  const full = path.join(vault.root, ...filePath.split('/'));
+  const dirFull = path.dirname(full);
+  const dirStat = await fs.stat(dirFull);
+  await fs.writeFile(full, memoryNote(other, '2026-11-08'));
+  await fs.utimes(dirFull, dirStat.atime, dirStat.mtime);
+  const added = await memory.add(other, '规矩', '原位认主后正常写入');
+  assert.equal(added.path, filePath);
+});

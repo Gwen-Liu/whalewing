@@ -150,7 +150,7 @@ export function createView(kit) {
 
   /** 分隔宽度仅属于当前工作台；容器变窄时同时给目录与正文保留空间。 */
   return function AssistantDock({ workbench, SessionProvider, renderSlot }) {
-    const { api, t, notify, busy, run, operation, setError, button, row, help } = useFeature(React, workbench, 'assistant');
+    const { api, t, notify, busy, snapshot: shell, run, operation, setError, button, row, help } = useFeature(React, workbench, 'assistant');
     const [selectedPaths, setSelectedPaths] = useState([]);
     const [contextExplicit, setContextExplicit] = useState(false);
     const [noteState, setNoteState] = useState({ path: '', dirty: false });
@@ -158,16 +158,21 @@ export function createView(kit) {
     const registry = useSyncExternalStore(api.subscribeExperts, api.experts, api.experts);
     const roleCards = registry.experts;
     // 工作区先留给内容；仅在员工主动唤起后展开，不触发会话准备。
-    const [assistantForm, setAssistantForm] = useState('bubble');
+    // 展开形态以工作台 state.layout 为单一真源，复用 useFeature 已订阅的 snapshot，避免重复订阅或在换代重建时合回气泡。
+    const assistantForm = shell?.layout === 'dock' || shell?.layout === 'float' ? shell.layout : 'bubble';
+    const applyForm = next => workbench.internal.layout(next);
     // 工作区窄到放不下停靠栏和页面时不停靠；用工作区实际宽度判断，读不到时退回按窗口宽度。
     const narrowRef = useRef(null);
     // 停靠栏至少 20rem，页面再留 26rem 才放得下；按根字号换算，跟着员工的缩放走。
     const dockLimit = () => 46 * (parseFloat(window.getComputedStyle?.(document.documentElement)?.fontSize) || 16);
     const isNarrow = () => {
       if (narrowRef.current !== null) return narrowRef.current;
-      // 还没量过（刚挂上）就当场量一次工作区，量不到才按窗口宽度猜。
+      // 还没量过（刚挂上）就当场量一次工作区，宽为 0（隐藏/未布局）时退回按窗口宽度判断。
       const workspace = floating.frame.current?.closest?.('.ww-workspace');
-      if (workspace && typeof window.ResizeObserver === 'function') return workspace.getBoundingClientRect().width < dockLimit();
+      if (workspace && typeof window.ResizeObserver === 'function') {
+        const width = workspace.getBoundingClientRect().width;
+        if (width > 0) return width < dockLimit();
+      }
       return Boolean(window.matchMedia?.('(max-width: 850px)')?.matches);
     };
     // 记住员工上次选的停靠或悬浮；从小圆球打开、或别处唤起小鲸时照这个来。
@@ -177,14 +182,15 @@ export function createView(kit) {
     const chooseForm = form => {
       lastOpenForm.current = form;
       try { window.localStorage.setItem(formKey, form); } catch { /* 存不下就只在这次打开里记住。 */ }
-      setAssistantForm(form);
+      applyForm(form);
     };
     // 已经打开就不动停靠或悬浮；收着时按上次的样子打开，窄屏没地方停靠就悬浮。
-    const showAssistant = () => setAssistantForm(form => form !== 'bubble' ? form : lastOpenForm.current === 'dock' && !isNarrow() ? 'dock' : 'float');
+    const showAssistant = () => {
+      if (workbench.internal.snapshot().layout !== 'bubble') return;
+      applyForm(lastOpenForm.current === 'dock' && !isNarrow() ? 'dock' : 'float');
+    };
     // 进鲸翼、进哪一页小鲸都不自己打开，只留气泡，员工想用再点开（2026-11-10 用户定，取代 11-08 进专家团队页自动停靠）。
-    const collapseByUser = () => setAssistantForm('bubble');
-    // 专家团队页左栏已经写了谁在干什么，那一页上不再列“派出去的事”。
-    const shell = useSyncExternalStore(workbench.internal.subscribe ?? noSubscribe, workbench.internal.snapshot ?? noSnapshot, workbench.internal.snapshot ?? noSnapshot);
+    const collapseByUser = () => applyForm('bubble');
     const floating = useFloatingAssistant(assistantForm);
     const bubble = useDraggableBubble();
     const [assistantId, setAssistantId] = useState('');
@@ -194,11 +200,16 @@ export function createView(kit) {
     const [previewRetry, setPreviewRetry] = useState(0);
     useEffect(() => {
       // 窄了先让出页面：停靠的收回小圆球；显式打开的悬浮窗与同一个原生会话不重建。
-      const collapse = narrow => { if (narrow) setAssistantForm(value => value === 'dock' ? 'bubble' : value); };
+      const collapse = narrow => { if (narrow && workbench.internal.snapshot().layout === 'dock') applyForm('bubble'); };
       const workspace = floating.frame.current?.closest?.('.ww-workspace');
       const Observer = window.ResizeObserver;
       if (workspace && typeof Observer === 'function') {
-        const check = () => { narrowRef.current = workspace.getBoundingClientRect().width < dockLimit(); collapse(narrowRef.current); };
+        const check = () => {
+          const width = workspace.getBoundingClientRect().width;
+          if (width <= 0) return;
+          narrowRef.current = width < dockLimit();
+          collapse(narrowRef.current);
+        };
         // 拉窗口时 DSH 自己的左栏会跟着收起或展开，中间有一瞬工作区特别窄；等宽度停下来再判断，免得停靠的被误收。
         let timer = null;
         const settle = () => { clearTimeout(timer); timer = setTimeout(check, 300); };
@@ -227,7 +238,6 @@ export function createView(kit) {
     const presented = useSyncExternalStore(presentation.subscribe, presentation.snapshot, presentation.snapshot);
     useEffect(() => visibleAssistant ? presentation.claim('dock', visibleAssistant, 100) : undefined, [visibleAssistant, previewRetry]);
     useEffect(() => { setPreviewError(presented.error); }, [presented.error]);
-    useLayoutEffect(() => workbench.internal.layout(assistantForm), [assistantForm]);
     const activePaths = contextExplicit ? selectedPaths : note ? [note.path] : [];
     // “新对话”：换成一段新的小鲸对话；原来的会话引用由上面的清理释放。
     const newConversation = () => run(async () => {

@@ -3,6 +3,7 @@ import fs from 'node:fs/promises';
 import { randomUUID } from 'node:crypto';
 import { withFileLock, writeFileAtomic } from '@deepseek-ai/dsh-atomic-write';
 import { appendEntry, touch } from '../../experts/memory.js';
+import { beijingDate } from '../../../src/beijing-date.js';
 import { newsMeLimit, readingLimits } from '../contract.js';
 
 /**
@@ -21,7 +22,7 @@ export const readingError = (code, message) => Object.assign(new Error(message),
 
 const dayMs = 86400000;
 /** 北京时间的日期；知识库规则写明日期按北京时间，和电脑设的时区无关。 */
-export const beijingDay = ms => new Date(ms + 8 * 3600000).toISOString().slice(0, 10);
+export const beijingDay = beijingDate;
 export const addDays = (date, count) => new Date(Date.parse(`${date}T00:00:00Z`) + count * dayMs).toISOString().slice(0, 10);
 const empty = () => ({ version: 1, settings: { ...readingDefaults }, highlights: [], captures: [] });
 const normalize = content => content.replace(/^﻿/, '').replace(/\r\n/g, '\n');
@@ -200,7 +201,10 @@ export class Reading {
 
   async restore({ highlight }, signal) {
     return this.change(signal, state => {
-      if (!state.highlights.some(item => item.id === highlight.id)) state.highlights.push(highlight);
+      if (!state.highlights.some(item => item.id === highlight.id)) {
+        if (state.highlights.length >= readingLimits.highlights) throw readingError('READING_FULL', `划线已经有 ${readingLimits.highlights} 条了，请先取消一些不要的`);
+        state.highlights.push(highlight);
+      }
       state.highlights.sort((a, b) => a.at.localeCompare(b.at));
       return { highlight };
     });
@@ -248,9 +252,17 @@ export class Reading {
    */
   async me(signal) {
     let settings;
-    try { settings = (await this.read(signal)).settings; } catch { return null; }
+    try { settings = (await this.read(signal)).settings; }
+    catch (error) {
+      if (signal?.aborted) throw error;
+      if (error?.code === 'READING_STORAGE') globalThis.console?.warn?.(`[鲸翼] 阅读记录损坏，本次按未开启个性化处理：${error.message}`);
+      return null;
+    }
     if (!settings.personal) return null;
-    const peek = async relative => { try { return await this.knowledge.peek(relative, signal); } catch { return null; } };
+    const peek = async relative => {
+      try { return await this.knowledge.peek(relative, signal); }
+      catch (error) { if (signal?.aborted) throw error; return null; }
+    };
     const note = await peek(aboutMePath);
     const about = note ? clip(aboutText(note.content), newsMeLimit) : '';
     if (!about) return null;
@@ -268,5 +280,8 @@ export class Reading {
   }
 
   /** 每日资讯要不要出上周回顾。 */
-  async weekly(signal) { try { return (await this.read(signal)).settings.weekly; } catch { return false; } }
+  async weekly(signal) {
+    try { return (await this.read(signal)).settings.weekly; }
+    catch (error) { if (signal?.aborted) throw error; return false; }
+  }
 }

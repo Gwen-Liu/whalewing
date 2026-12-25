@@ -38,15 +38,20 @@ export default class Skills extends Service {
     ctx.inject(['tools', 'sandboxPolicy'], scope => registerTool(scope));
     this.host.commands.handle('skill', (input, caller) => this.host.execute(input, caller));
     // MCP（0.2.2-rc.3.2 起）：存在 DSH 自己的配置里，由 DSH 的 MCP 管理器连；鲸翼只记显示名称和插件包带的定义。
-    // 要 DSH 的 MCP 管理器、设置服务和存储服务都在才开；插件包带的登记随这个作用域一起撤回。
-    this.mcpReady = new Promise(resolve => { this.resolveMcp = resolve; });
+    // 要 DSH 的 MCP 管理器、设置服务和存储服务都在才开；插件包带的登记随这个作用域一起撤回，作用域重载时重建等待凭证。
+    this.resetMcpReady();
     ctx.inject(['storageDomain', 'mcpManager', 'settings'], async scope => {
       const directory = await this.host.profileDirectory();
       const metaStore = await scope.storageDomain.open(metaDomain(directory));
-      const legacyStore = await scope.storageDomain.open(legacyDomain);
+      let legacyStore;
+      try { legacyStore = await scope.storageDomain.open(legacyDomain); }
+      catch (error) { metaStore.close(); throw error; }
       // 插件包带的 MCP 只在包开着时登记：先读一遍装了哪些包。
       const mcp = new McpServers(scope, { meta: metaStore.table('meta'), notes: metaStore.table('notes'), legacy: legacyStore.table('servers'), packEnabled: name => Boolean(this.packs.get(name)?.enabled) });
-      scope.effect(() => () => { mcp.close(); metaStore.close(); legacyStore.close(); if (this.mcp === mcp) this.mcp = undefined; }, '鲸翼 MCP');
+      scope.effect(() => () => {
+        mcp.close(); metaStore.close(); legacyStore.close();
+        if (this.mcp === mcp) { this.mcp = undefined; this.resetMcpReady(); }
+      }, '鲸翼 MCP');
       await this.packs.load().catch(() => {});
       // 旧版自己存的 MCP 搬进 DSH 配置（只第一次有东西可搬）；搬不了的留着，下次启动再试。
       await mcp.migrate().catch(error => scope.logger?.warn?.(`鲸翼 MCP 搬家没完成：${error.message}`));
@@ -84,27 +89,33 @@ export default class Skills extends Service {
       } finally { this.pending.delete(operation); }
     } catch (error) { throw new RemoteError(error.code || error.name || 'ERROR', error.message, {}); }
   }
+  resetMcpReady() {
+    this.mcpReady = new Promise(resolve => { this.resolveMcp = resolve; });
+  }
   async manageMcp(raw, signal) {
     try {
       const input = contract.mcpInput.parse(raw);
       signal = AbortSignal.any([this.closing.signal, AbortSignal.timeout(this.host.vault.limits.operationMs), ...(signal ? [signal] : [])]);
-      const mcp = await this.mcpService();
-      if (input.action === 'save' || input.action === 'probe') {
-        const server = input.server;
-        // 新加的英文名照鲸翼的规则；DSH 配置文件里手写的（可能有大写、下划线）改的时候不拦。
-        if (input.action === 'save' && input.expectedRevision === null && !serverNamePattern.test(server.name)) fail('MCP_NAME', '英文名只能用小写字母、数字和单个短横线，最长 32 个字符');
-        if (server.transport === 'stdio' && !server.command?.trim()) fail('MCP_INPUT', '本机程序要填命令，比如 npx');
-        if (server.transport === 'streamable-http' && !server.urlSecret && !/^https?:\/\//.test(server.url ?? '')) fail('MCP_INPUT', '远程服务要填 http:// 或 https:// 开头的地址');
-      }
-      const result = input.action === 'list' ? await mcp.list()
-        : input.action === 'save' ? await mcp.save(input)
-        : input.action === 'toggle' ? await mcp.setEnabled(input.name, input.enabled, input.expectedRevision)
-        : input.action === 'reconnect' ? await mcp.reconnect(input.name)
-        : input.action === 'secret' ? await mcp.setSecret(input.name, input.field, input.value)
-        : input.action === 'probe' ? await mcp.probe(input.server, signal)
-        : input.action === 'dismiss' ? await mcp.dismissNotice()
-        : await mcp.remove(input.name, input.expectedRevision);
-      return contract.mcpResult.parse(result);
+      const operation = (async () => {
+        const mcp = await this.mcpService();
+        if (input.action === 'save' || input.action === 'probe') {
+          const server = input.server;
+          // 新加的英文名照鲸翼的规则；DSH 配置文件里手写的（可能有大写、下划线）改的时候不拦。
+          if (input.action === 'save' && input.expectedRevision === null && !serverNamePattern.test(server.name)) fail('MCP_NAME', '英文名只能用小写字母、数字和单个短横线，最长 32 个字符');
+          if (server.transport === 'stdio' && !server.command?.trim()) fail('MCP_INPUT', '本机程序要填命令，比如 npx');
+          if (server.transport === 'streamable-http' && !server.urlSecret && !/^https?:\/\//.test(server.url ?? '')) fail('MCP_INPUT', '远程服务要填 http:// 或 https:// 开头的地址');
+        }
+        return input.action === 'list' ? await mcp.list()
+          : input.action === 'save' ? await mcp.save(input)
+          : input.action === 'toggle' ? await mcp.setEnabled(input.name, input.enabled, input.expectedRevision)
+          : input.action === 'reconnect' ? await mcp.reconnect(input.name)
+          : input.action === 'secret' ? await mcp.setSecret(input.name, input.field, input.value)
+          : input.action === 'probe' ? await mcp.probe(input.server, signal)
+          : input.action === 'dismiss' ? await mcp.dismissNotice()
+          : await mcp.remove(input.name, input.expectedRevision);
+      })();
+      this.pending.add(operation);
+      try { return contract.mcpResult.parse(await operation); } finally { this.pending.delete(operation); }
     } catch (error) { throw new RemoteError(error.code || error.name || 'ERROR', error.message, {}); }
   }
 
@@ -169,7 +180,9 @@ export default class Skills extends Service {
       (await this.mcpService().catch(() => null))?.setPack(input.name, input.enabled);
       return { pack: packView(record) };
     }
-    const mcp = await this.mcpService().catch(() => null);
+    await packs.load(signal);
+    const hasMcp = Boolean(packs.get(input.name)?.mcp?.length);
+    const mcp = hasMcp ? await this.mcpService() : await this.mcpService().catch(() => null);
     const removed = mcp ? await mcp.removePack(input.name) : [];
     await packs.remove(input.name, signal);
     return { removed: input.name, mcp: removed };
@@ -224,13 +237,22 @@ export default class Skills extends Service {
       enabled: old ? Boolean(old.enabled) : true, installedAt: old?.installedAt ?? new Date().toISOString(), ...(old ? { updatedAt: new Date().toISOString() } : {}),
       hash: pack.hash, skills: pack.skills, mcp: keptMcp, skippedMcp, skipped: pack.skipped, issues: pack.issues,
     };
+    let removedMcp = [];
     if (old) {
-      // 换文件前先停掉这个包的 MCP（本机程序可能正用着包里的文件），换完按包开没开再登记回去。
+      // 换文件前先停掉这个包的 MCP（本机程序可能正用着包里的文件），换完先撤掉新版已删的 MCP 再恢复启用，避免拉起废弃进程；
+      // 若更新失败且回滚未完成（RECOVERY_PACK），不再把残损包的 MCP 登记回去。
       mcp?.setPack(pack.name, false);
-      try { await this.packs.replace(pack, record, signal); }
-      finally { mcp?.setPack(pack.name, Boolean(old.enabled)); }
+      let recoveryFailed = false;
+      try {
+        await this.packs.replace(pack, record, signal);
+        removedMcp = droppedMcp.length && mcp ? await mcp.removePack(pack.name, droppedMcp.map(item => item.server)) : [];
+      } catch (error) {
+        recoveryFailed = error?.code === 'RECOVERY_PACK';
+        throw error;
+      } finally {
+        if (!recoveryFailed) mcp?.setPack(pack.name, Boolean(old.enabled));
+      }
     } else await this.packs.install(pack, record, signal);
-    const removedMcp = droppedMcp.length && mcp ? await mcp.removePack(pack.name, droppedMcp.map(item => item.server)) : [];
     const done = [], failed = [];
     for (const { plan, server } of chosen) {
       try { await mcp.save({ server, expectedRevision: null }, { pack: pack.name }); done.push({ key: plan.key, server: server.name }); }

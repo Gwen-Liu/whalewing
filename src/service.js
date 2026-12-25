@@ -7,6 +7,7 @@ import { assistantNames } from './assistant-name.js';
 import { SkillLibrary } from './skills.js';
 import { ProfileSources } from './profile-sources.js';
 import { isExactProjection } from './session-projection.js';
+import { deliveredPrompts, isScheduledDelivery, latestInput } from './schedule-notice.js';
 import { beijingDate, dayStart, pendingDays, readableWindows } from '../features/automation/extension-tasks.js';
 
 // 状态里的版本跟随插件包，发版只改 package.json 一处。
@@ -250,6 +251,15 @@ export class WhalewingCore {
     if (!progress.registered) fail('EXTENSION_TASK_CLOSED', '登记这个任务的扩展没有打开，不读会话');
     if (!progress.readSessions) fail('TASK_SESSIONS', '登记这个任务的扩展没有允许它读会话');
     if (!progress.record) fail('TASK_NOT_FOUND', '这个任务的记录不在了，请让扩展重新登记');
+    if (progress.record.sessionId !== id) fail('TASK_SESSIONS', '这个会话不是该扩展任务的专属会话，不读会话');
+    // 扩展任务到点送达同样核对指令原文，防止其他会话通过 schedule_edit/schedule_create 篡改指令后免审批读会话。
+    const input = caller.agent?.session ? latestInput(caller.agent.session) : null;
+    if (isScheduledDelivery(input)) {
+      const prompts = deliveredPrompts(input);
+      if (!prompts || !progress.expectedPrompt || !prompts.every(text => text === progress.expectedPrompt)) {
+        fail('ROUTINE_PROMPT', '这次到点送来的指令和扩展登记的指令不一致，可能在别处被改过：这一次不读会话，也不标记完成。');
+      }
+    }
     return { owner, self: id, record: progress.record };
   }
 
@@ -408,7 +418,9 @@ export class WhalewingCore {
       if (current?.throughSeq !== source?.throughSeq) fail('COVERAGE_CONFLICT', '读取期间覆盖已推进，请从当前成功覆盖位置重新读取');
       const afterSeq = source?.throughSeq ?? snapshot.inheritedEventCount - 1;
       if (args.afterSeq !== undefined && args.afterSeq !== afterSeq) fail('COVERAGE_CONFLICT', '请从当前成功覆盖位置读取，不跳过尚未完成的页面');
-      const reader = `${caller.agent.session.id}/${id}`;
+      const actorId = caller.agent?.session?.id;
+      if (!actorId) fail('SESSION', '缺少有效会话身份，不能读取来源');
+      const reader = `${actorId}/${id}`;
       if (!this.sourceCutoffs.has(reader)) {
         if (this.sourceCutoffs.size >= this.vault.limits.maxSources * 4) this.sourceCutoffs.delete(this.sourceCutoffs.keys().next().value);
         this.sourceCutoffs.set(reader, snapshot.events.at(-1)?.seq ?? afterSeq);
@@ -434,7 +446,7 @@ export class WhalewingCore {
         if (scanned.length) {
           const key = randomUUID();
           if (this.receipts.size >= this.vault.limits.maxSources * 4) this.receipts.delete(this.receipts.keys().next().value);
-          this.receipts.set(key, { sessionId: id, actor: caller.agent.session.id, afterSeq, throughSeq, cutoff, eventCount: events.length, hash: digest(JSON.stringify(scanned)), created: Date.now(), profile: Boolean(profile), initialSeq: snapshot.inheritedEventCount - 1 });
+          this.receipts.set(key, { sessionId: id, actor: actorId, afterSeq, throughSeq, cutoff, eventCount: events.length, hash: digest(JSON.stringify(scanned)), created: Date.now(), profile: Boolean(profile), initialSeq: snapshot.inheritedEventCount - 1 });
           result.receipt = key;
         } else this.sourceCutoffs.delete(reader);
         return result;
@@ -448,8 +460,10 @@ export class WhalewingCore {
   }
 
   async complete(args, caller) {
+    const actorId = caller.agent?.session?.id;
+    if (!actorId) fail('SESSION', '缺少有效会话身份，不能提交覆盖');
     const receipt = this.receipts.get(args.receipt);
-    if (!receipt || receipt.actor !== caller.agent.session.id || Date.now() - receipt.created > 1800000) fail('RECEIPT', '来源读取凭据已失效；重新读取当前页面后核对已有产出');
+    if (!receipt || receipt.actor !== actorId || Date.now() - receipt.created > 1800000) fail('RECEIPT', '来源读取凭据已失效；重新读取当前页面后核对已有产出');
     if (!Array.isArray(args.outputs) || args.outputs.length < (receipt.eventCount ? 1 : 0) || args.outputs.length > 20 || typeof args.summary !== 'string' || args.summary.trim().length < 8) fail('COVERAGE_OUTPUT', '提供已回读笔记的 path/hash 与实际检查 summary；仅全为省略事件的页面允许空outputs');
     const snapshot = await this.observation(receipt.sessionId, caller.signal);
     if (receipt.profile) await this.profileSources.source(receipt.sessionId, caller);

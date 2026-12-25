@@ -9,8 +9,9 @@ import { launchBrowser, withPage, openWhaleWing, openTab, textOf, toast, drawer,
 import { bundledRoot, bundledSkills, skillsRoot, builtinFile, userSkillFile, skillText, seeded, seedSkills, userSkills, sessionIds, normalized } from '../support/skills-fixture.mjs';
 import { skillTitle, skillTitles } from '../../src/skill-titles.js';
 
-// 需求§技能：随包技能共 94 项（2026-11-12 办公工坊改版加了 whalewing-toolbox，2026-11-13 需求对齐）。
-const shippedCount = 94;
+// 需求§技能：2026-12-23 精简后随包技能共 42 项（18 项自写 + 24 项精选社区开源），独立对照静态清单与目录扫描结果。
+const shippedCount = 42;
+const expectedBundledNames = Object.keys(skillTitles).sort();
 
 let dsh, browser;
 before(async () => { dsh = await startDsh({ seed: ({ home }) => seedSkills(home) }); browser = await launchBrowser(); });
@@ -109,11 +110,12 @@ async function selectSkill(page, name, kind) {
   await detail(page).locator('header h2', { hasText: shownName(name) }).waitFor();
 }
 
-// SKL-01 需求§技能中心（页签和页标题叫“技能中心”；顶上一行分段、搜索、筛选、排序、添加；“我的”按个人、内置分组；点一行右侧抽屉看全文；随包 94 项）
-test('页面叫“技能中心”，顶上一行分段、搜索、筛选、添加，随包系统技能 94 项，按个人、内置分组，点开右侧抽屉看全文', async t => {
+// SKL-01 需求§技能中心（页签和页标题叫“技能中心”；顶上一行分段、搜索、筛选、排序、添加；“我的”按个人、内置分组；点一行右侧抽屉看全文；随包 42 项）
+test('页面叫“技能中心”，顶上一行分段、搜索、筛选、添加，随包系统技能 42 项，按个人、内置分组，点开右侧抽屉看全文', async t => {
   await withPage(browser, t, async ({ page, errors, external }) => {
     const total = await openSkills(page);
-    assert.equal(bundledSkills.length, shippedCount, '插件随包 94 项系统技能');
+    assert.equal(bundledSkills.length, shippedCount, '插件随包 42 项系统技能');
+    assert.deepEqual(bundledSkills, expectedBundledNames, '随包技能集合应与独立静态显示名清单一致');
     assert.match(await textOf(page.locator('.ww-workbench-header button[data-tab][aria-pressed=true]')), /技能中心/);
     assert.equal(await textOf(library(page).locator('.ww-pagehead h2')), '技能中心');
     const mine = userSkills(dsh.home).length;
@@ -395,35 +397,38 @@ test('编辑系统技能生成个人修改，恢复系统原件后正文回到�
 
 // SKL-08 需求§界面通用约定（重置用居中确认框，右下角“取消 + 确认”）
 test('反例：恢复系统原件时点“取消”，个人修改还在', async t => {
-  await withPage(browser, t, async ({ page, errors }) => {
-    const name = 'whalewing-clarify', mark = '<!-- 鲸翼测试-SKL08 -->';
-    await openSkills(page);
-    await selectSkill(page, name, '内置');
-    await detail(page).getByRole('button', { name: '编辑技能' }).click();
-    const editor = drawer(page, '编辑技能');
-    const original = await editor.locator('textarea').inputValue();
-    await editor.locator('textarea').fill(`${original.trimEnd()}\n\n${mark}\n`);
-    await primary(editor).click();
-    await editor.waitFor({ state: 'detached' });
-    await toast(page, '已保存', 'success').waitFor();
-    const saved = fs.readFileSync(userSkillFile(dsh.home, name), 'utf8');
-    await detail(page).getByRole('button', { name: '恢复系统原件' }).click();
-    const confirm = modal(page, '恢复系统原件');
-    await confirm.waitFor();
-    await dialogButton(confirm, '取消').click();
-    await confirm.waitFor({ state: 'detached' });
-    assert.equal(fs.readFileSync(userSkillFile(dsh.home, name), 'utf8'), saved, '个人修改原样还在');
-    assert.ok((await detail(page).locator('pre').innerText()).includes(mark), '右侧仍是改过的正文');
-    assert.equal(await row(page, name, '内置 · 改过').count(), 1);
-    assert.equal(await toast(page, '已恢复系统原件').count(), 0);
-    // 收尾：真的恢复原件，不影响后面的用例。
-    await detail(page).getByRole('button', { name: '恢复系统原件' }).click();
-    await confirm.waitFor();
-    await dialogButton(confirm, '恢复系统原件').click();
-    await toast(page, '已恢复系统原件', 'success').waitFor();
-    assert.equal(fs.existsSync(path.join(skillsRoot(dsh.home), name)), false);
-    assert.deepEqual(errors, []);
-  });
+  const name = 'whalewing-clarify', mark = '<!-- 鲸翼测试-SKL08 -->';
+  try {
+    await withPage(browser, t, async ({ page, errors }) => {
+      await openSkills(page);
+      await selectSkill(page, name, '内置');
+      await detail(page).getByRole('button', { name: '编辑技能' }).click();
+      const editor = drawer(page, '编辑技能');
+      const original = await editor.locator('textarea').inputValue();
+      await editor.locator('textarea').fill(`${original.trimEnd()}\n\n${mark}\n`);
+      await primary(editor).click();
+      await editor.waitFor({ state: 'detached' });
+      await toast(page, '已保存', 'success').waitFor();
+      await row(page, name, '内置 · 改过').waitFor();
+      const saved = fs.readFileSync(userSkillFile(dsh.home, name), 'utf8');
+      await detail(page).getByRole('button', { name: '恢复系统原件' }).click();
+      const confirm = modal(page, '恢复系统原件');
+      await confirm.waitFor();
+      await dialogButton(confirm, '取消').click();
+      await confirm.waitFor({ state: 'detached' });
+      assert.equal(fs.readFileSync(userSkillFile(dsh.home, name), 'utf8'), saved, '个人修改原样还在');
+      assert.ok((await detail(page).locator('pre').innerText()).includes(mark), '右侧仍是改过的正文');
+      assert.equal(await row(page, name, '内置 · 改过').count(), 1);
+      assert.equal(await toast(page, '已恢复系统原件').count(), 0);
+      // 收尾：真的恢复原件，不影响后面的用例。
+      await detail(page).getByRole('button', { name: '恢复系统原件' }).click();
+      await confirm.waitFor();
+      await dialogButton(confirm, '恢复系统原件').click();
+      await toast(page, '已恢复系统原件', 'success').waitFor();
+      assert.equal(fs.existsSync(path.join(skillsRoot(dsh.home), name)), false);
+      assert.deepEqual(errors, []);
+    });
+  } finally { removeTree(path.join(skillsRoot(dsh.home), name)); }
 });
 
 // SKL-09 需求§技能中心（员工可以删除自己的技能）；需求§界面通用约定（删除居中确认、确认按钮红色、成功右上角提示）

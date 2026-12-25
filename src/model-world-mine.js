@@ -82,9 +82,18 @@ export function usageCost(model, usage) {
 export const dayOf = time => new Date(time + 8 * 3600e3).toISOString().slice(0, 10);
 export const dayShift = (day, offset) => new Date(Date.parse(`${day}T00:00:00Z`) + offset * 864e5).toISOString().slice(0, 10);
 
-/** 账本：days[日期][渠道][型号] = 用量。 */
+const reservedKeys = new Set(['__proto__', 'constructor', 'prototype']);
+const safeBucket = (obj, key, init) => {
+  const safe = reservedKeys.has(key) ? `_${key}` : key;
+  if (!Object.hasOwn(obj, safe)) obj[safe] = init();
+  return obj[safe];
+};
+
+/** 账本：days[日期][渠道][型号] = 用量（防 __proto__/constructor/prototype 污染原型链）。 */
 export function foldUsage(ledger, day, provider, model, usage) {
-  const cell = ((ledger.days[day] ??= {})[provider] ??= {})[model] ??= emptyUsage();
+  const dayMap = safeBucket(ledger.days, day, () => Object.create(null));
+  const providerMap = safeBucket(dayMap, provider, () => Object.create(null));
+  const cell = safeBucket(providerMap, model, emptyUsage);
   addUsage(cell, usage);
   return ledger;
 }

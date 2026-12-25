@@ -338,27 +338,27 @@ export function createGraphCanvas(React) {
           if (layer) context.drawImage(layer, 0, 0, width, height);
           else { context.beginPath(); context.lineWidth = lineWidth(); context.strokeStyle = palette.edge; for (const [a, b] of edges) { context.moveTo(sx[a], sy[a]); context.lineTo(sx[b], sy[b]); } context.stroke(); }
           context.globalAlpha = 1;
-          // 箭头：按引用方向在被引用的那头画一个小三角（图谱设置“样子”里打开）。
-          if (display.arrows && directed.length <= 12000) {
-            context.globalAlpha = Math.min(1, edgeAlpha * 2.5); context.fillStyle = palette.edge;
-            const w = 2 + 2 * display.lineSize;
-            for (const [a, b] of directed) {
-              const dx = sx[b] - sx[a], dy = sy[b] - sy[a], d = Math.hypot(dx, dy);
-              if (d < sizes[b] + w * 3) continue;
-              const ux = dx / d, uy = dy / d, tipX = sx[b] - ux * (sizes[b] + 1), tipY = sy[b] - uy * (sizes[b] + 1);
-              context.beginPath(); context.moveTo(tipX, tipY);
-              context.lineTo(tipX - ux * w * 1.8 - uy * w * 0.8, tipY - uy * w * 1.8 + ux * w * 0.8);
-              context.lineTo(tipX - ux * w * 1.8 + uy * w * 0.8, tipY - uy * w * 1.8 - ux * w * 0.8);
-              context.closePath(); context.fill();
-            }
-            context.globalAlpha = 1;
-          }
         }
         if (cache) {
           const ratio = camera.k / cache.camera.k;
           // 镜头交互暂时投影视口缓存；停止后按新镜头分批重绘当前像素。
           context.globalAlpha = edgeAlpha;
           context.drawImage(cache.layer, camera.x - cache.camera.x * ratio, camera.y - cache.camera.y * ratio, cache.width * ratio, cache.height * ratio);
+          context.globalAlpha = 1;
+        }
+        // 箭头：按引用方向在被引用的那头画一个小三角（图谱设置“样子”里打开）；覆盖 4097–12000 条边的缓存态，使拖动与静置一致。
+        if (!born && !running && display.arrows && directed.length <= 12000) {
+          context.globalAlpha = Math.min(1, edgeAlpha * 2.5); context.fillStyle = palette.edge;
+          const w = 2 + 2 * display.lineSize;
+          for (const [a, b] of directed) {
+            const dx = sx[b] - sx[a], dy = sy[b] - sy[a], d = Math.hypot(dx, dy);
+            if (d < sizes[b] + w * 3) continue;
+            const ux = dx / d, uy = dy / d, tipX = sx[b] - ux * (sizes[b] + 1), tipY = sy[b] - uy * (sizes[b] + 1);
+            context.beginPath(); context.moveTo(tipX, tipY);
+            context.lineTo(tipX - ux * w * 1.8 - uy * w * 0.8, tipY - uy * w * 1.8 + ux * w * 0.8);
+            context.lineTo(tipX - ux * w * 1.8 + uy * w * 0.8, tipY - uy * w * 1.8 - ux * w * 0.8);
+            context.closePath(); context.fill();
+          }
           context.globalAlpha = 1;
         }
         // 聚焦与拖动复用同一无向邻居投影，不另解释方向或重复引用。

@@ -21,7 +21,7 @@ test('三种格式完整解码和规范化；越界、格式伪造与截断拒�
   }
   const png = await picture(10, 10); await assert.rejects(validateAvatar(png.replace('image/png', 'image/jpeg')), /格式不匹配/);
   await assert.rejects(validateAvatar('data:image/jpeg;base64,/9j/2Q=='), /图像检查/);
-  assert.throws(() => parseAvatarData('data:image/svg+xml;base64,PHN2Zz4='));
+  assert.throws(() => parseAvatarData('data:image/svg+xml;base64,PHN2Zz4='), { code: 'AVATAR', message: /PNG、JPEG 或 WebP/ });
   assert.throws(() => parseAvatarData('data:image/png;base64,AB=='), /规范图像/);
 });
 
@@ -37,7 +37,7 @@ test('专家历史大头像原字节保留，改名可保存，新增或替换�
   const saved = await store.save({ id, expectedRevision: 1, expert: fields }); assert.equal(saved.expert.avatar, legacy); assert.equal(saved.expert.name, '新名字');
   await assert.rejects(store.save({ id, expectedRevision: 2, expert: { ...fields, avatar: await picture(300, 2) } }), /小于 300/);
   assert.equal(store.get(id).avatar, legacy); assert.equal(store.get(id).revision, 2);
-  await assert.rejects(store.save({ expectedRevision: 0, expert: fields }));
+  await assert.rejects(store.save({ expectedRevision: 0, expert: fields }), { code: 'AVATAR', message: /图像检查|小于 300/ });
   const cleared = await store.save({ id, expectedRevision: 2, expert: { ...fields, avatar: null } }); assert.equal(cleared.expert.avatar, null);
 });
 

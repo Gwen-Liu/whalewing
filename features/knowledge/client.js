@@ -183,18 +183,19 @@ export function createView(kit) {
     const dock = dockOf(directorySplit.total);
     const leftShown = dock.left ? leftOpen : leftOverlay;
     const sideShown = dock.right ? rightOpen : rightOverlay;
-    const [status, setStatus] = useState(null);
-    const [conflict, setConflict] = useState(false);
-    const [readbackPath, setReadbackPath] = useState('');
+    const savedDraft = workbench.internal.drafts?.get('knowledge') ?? null;
+    const [status, setStatus] = useState(() => savedDraft?.status ?? null);
+    const [conflict, setConflict] = useState(() => Boolean(savedDraft?.conflict));
+    const [readbackPath, setReadbackPath] = useState(() => savedDraft?.readbackPath ?? '');
     const [query, setQuery] = useState('');
     const [notes, setNotes] = useState([]);
     const [truncated, setTruncated] = useState(false);
-    const [note, setNote] = useState(null);
-    const [path, setPath] = useState('');
-    const [content, setContent] = useState('');
+    const [note, setNote] = useState(() => savedDraft?.note ?? null);
+    const [path, setPath] = useState(() => savedDraft?.path ?? '');
+    const [content, setContent] = useState(() => savedDraft?.content ?? '');
     const [restorePath, setRestorePath] = useState('');
     const [validation, setValidation] = useState(null);
-    const [editing, setEditing] = useState(false);
+    const [editing, setEditing] = useState(() => Boolean(savedDraft?.editing));
     const [location, setLocation] = useState(0);
     const [linkIssue, setLinkIssue] = useState(null);
     const [graph, setGraph] = useState(null);
@@ -202,9 +203,9 @@ export function createView(kit) {
     const graphRequest = useRef(null);
     const graphLoadingLabel = useRef((done, total) => t('graphPreparing', { done, total }));
     // 页签：一开始只有关系图谱；每个页签自己的前进后退见 placeNote。recentPath 是最近看过的那篇，图上把它标出来。
-    const [tabState, setTabState] = useState(() => ({ list: [{ id: 1, kind: 'graph', back: [], fwd: [] }], active: 1, seq: 1 }));
+    const [tabState, setTabState] = useState(() => savedDraft?.tabState ?? { list: [{ id: 1, kind: 'graph', back: [], fwd: [] }], active: 1, seq: 1 });
     const activeTab = tabState.list.find(tab => tab.id === tabState.active) || tabState.list[0];
-    const [recentPath, setRecentPath] = useState('');
+    const [recentPath, setRecentPath] = useState(() => savedDraft?.recentPath ?? '');
     const [leftTab, setLeftTab] = useState('files');
     const [treeEpoch, setTreeEpoch] = useState(0);
     const [switcher, setSwitcher] = useState(false);
@@ -234,19 +235,23 @@ export function createView(kit) {
     const outline = note ? outlineOf(note.view) : [];
     const dirty = content !== (note?.content || '');
     const blocked = dirty || conflict || Boolean(readbackPath);
+    // 连接重置换代重建组件时，把编辑中或有未保存草稿的状态同步留在工作台换代缓存里，离开或关闭知识页时由工作台清空。
+    const draftStore = workbench.internal.drafts;
+    useEffect(() => {
+      if (!draftStore) return;
+      if (blocked || editing || note || tabState.list.length > 1 || activeTab.kind !== 'graph') {
+        draftStore.set('knowledge', { status, note, path, content, editing, conflict, readbackPath, tabState, recentPath });
+      } else draftStore.delete('knowledge');
+    }, [draftStore, blocked, editing, status, note, path, content, conflict, readbackPath, tabState, recentPath, activeTab.kind]);
     const selectedPaths = workbench.internal.assistant()?.selectedPaths || [];
     const setSelectedPaths = value => workbench.assistant.setContext(typeof value === 'function' ? value(selectedPaths) : value);
-    const sessionId = '';
-    const localActions = ['status', 'initialize', 'search', 'read', 'document', 'write', 'remove', 'restore', 'validate', 'graph', 'spaces', 'submit', 'overview'];
-    const command = (action, extra = {}, id = sessionId) => !extra.domain && localActions.includes(action)
-      ? (note?.readOnly && note.path === extra.path && ['write', 'remove', 'restore'].includes(action)
-        ? Promise.reject(new Error(t('noteReadOnly')))
-        : api.knowledge({ action, ...extra }, operation.current?.controller.signal)).catch(reason => {
-        // 同名CONFLICT也来自专家和技能；只有知识正文写入持有编辑保护的归属。
-        if (['write', 'remove', 'restore'].includes(action)) reason.notePath = extra.path;
-        throw reason;
-      })
-      : api.request(id, { action, ...extra });
+    const command = (action, extra = {}) => (note?.readOnly && note.path === extra.path && ['write', 'remove', 'restore'].includes(action)
+      ? Promise.reject(new Error(t('noteReadOnly')))
+      : api.knowledge({ action, ...extra }, operation.current?.controller.signal)).catch(reason => {
+      // 同名CONFLICT也来自专家和技能；只有知识正文写入持有编辑保护的归属。
+      if (['write', 'remove', 'restore'].includes(action)) reason.notePath = extra.path;
+      throw reason;
+    });
     const refreshNotes = async () => command('search', { query });
     // 扩展的搜索出了问题只在右上角说明，个人结果照常显示。
     // 来源笔记的路径以“@功能id/”开头，来源名在结果顶层；个人笔记原样不动。
@@ -368,18 +373,17 @@ export function createView(kit) {
       return true;
     };
     // 刷新：重读状态；开着关系图谱页签时连图一起重读，否则把图记成旧的，切过去时再读。
-    const refreshTab = ({ entering = false } = {}) => {
-      if (entering && blocked) { warnDraft(); return; }
+    const refreshTab = ({ entering = false, remount = false } = {}) => {
+      if (entering && !remount && blocked) { warnDraft(); return; }
       const showingGraph = activeTab.kind === 'graph';
       return run(async () => {
-        if (entering) graphRequest.current = { query: '', offset: 0 };
-        const id = '';
-        const current = await command('status', {}, id);
+        if (entering && !remount) graphRequest.current = { query: '', offset: 0 };
+        const current = await command('status', {});
         let value, nextGraph, graphError;
         if (current.initialized) {
-          if (query.trim()) value = await command('search', { query }, id);
+          if (query.trim()) value = await command('search', { query });
           if (showingGraph && !blocked) {
-            try { nextGraph = await command('graph', graphRequest.current || { query: '', offset: 0 }, id); }
+            try { nextGraph = await command('graph', graphRequest.current || { query: '', offset: 0 }); }
             catch (reason) { graphError = reason.message; }
           }
         }

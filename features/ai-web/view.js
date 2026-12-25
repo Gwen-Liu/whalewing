@@ -1,7 +1,7 @@
 import { readAvatarFile } from '../../src/avatar-image.js';
 import { aiWebEntries, aiWebGroup, aiWebGuide, aiWebScenes } from './catalog.js';
 import { findAiWebEntries, openAiWebsite, composeAiAsk, askLimits } from './client-api.js';
-import { aiWebFaces } from '../../src/utilities/ai-web-faces.js';
+import { aiWebFaces } from './ai-web-faces.js';
 import { worldPersonas } from '../../src/model-world-persona.js';
 
 /** 组件可常驻挂载；隐藏时没有网络、登录或会话初始化动作。 */
@@ -29,7 +29,7 @@ export function createAiWebView(React, { useDiscard = ({ onClose }) => [onClose,
       const previous = globalThis.document?.activeElement;
       alive.current = true;
       try { dialog.current?.showModal(); } catch { setError('编辑窗口打开失败，请关闭后重试'); }
-      return () => { alive.current = false; uploadTask.current?.abort(); request.current?.abort(); dialog.current?.close(); previous?.focus(); };
+      return () => { alive.current = false; uploadTask.current?.abort(); request.current?.abort(); dialog.current?.close(); if (previous?.isConnected) previous.focus(); };
     }, []);
     const update = (key, value) => setDraft(current => ({ ...current, [key]: value }));
     // 打开时的样子；之后有改动，关闭前先确认放弃（删除确认不算编辑）。

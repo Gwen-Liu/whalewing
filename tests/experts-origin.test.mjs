@@ -9,7 +9,7 @@ import Storage from '@deepseek-ai/dsh-storage';
 import * as StorageJson from '@deepseek-ai/dsh-storage-json';
 import * as StorageDomain from '@deepseek-ai/dsh-storage-domain';
 import { defineDomain, domainTable } from '@deepseek-ai/dsh-storage-domain';
-import { ExpertStore, expertDomain, expertChangeDomain, validateAvatar } from '../features/experts/store.js';
+import { ExpertStore, expertDomain, expertChangeDomain, validateAvatar, fingerprint } from '../features/experts/store.js';
 import { expertContract } from '../features/experts/contract.js';
 import { roles, expertTemplates } from '../content/roles.js';
 import { loadExpertAvatars } from '../src/expert-avatars.js';
@@ -124,7 +124,7 @@ test('新版保存只记改过的字段；重启后不变，可以逐项或整�
   assert.deepEqual(store.status('manager'), { customized: [], baseUpdated: [] });
   await assert.rejects(store.restore({ id: 'custom-00000000-0000-4000-8000-000000000009', expectedRevision: 0, fields: ['prompt'] }), { code: 'EXPERT_INPUT' });
   contract.input.parse({ action: 'restore', id: 'manager', expectedRevision: 3, fields: ['prompt', 'skills'] });
-  assert.throws(() => contract.input.parse({ action: 'restore', id: 'manager', expectedRevision: 3, fields: [] }));
+  assert.throws(() => contract.input.parse({ action: 'restore', id: 'manager', expectedRevision: 3, fields: [] }), { name: 'ZodError', message: /fields|too_small/i });
 });
 
 test('回退：新版写出的专家记录按旧版声明逐条严格校验仍能打开，旧版看到员工最后保存的样子；再升级时旧版里的修改也保留', async t => {
@@ -185,4 +185,57 @@ test('只有插件自带的头像原样保存，其他图片照旧完整检查�
   const { default: sharp } = await import('sharp');
   const webp = await sharp({ create: { width: 2, height: 2, channels: 4, background: '#aabbcc' } }).webp().toBuffer();
   assert.match(await validateAvatar(`data:image/webp;base64,${webp.toString('base64')}`), /^data:image\/png;base64,/);
+});
+
+test('回归 B7/B13/R8：已删除退役内置专家恢复保留定制；合法 changes.removed 仅统计现存原版技能；仅剩主表升级不误判', async t => {
+  const s = await storage(t);
+  const seed = await s.open(expertDomain);
+  await seed.table('experts').put('presales', legacyRecord('presales', { ...old.presales, prompt: '员工定制售前提示词', skills: [...presalesTemplate.skills, 'acme-custom'], revision: 4 }));
+  await s.close(seed);
+  const { store, stop } = await s.start();
+  const custom = store.get('presales');
+  assert.equal(custom.prompt, '员工定制售前提示词');
+  await store.remove({ id: 'presales', expectedRevision: custom.revision });
+  assert.equal(store.list().deleted.some(item => item.id === 'presales'), true);
+  // B7：已删除项不带 fields 调 restore 只取消删除，不能覆盖用户定制内容。
+  const undeleted = (await store.restore({ id: 'presales', expectedRevision: custom.revision + 1 })).expert;
+  assert.equal(undeleted.prompt, '员工定制售前提示词');
+  assert.ok(undeleted.skills.includes('acme-custom'));
+
+  // R8-B13(1)：先用真实 store.save 建出 manager 主记录与严格合规的 changes 记录，验证 removed 里仅存退役技能时不标 skills 自定义，删掉现存原版技能时必须标 skills 自定义。
+  const curManager = store.get('manager');
+  const keptSkills = curManager.skills.filter(name => name !== 'whalewing-writing');
+  const savedUnchecked = (await store.save({ id: 'manager', expectedRevision: curManager.revision, expert: { ...fieldsOf(curManager), skills: keptSkills } })).expert;
+  assert.deepEqual(store.status('manager').customized, ['skills'], '移除现存原版技能时必须标 customized: [skills]');
+  // 把技能改回完整原版，再拿到真实合规的 changes 记录（带有效 revision/record/base/baseSkills），仅往 removed 写入一个已退役技能。
+  const savedAll = (await store.save({ id: 'manager', expectedRevision: savedUnchecked.revision, expert: { ...fieldsOf(savedUnchecked), skills: [...manager.skills] } })).expert;
+  const realChange = store.changes.get('manager');
+  assert.ok(realChange && realChange.revision === savedAll.revision && realChange.record, '主记录与 changes 必须严格匹配');
+  const withRetiredRemoved = contract.changed.parse({ ...realChange, removed: ['json-canvas'] });
+  await store.changes.put('manager', withRetiredRemoved);
+  store.inferred.delete('manager');
+  assert.deepEqual(store.status('manager').customized, [], '合法 changes.removed 仅含已退役技能时不再误标 skills 自定义（撤掉 activeRemoved 过滤必红）');
+  await stop();
+
+  // R8-B13(2) & F5② & S5：缺失 changes 域仅剩主表时，使用 v0.3.0-rc.2.1 真实小鲸介绍、正文与技能（仅改名字），先校验构造出的样本确实命中上版指纹再跑升级，防止后续改模板标题时替换失效而自证。
+  const rc21ManagerPrompt = manager.prompt.replace('\n\n## 交付\n', '\n- 做白板、思维导图、流程图（.canvas 文件） → json-canvas\n\n## 交付\n');
+  assert.notEqual(rc21ManagerPrompt, manager.prompt, 'rc.2.1 样本替换必须命中，不得退化为当前原文');
+  assert.equal(fingerprint(rc21ManagerPrompt), 'KT5shWnULWVwZTVW', 'rc.2.1 样本指纹必须与 v0.3.0-rc.2.1 历史原版一致');
+  const s2 = await storage(t);
+  const seed2 = await s2.open(expertDomain);
+  await seed2.table('experts').put('manager', legacyRecord('manager', {
+    name: '我的小鲸',
+    description: manager.description,
+    prompt: rc21ManagerPrompt,
+    skills: [...manager.skills, 'json-canvas'],
+    revision: 2,
+  }));
+  await s2.close(seed2);
+  const { store: upgraded } = await s2.start();
+  const upgradedManager = upgraded.get('manager');
+  assert.equal(upgradedManager.name, '我的小鲸');
+  assert.equal(upgradedManager.description, manager.description, '未改介绍应跟随最新原版');
+  assert.equal(upgradedManager.prompt, manager.prompt, '未改提示词应识别上版指纹并跟随最新原版');
+  assert.deepEqual(upgradedManager.skills, manager.skills, '未改技能应跟随最新原版，不残留已退役 json-canvas');
+  assert.deepEqual(upgraded.status('manager').customized, ['name']);
 });

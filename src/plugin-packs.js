@@ -237,6 +237,7 @@ export class PluginPacks {
   constructor(library) {
     this.library = library; this.files = library.files;
     this.records = new Map(); this.enabledRoots = new Set();
+    this.copyEntry = (from, to) => fs.cp(from, to, { recursive: true, force: true });
   }
 
   dir(name) { return `${packArea}/${name}`; }
@@ -289,7 +290,7 @@ export class PluginPacks {
     return this.files.locked(async () => {
       await this.load(signal);
       if (!this.records.has(pack.name)) fail('PACK_MISSING', '这个插件包已经卸载了，请刷新');
-      const list = [...pack.files.filter(file => file.path !== packRecord && !file.path.startsWith('.data/')), { path: packRecord, bytes: Buffer.from(`${JSON.stringify(record, null, 2)}\n`) }];
+      const list = [...pack.files.filter(file => file.path !== packRecord && file.path !== '.data' && !file.path.startsWith('.data/')), { path: packRecord, bytes: Buffer.from(`${JSON.stringify(record, null, 2)}\n`) }];
       let snapshot;
       try { snapshot = this.files.snapshotFromList(list); }
       catch (error) { if (error.code === 'SKILL_SIZE') fail('PACK_SIZE', '插件包里的文件太多或太大（最多约 500 个文件、32 MB）'); throw error; }
@@ -297,16 +298,26 @@ export class PluginPacks {
       const current = this.absolute(pack.name), stagingDir = `${packArea}/.${pack.name}-new-${stamp}`;
       const staging = path.join(this.files.root, ...stagingDir.split('/')), backup = path.join(path.dirname(current), `.${pack.name}-old-${stamp}`);
       const entries = async dir => (await fs.readdir(dir)).filter(name => name !== '.data');
-      const fill = async (from, to) => { for (const name of await entries(from)) await fs.cp(path.join(from, name), path.join(to, name), { recursive: true, force: true }); };
+      const fill = async (from, to) => { for (const name of await entries(from)) await this.copyEntry(path.join(from, name), path.join(to, name)); };
       const clear = async dir => { for (const name of await entries(dir)) await fs.rm(path.join(dir, name), { recursive: true, force: true }); };
+      let keepBackup = false;
       try {
         await this.files.install(stagingDir, snapshot, signal);
-        await fs.cp(current, backup, { recursive: true });
+        // 备份只拷贝包自身文件，不碰 .data 里的用户数据。
+        await fs.mkdir(backup, { recursive: true });
+        await fill(current, backup);
         try { await clear(current); await fill(staging, current); }
-        catch (error) { await clear(current).catch(() => {}); await fill(backup, current).catch(() => {}); throw error; }
+        catch (error) {
+          try { await clear(current); await fill(backup, current); }
+          catch (rollbackError) {
+            keepBackup = true;
+            fail('RECOVERY_PACK', `插件包更新失败且回滚未完成（${error.message}；回滚失败：${rollbackError.message}），旧版备份已保留在 ${backup}`);
+          }
+          throw error;
+        }
       } finally {
         await fs.rm(staging, { recursive: true, force: true }).catch(() => {});
-        await fs.rm(backup, { recursive: true, force: true }).catch(() => {});
+        if (!keepBackup) await fs.rm(backup, { recursive: true, force: true }).catch(() => {});
       }
       await fs.mkdir(path.join(current, '.data'), { recursive: true }).catch(() => {});
       await this.load(signal);

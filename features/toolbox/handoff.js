@@ -1,4 +1,5 @@
 import path from 'node:path';
+import { existsSync, realpathSync } from 'node:fs';
 import { defineTool } from '@deepseek-ai/dsh-tools';
 import { applyManagerTool } from '../assistant/handoff.js';
 
@@ -24,6 +25,7 @@ export function checkAttachments(value, attachmentsRoot) {
   if (!Array.isArray(value)) fail('attachments 要写成列表');
   if (value.length > attachmentLimit) fail(`attachments 一次最多 ${attachmentLimit} 个`);
   const root = attachmentsRoot && path.resolve(attachmentsRoot);
+  const realRoot = root && existsSync(root) ? (() => { try { return realpathSync(root); } catch { /* 无法解析真实路径时退回规范化路径校验 */ return null; } })() : root;
   return value.map(item => {
     const name = typeof item?.name === 'string' ? item.name.trim() : '';
     const raw = typeof item?.path === 'string' ? item.path.trim().replace(/^["“”']+|["“”']+$/g, '') : '';
@@ -31,6 +33,12 @@ export function checkAttachments(value, attachmentsRoot) {
     if (!raw || !path.isAbsolute(raw)) fail(`「${name}」的 path 写附件提示里 saved at 后面那个完整路径`);
     const resolved = path.resolve(raw);
     if (!root || !resolved.toLowerCase().startsWith(root.toLowerCase() + path.sep)) fail(`「${name}」不是员工在对话里发的附件（只认 DSH 附件目录里的文件）`);
+    // 附件已落盘时核对真实路径，拦住附件目录里指向外部文件的符号链接。
+    if (existsSync(resolved)) {
+      let real;
+      try { real = realpathSync(resolved); } catch { fail(`「${name}」的路径无法核实`); }
+      if (!realRoot || !real.toLowerCase().startsWith(realRoot.toLowerCase() + path.sep)) fail(`「${name}」经过了指向附件目录外的链接，不读`);
+    }
     return { path: resolved, name };
   });
 }

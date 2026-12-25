@@ -195,6 +195,7 @@ async function fixture(overrides = {}) {
         }
         if (input.action === 'graph') return { ok: true, value: emptyGraph() };
         if (input.action === 'search') return { ok: true, value: { notes: [], truncated: false, total: 0 } };
+        if (input.action === 'spaces') return { ok: true, value: { libraries: [], issues: [] } };
         return { ok: true, value: { initialized: true, root: 'fixture-vault' } };
       } },
       commands: { list: async (...args) => {

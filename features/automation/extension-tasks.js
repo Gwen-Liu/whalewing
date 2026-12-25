@@ -233,11 +233,16 @@ export class ExtensionTaskOwner {
     };
   }
 
-  /** 读会话用：任务的记录和登记情况。 */
+  /** 读会话用：任务的记录、登记情况以及预期指令（用于防篡改核对）。 */
   async progress(owner, signal) {
     const live = this.registry?.live(owner);
     const { tasks } = await this.domain.get(signal);
-    return { registered: Boolean(live), readSessions: Boolean(live?.content.readSessions), record: tasks.get(recordKey(owner)) ?? null };
+    return {
+      registered: Boolean(live),
+      readSessions: Boolean(live?.content.readSessions),
+      record: tasks.get(recordKey(owner)) ?? null,
+      expectedPrompt: live ? taskSpec(live.content).prompt : null,
+    };
   }
 
   /** 模型标记一天做完了：只能标最早没处理的那天。 */

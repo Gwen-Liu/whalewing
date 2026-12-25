@@ -155,9 +155,9 @@ export function createExpertsClient(bridge, t) {
     requestTask: sessionId => { viewRequest = { task: sessionId, at: Date.now() }; viewListeners.forEach(listener => listener()); },
     viewRequest: () => viewRequest, takeViewRequest: () => { const value = viewRequest; viewRequest = null; return value; },
     subscribeViewRequest: listener => { viewListeners.add(listener); return () => viewListeners.delete(listener); },
-    archivedSessions: () => { try { return bridge.workspaces?.()?.archivedSessionIds ?? []; } catch { return []; } },
+    archivedSessions: () => bridge.archivedSessions?.() ?? [],
     expertMemory: async (id, signal) => (await expertRequest({ action: 'memory', id }, signal)).memory,
-    saveExpertMemory: async (id, { rules, progress }, signal) => (await expertRequest({ action: 'memory_save', id, rules, progress }, signal)).memory,
+    saveExpertMemory: async (id, { rules, progress, expectedHash = '', baseRulesHash, baseProgressHash }, signal) => (await expertRequest({ action: 'memory_save', id, ...(rules !== undefined ? { rules } : {}), ...(progress !== undefined ? { progress } : {}), expectedHash, ...(baseRulesHash !== undefined ? { baseRulesHash } : {}), ...(baseProgressHash !== undefined ? { baseProgressHash } : {}) }, signal)).memory,
     memorySummary: async signal => (await expertRequest({ action: 'memory_summary' }, signal)).memories,
     subscribeSessions: listener => bridge.subscribeSessions(listener), sessionsSnapshot: () => bridge.sessionSnapshot(),
     // 专家团队页中间一栏要嵌专家的任务会话：和小鲸面板一样保留引用，离开时释放。

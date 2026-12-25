@@ -20,8 +20,8 @@ test('技巧日期索引：回复的领域与请求不一致时按坏回复拒�
 
 test('技巧翻页截点只收时间格式，before 与 after 不能同时给', async () => {
   const api = client({ reports: [], nextBefore: null });
-  await assert.rejects(api.newsRequest({ action: 'reports', fieldId: 'ai-tips', before: '上个月' }));
-  await assert.rejects(api.newsRequest({ action: 'reports', fieldId: 'ai-tips', before: '2026-10-01T00:00:00.000Z', after: '2026-09-01T00:00:00.000Z' }));
+  await assert.rejects(api.newsRequest({ action: 'reports', fieldId: 'ai-tips', before: '上个月' }), { name: 'ZodError', message: /before/ });
+  await assert.rejects(api.newsRequest({ action: 'reports', fieldId: 'ai-tips', before: '2026-10-01T00:00:00.000Z', after: '2026-09-01T00:00:00.000Z' }), { name: 'ZodError', message: /before|after|同时|custom/i });
   assert.deepEqual((await api.newsRequest({ action: 'reports', fieldId: 'ai-tips', after: '2026-09-01T00:00:00Z' })).reports, []);
 });
 

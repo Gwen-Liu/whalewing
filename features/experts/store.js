@@ -69,7 +69,8 @@ export function inferChange(id, record, hint) {
   let added = [], removed = [];
   if (!skillsKept) {
     let closest;
-    for (const item of candidates.some(item => item.skills) ? candidates : snapshots) if (item.skills && (!closest || distance(item.skills, record.skills) <= distance(closest.skills, record.skills))) closest = item;
+    // 距离相同时保留较早（历史）版本，不因新版删技能被等距判到最新原版而把历史删掉的技能误算成员工新增。
+    for (const item of candidates.some(item => item.skills) ? candidates : snapshots) if (item.skills && (!closest || distance(item.skills, record.skills) < distance(closest.skills, record.skills))) closest = item;
     // 留下的不到那一版的一半，说明是员工自己列的清单：按当前原版记增删，现在不增不减，以后原版新加的照常加入。
     const from = closest.skills.filter(name => record.skills.includes(name)).length * 2 < closest.skills.length ? origin.skills : closest.skills;
     added = record.skills.filter(name => !from.includes(name));
@@ -87,7 +88,7 @@ function diffChange(id, value) {
 let bundled;
 /** 预置头像和插件自带插画原样保存：WebP 只有几 KB，转成 PNG 要几十 KB；仍是图片数据，旧版插件照样能显示。 */
 function bundledAvatar(value) {
-  if (!bundled) { try { bundled = new Set(Object.values(loadExpertAvatars())); } catch { bundled = new Set(); } }
+  if (!bundled) { try { bundled = new Set(Object.values(loadExpertAvatars())); } catch { /* 测试环境缺少内置头像目录时按非内置头像处理 */ return false; } }
   return bundled.has(value);
 }
 
@@ -179,8 +180,9 @@ export class ExpertStore {
     if (!origin) return {};
     if (!record) return { customized: [], baseUpdated: [] };
     const change = this.changeOf(id, record), current = prints.get(id);
+    const activeRemoved = change.removed.filter(name => origin.skills.includes(name));
     return {
-      customized: fieldOrder.filter(field => field === 'skills' ? change.added.length + change.removed.length > 0 : change.fields.includes(field)),
+      customized: fieldOrder.filter(field => field === 'skills' ? change.added.length + activeRemoved.length > 0 : change.fields.includes(field)),
       baseUpdated: textFields.filter(field => change.fields.includes(field) && change.base[field] !== current[field]),
     };
   }
@@ -240,13 +242,13 @@ export class ExpertStore {
     await this.change(input.id, input.expectedRevision, (current, change) => [{ ...current, revision: current.revision + 1, deleted: true }, change], true, signal);
     return { id: input.id, revision: this.record(input.id).revision, deleted: true };
   }
-  /** 找回已删除的专家；有原版的专家按 fields 恢复原版（不给就整位恢复），没选的字段保留员工的修改。 */
+  /** 找回已删除的专家或恢复原版：已删除专家不传 fields 时只取消删除标记、完整保留员工改动；在用专家或指定 fields 时按原版重置对应字段。 */
   async restore(input, signal) {
     const origin = origins.get(input.id);
     if (input.fields && !origin) throw expertError('EXPERT_INPUT', '这位专家没有原版，不能恢复原版');
     const fields = input.fields ?? fieldOrder;
     return this.change(input.id, input.expectedRevision, (current, change) => {
-      if (!origin) return [{ ...current, revision: current.revision + 1, deleted: false }];
+      if (!origin || (current.deleted && !input.fields)) return [{ ...current, revision: current.revision + 1, deleted: false, ...(defaults.has(input.id) ? { builtin: true } : {}) }, change];
       const value = { ...current, revision: current.revision + 1, deleted: false, ...(defaults.has(input.id) ? { builtin: true } : {}) };
       for (const field of fields) value[field] = structuredClone(origin[field]);
       return [value, { ...change, fields: change.fields.filter(field => !fields.includes(field)), ...(fields.includes('skills') ? { added: [], removed: [] } : {}) }];

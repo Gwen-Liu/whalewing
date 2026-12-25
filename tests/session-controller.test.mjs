@@ -204,7 +204,7 @@ test('原生cwd冲突和子代理归属不换ID、不接管；非法预设由真
   assert.equal(error.sessionId, 'child'); assert.equal(error.recovery, 'open');
   b.bridge.notifySessionIssue(error); assert.equal(notice.action.label, '打开原会话');
   await notice.action.run(); assert.deepEqual(b.calls.at(-1), ['open', 'child']);
-  await assert.rejects(h.create('child'));
+  await assert.rejects(h.create('child'), { code: 'session/agent-busy', message: /subagent/ });
   await assert.rejects(h.create('invalid-preset', { agentPreset: 'absent' }), { code: 'agent-preset/not-found' });
   assert.equal(h.ctx.agents.get('invalid-preset'), undefined);
 });
@@ -241,7 +241,7 @@ for (const stage of ['claim', 'schedule']) test(`真实${stage}成功后确认�
     h.ctx.schedule.catalog = async () => { if (written && once) { once = false; throw new Error('计划回读中断'); } return original(); };
   }
   const b = await browser(h, { create: async input => { creates++; return { ok: true, value: await h.ctx.sessionController.create(input) }; } });
-  await assert.rejects(b.clients.automation.createAutomation(specification, false));
+  await assert.rejects(b.clients.automation.createAutomation(specification, false), stage === 'claim' ? /认领确认中断/ : /计划回读中断|SCHEDULE_READBACK|回读/);
   const id = b.clients.automation.pendingAutomation().sessionId;
   assert.equal((await h.projection(id)).values.whalewingAutomation, 'custom');
   await b.clients.automation.createAutomation(specification, true);

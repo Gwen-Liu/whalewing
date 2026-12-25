@@ -3,6 +3,7 @@ import { z } from 'zod';
 import { bindTypertRemote, RemoteError } from '@deepseek-ai/dsh-typert-protocol';
 import { abort, fail } from '../../src/vault.js';
 import { registerBuiltin } from '../../src/features.js';
+import { createRequire } from 'node:module';
 import path from 'node:path';
 import { ModelWorld } from './model-world.js';
 import { ModelDesk } from './desk.js';
@@ -10,6 +11,8 @@ import { credentialIndexKey, fetchIndexPage } from './index-key.js';
 import { modelWorldVendorIds } from '../../src/model-world-roster.js';
 import { modelWorldContract, worldLimits, deskLimits } from './contract.js';
 import { HttpFetchProvider } from '@deepseek-ai/dsh-web-fetch-http';
+
+const pluginVersion = createRequire(import.meta.url)('../../package.json').version;
 
 const contract = modelWorldContract(z);
 export default class ModelWorldHost extends Service {
@@ -33,22 +36,27 @@ export default class ModelWorldHost extends Service {
       this.closing.abort(new Error('功能已卸载，当前操作停止'));
       await Promise.allSettled([...this.pending]);
       await this.modelWorld?.dispose();
-      await this.desk?.dispose();
+      await this.desk?.dispose().catch(error => { this.ctx.logger?.warn?.(`鲸翼模型世界退出保存账本失败：${error?.message || error}`); });
     });
   }
   /** 账本和测智记录放在 profile 目录下，不放缓存目录：缓存可以随时清，这些清了就没了。 */
   openDesk(signal) {
-    return this.deskOpening ??= (async () => {
+    if (this.deskOpening) return this.deskOpening;
+    const opening = (async () => {
       const directory = await this.host.profileDirectory(signal ?? this.closing.signal);
       const desk = new ModelDesk({
-        root: path.join(directory, 'whalewing-model-world'), stored: contract.desk.stored,
+        root: path.join(directory, 'whalewing-model-world'), stored: contract.desk.stored, closingSignal: this.closing.signal,
         // DSH 的服务每次现取：重载相关插件后不留旧引用。
         services: () => ({ sessionController: this.ctx.get('sessionController'), modelController: this.ctx.get('modelController'), agentDefaultModel: this.ctx.get('agentDefaultModel'), llm: this.ctx.get('llm'), settings: this.ctx.get('settings') }),
       });
       await desk.load();
       for (const [session, event] of this.early.splice(0)) desk.observe(session, event);
       return this.desk = desk;
-    })().catch(error => { this.deskOpening = null; throw error; });
+    })().catch(error => { if (this.deskOpening === opening) this.deskOpening = null; throw error; });
+    this.deskOpening = opening;
+    this.pending.add(opening);
+    opening.finally(() => this.pending.delete(opening)).catch(() => {});
+    return opening;
   }
   async manageModelDesk(raw, signal) {
     try {
@@ -71,7 +79,7 @@ export default class ModelWorldHost extends Service {
           abort(this.closing.signal);
           this.modelWorld ??= new ModelWorld({
             root: path.join(directory, 'cache', 'whalewing-model-world'), vendorIds: modelWorldVendorIds,
-            fetcher: new HttpFetchProvider({ maxResponseBytes: worldLimits.responseBytes, maxBodyChars: worldLimits.responseBytes, timeoutMs: 30000, maxRedirects: 0, userAgent: 'whalewing/0.1.0 ModelWorld' }),
+            fetcher: new HttpFetchProvider({ maxResponseBytes: worldLimits.responseBytes, maxBodyChars: worldLimits.responseBytes, timeoutMs: 30000, maxRedirects: 0, userAgent: `whalewing/${pluginVersion} ModelWorld` }),
             // 凭据服务每次现取：DSH 重载凭据插件后不留旧引用。
             indexKey: credentialIndexKey(() => this.ctx.get('credentials')), indexFetch: fetchIndexPage,
           });

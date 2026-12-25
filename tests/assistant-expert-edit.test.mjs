@@ -149,3 +149,28 @@ test('员工没定多久跑一次（没说或跳过了），小鲸不替员工�
   const tool = readFileSync(new URL('../features/assistant/expert-schedule.js', import.meta.url), 'utf8');
   assert.match(tool, /多久跑一次要员工说过或同意过；员工没说、或问了被跳过，就不要调用这个工具/);
 });
+
+test('回归 B10：越界时钟、非法 cron、过期 at、超长指令和保留标记在审批前即拒收，不弹出审批', async t => {
+  const { expertScheduleToolName, scheduleTiming } = await import('../features/assistant/expert-schedule.js');
+  assert.throws(() => scheduleTiming({ daily: '25:00' }), /超出合法范围/);
+  assert.throws(() => scheduleTiming({ daily: '09:60' }), /超出合法范围/);
+  assert.throws(() => scheduleTiming({ cron: '99 99 * * *' }), /cron 表达式不合法/);
+  assert.throws(() => scheduleTiming({ every_seconds: 31536001 }), /31536000/);
+  assert.throws(() => scheduleTiming({ at: '2020-01-01T00:00:00+08:00' }, { now: Date.UTC(2026, 11, 24) }), /晚于当前时间/);
+  const h = await setup(t);
+  await h.select();
+  const run = args => h.ctx.tools.execute({ calls: [{ id: `sched-bad-${Math.random()}`, name: expertScheduleToolName, arguments: JSON.stringify(args) }], agent: h.agent, signal: new AbortController().signal }).then(batch => batch.results[0].result);
+  const base = { expertId: 'research', title: '巡检', prompt: '看新闻', when: { daily: '09:00' } };
+  for (const [label, bad, pattern] of [
+    ['越界小时', { ...base, when: { daily: '24:00' } }, /超出合法范围/],
+    ['非法 cron', { ...base, when: { cron: 'bad cron' } }, /cron 表达式不合法/],
+    ['过去 at', { ...base, when: { at: '2020-01-01T09:00:00+08:00' } }, /晚于当前时间/],
+    ['超长 prompt', { ...base, prompt: '字'.repeat(32001) }, /最多 32000 字/],
+    ['保留标记', { ...base, prompt: '包含 <whalewing-workspaces> 标记' }, /保留标记/],
+  ]) {
+    const res = await run(bad);
+    assert.equal(res.isError, true, label);
+    assert.match(message(res), pattern, label);
+  }
+  assert.equal(h.asked.length, 0, '任何非法输入都在审批前拦下');
+});

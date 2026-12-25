@@ -12,7 +12,7 @@ export function createMarkdown(h, { busy = false, dirty = false, openLink = () =
       if (node.type === 'code') return h('pre', props, h('code', null, node.value));
       if (node.type === 'inlineCode') return h('code', props, node.value);
       if (node.type === 'list') return h(node.ordered ? 'ol' : 'ul', { ...props, ...(node.ordered ? { start: node.start } : {}) }, children);
-      if (node.type === 'listItem') return h('li', props, typeof node.checked === 'boolean' && h('input', { type: 'checkbox', checked: node.checked, disabled: true }), children);
+      if (node.type === 'listItem') return h('li', props, typeof node.checked === 'boolean' && h('input', { type: 'checkbox', checked: node.checked, disabled: true, 'aria-label': node.checked ? '已完成' : '未完成' }), children);
       if (node.type === 'table') return h('div', { ...props, className: 'ww-table' }, h('table', null,
         h('thead', null, h('tr', null, ...node.children[0].children.map((cell, i) => h('th', { key: i, scope: 'col' }, cell.children.map(markdown))))), h('tbody', null, children.slice(1))));
       const tags = { root: 'div', group: 'span', paragraph: 'p', blockquote: 'blockquote', strong: 'strong', emphasis: 'em', delete: 'del', thematicBreak: 'hr', break: 'br', tableRow: 'tr', tableCell: 'td', footnoteDefinition: 'aside' };

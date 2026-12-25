@@ -208,7 +208,7 @@ export async function officeTask(tool, files, options = {}, text = '') {
     // 只读首行供界面选表和选列；真正关联时再按完整规则校验表头。rows 是有内容的数据行数（不含表头那一行），
     // 给小鲸的文件描述用（2026-11-14 定：只给行数，不给数据行）。
     const tables = books.flatMap((book, f) => book.worksheets.map((sheet, s) => ({ id: `${f}/${s}`, label: `${inputs.length > 1 ? `${inputs[f].name} · ` : ''}${sheet.name}`.slice(0, 200), rows: Math.max(0, sheet.actualRowCount - 1), headers: Array.from({ length: Math.min(sheet.columnCount, 500) }, (_, c) => excelText(sheet.getCell(1, c + 1).value).slice(0, 200)) })));
-    if (!tables.length || tables.length > 40) throw new Error('工作表数量须为 1–40');
+    if (!tables.length || tables.length > 200) throw new Error('工作表数量须为 1–200');
     return { tables };
   }
   if (tool === 'excel-join') return joinTables(books, options);

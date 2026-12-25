@@ -145,3 +145,431 @@ test('测智记录最多留三十轮，旧的连同回答一起删；账本文�
   assert.ok((await fs.readdir(d.root)).some(name => /^desk\.unreadable-\d+\.json$/.test(name)), '原文件改名留着');
   await d.cleanup();
 });
+
+test('回归 X6/B3/X12/R1/R6/R8：并发去重、共享补记取消与宿主关闭、写盘并发不漏记、测智事务回滚、空加载零写盘', async () => {
+  const { writeFileAtomic } = await import('@deepseek-ai/dsh-atomic-write');
+  let listCalls = 0, clock = Date.UTC(2026, 10, 12, 4, 0);
+  const root = await fs.mkdtemp(path.join(os.tmpdir(), 'whalewing-desk-reg-'));
+  try {
+    // 1) R8-B08 真并发去重：确认 usage 已进入 list() 且 mine 也走完 catalog() 后才放行，撤掉同飞去重必报 listCalls=2。
+    const enteredList = Promise.withResolvers(), catalogDone = Promise.withResolvers(), release = Promise.withResolvers();
+    const list = [{ sessionId: 's-hist', updatedAt: Date.UTC(2026, 10, 10, 20, 0), projections: { values: { modelSelection: { lastUsed: { provider: 'direct', model: 'flash' } }, tokenUsage: { uncachedInputTokens: 400, outputTokens: 100 } } } }];
+    const services = () => ({
+      modelController: { catalog: async () => { catalogDone.resolve(); return catalog; } },
+      sessionController: { list: async () => { listCalls += 1; enteredList.resolve(); await release.promise; return { items: list }; } },
+      agentDefaultModel: { currentSelection: () => catalog.default, saveSelection: async () => {} },
+      settings: { describe: () => [] },
+      llm: { listConfigurableProviders: () => [] },
+    });
+    const instance = new ModelDesk({ root, services, stored: contract.desk.stored, now: () => clock, flushMs: 60000 });
+    const p1 = instance.execute({ action: 'usage', days: 30 }, AbortSignal.timeout(5000));
+    await enteredList.promise;
+    const p2 = instance.execute({ action: 'mine' }, AbortSignal.timeout(5000));
+    await catalogDone.promise;
+    await new Promise(setImmediate);
+    release.resolve();
+    const [usage] = await Promise.all([p1, p2]);
+    assert.equal(listCalls, 1, '并发 mine/usage 共享单飞 backfill，不重复扫描与记账');
+    assert.equal(usage.days.reduce((sum, day) => sum + day.inputTokens, 0), 400);
+    assert.equal(instance.live.size, 0, 'backfill 完成后释放 live 映射');
+
+    // B3：测智回答文件损坏或为数组时必须明确报 DESK_STORAGE，而非返回空对象覆盖。
+    const probesDir = path.join(root, 'probes');
+    await fs.mkdir(probesDir, { recursive: true });
+    await fs.writeFile(path.join(probesDir, 'r-bad.json'), '{broken', 'utf8');
+    await assert.rejects(instance.readReplies('r-bad'), { code: 'DESK_STORAGE' });
+    await fs.writeFile(path.join(probesDir, 'r-arr.json'), '["not-a-map"]', 'utf8');
+    await assert.rejects(instance.readReplies('r-arr'), { code: 'DESK_STORAGE' });
+
+    // X12：跨日推进后超过保留天数的旧账被裁剪。
+    clock += 400 * 86400000;
+    const chat = session('s-future');
+    instance.observe(chat, { type: 'request/header', data: { header: { config: { provider: 'direct', model: 'flash' } } } });
+    instance.observe(chat, { type: 'assistant/message', data: { usage: { inputTokens: 10, outputTokens: 5 } } });
+    assert.equal(Object.keys(instance.state.ledger.days).includes('2026-11-11'), false, '跨日后超过 365 天的旧账自动裁剪');
+    await instance.dispose();
+
+    // 2) R1(附带)：空账本加载且未裁剪旧账时不标脏、退出零写盘。
+    const emptyRoot = await fs.mkdtemp(path.join(os.tmpdir(), 'whalewing-desk-empty-'));
+    try {
+      let writes = 0;
+      const cleanDesk = new ModelDesk({
+        root: emptyRoot, services, stored: contract.desk.stored, now: () => clock, flushMs: 60000,
+        writeAtomic: async (...args) => { writes += 1; return writeFileAtomic(...args); },
+      });
+      await cleanDesk.load();
+      assert.equal(cleanDesk.dirty, false, '空账本加载未裁剪旧账时不误标 dirty');
+      await cleanDesk.dispose();
+      assert.equal(writes, 0, '未改动账本退出时零写盘');
+    } finally { await fs.rm(emptyRoot, { recursive: true, force: true }); }
+
+    // 3) R1(1)：普通 save() 与 keep() 写入期间并发新增 5 token，不能把新变更标成已保存，退出重读必须落盘 10。
+    for (const mode of ['save', 'keep']) {
+      const concRoot = await fs.mkdtemp(path.join(os.tmpdir(), `whalewing-desk-${mode}-`));
+      try {
+        const writeStarted = Promise.withResolvers(), allowWrite = Promise.withResolvers();
+        let pausedOnce = false;
+        const d = new ModelDesk({
+          root: concRoot, services, stored: contract.desk.stored, now: () => clock, flushMs: 60000,
+          writeAtomic: async (target, content, opts) => {
+            if (target.endsWith('desk.json') && !pausedOnce) {
+              pausedOnce = true;
+              writeStarted.resolve();
+              await allowWrite.promise;
+            }
+            return writeFileAtomic(target, content, opts);
+          },
+        });
+        await d.load();
+        d.fold('direct', 'flash', { calls: 1, inputTokens: 5, outputTokens: 0, cacheReadTokens: 0, cacheWriteTokens: 0 }, null);
+        const rec = { runId: 'r-conc', at: new Date(clock).toISOString(), testId: 'strawberry', seed: 1, classic: false, provider: 'direct', model: 'flash', effort: null, ms: 10, usage: null, finish: 'stop', error: null, grade: { made: true, pass: true, answer: '1', expect: '1', note: '对' } };
+        const pendingWrite = mode === 'save' ? d.save() : d.keep(rec, '回答');
+        await writeStarted.promise;
+        // 首次写入在途时再记一笔 5 token。
+        d.fold('direct', 'flash', { calls: 1, inputTokens: 5, outputTokens: 0, cacheReadTokens: 0, cacheWriteTokens: 0 }, null);
+        allowWrite.resolve();
+        await pendingWrite;
+        assert.equal(d.dirty, true, `${mode} 写入期间新增用量后 dirty 必须保持 true`);
+        await d.dispose();
+        const persisted = JSON.parse(await fs.readFile(path.join(concRoot, 'desk.json'), 'utf8'));
+        const dayKey = Object.keys(persisted.ledger.days)[0];
+        assert.equal(persisted.ledger.days[dayKey].direct.flash.inputTokens, 10, `${mode} 退出冲刷后磁盘必须完整保留 10 token`);
+      } finally { await fs.rm(concRoot, { recursive: true, force: true }); }
+    }
+
+    // 4) R1(2)：测智 readReplies 报 EBUSY 不留空记录；第 31 轮写 desk.json 失败不提前删除最老轮回答，且 dispose 上报最终写失败。
+    const txRoot = await fs.mkdtemp(path.join(os.tmpdir(), 'whalewing-desk-tx-'));
+    try {
+      let failRead = false, failDeskWrite = false;
+      const customFs = {
+        ...fs,
+        readFile: async (target, enc) => {
+          if (failRead && String(target).endsWith('run-000.json')) throw Object.assign(new Error('resource busy'), { code: 'EBUSY' });
+          return fs.readFile(target, enc);
+        },
+      };
+      const txDesk = new ModelDesk({
+        root: txRoot, services, stored: contract.desk.stored, fileSystem: customFs, now: () => clock, flushMs: 60000,
+        writeAtomic: async (target, content, opts) => {
+          if (failDeskWrite && target.endsWith('desk.json')) throw new Error('disk full');
+          return writeFileAtomic(target, content, opts);
+        },
+      });
+      await txDesk.load();
+      const makeRec = (runId, model = 'flash') => ({ runId, at: new Date(clock).toISOString(), testId: 'strawberry', seed: 1, classic: false, provider: 'direct', model, effort: null, ms: 10, usage: null, finish: 'stop', error: null, grade: { made: true, pass: true, answer: '1', expect: '1', note: '对' } });
+      await txDesk.keep(makeRec('run-000', 'model-a'), '回答A');
+      failRead = true;
+      await assert.rejects(txDesk.keep(makeRec('run-000', 'model-b'), '回答B'), { code: 'DESK_STORAGE' });
+      failRead = false;
+      await txDesk.save();
+      const run0 = await txDesk.probeRun({ runId: 'run-000' });
+      assert.deepEqual(run0.records.map(r => [r.model, r.reply]), [['model-a', '回答A']], '读回答失败后绝不能在内存和索引里留下空回答 B');
+
+      // F5④ & G3：同轮同格 A 改 B 时若 desk.json 写入失败，必须把回答文件回滚回 A；若回答回滚也失败，须以 DESK_STORAGE 合并上报两段错误。
+      failDeskWrite = true;
+      await assert.rejects(txDesk.keep(makeRec('run-000', 'model-a'), '回答A新版'), /disk full/);
+      failDeskWrite = false;
+      assert.equal((await txDesk.probeRun({ runId: 'run-000' })).records[0].reply, '回答A', '同格覆盖写索引失败后回答文件必须回滚为原回答 A');
+
+      // G3：索引写失败且已有回答恢复写失败 / 新回答删除失败时，均须合并报错 DESK_STORAGE 并同时保留两段错误特征。
+      const rbRoot = await fs.mkdtemp(path.join(os.tmpdir(), 'whalewing-desk-rb-'));
+      try {
+        let mode = 'ok';
+        const rbFs = {
+          ...fs,
+          rm: async (target, opts) => {
+            if (mode === 'fail-rm' && String(target).endsWith('run-new.json')) throw new Error('REMOVE_BUSY');
+            return fs.rm(target, opts);
+          },
+        };
+        const rbDesk = new ModelDesk({
+          root: rbRoot, services, stored: contract.desk.stored, fileSystem: rbFs, now: () => clock, flushMs: 60000,
+          writeAtomic: async (target, content, opts) => {
+            if (mode !== 'ok' && target.endsWith('desk.json')) throw new Error('INDEX_FULL');
+            if (mode === 'fail-restore' && target.endsWith('run-old.json') && content.includes('回答旧')) throw new Error('RESTORE_BUSY');
+            return writeFileAtomic(target, content, opts);
+          },
+        });
+        await rbDesk.load();
+        await rbDesk.keep(makeRec('run-old', 'model-a'), '回答旧');
+        mode = 'fail-restore';
+        await assert.rejects(rbDesk.keep(makeRec('run-old', 'model-a'), '回答新'), { code: 'DESK_STORAGE', message: /INDEX_FULL.*RESTORE_BUSY/ });
+        mode = 'fail-rm';
+        await assert.rejects(rbDesk.keep(makeRec('run-new', 'model-a'), '新轮回答'), { code: 'DESK_STORAGE', message: /INDEX_FULL.*REMOVE_BUSY/ });
+        mode = 'ok';
+        await rbDesk.dispose();
+      } finally { await fs.rm(rbRoot, { recursive: true, force: true }); }
+
+      // 填满 30 轮，再写第 31 轮但让 desk.json 写入失败：最老一轮（run-000）的回答文件不得被删除，新轮次回答文件被回滚清理。
+      for (let i = 1; i < deskLimits.runs; i++) await txDesk.keep(makeRec(`run-${String(i).padStart(3, '0')}`), `回答${i}`);
+      failDeskWrite = true;
+      await assert.rejects(txDesk.keep(makeRec('run-030'), '回答30'), /disk full/);
+      assert.equal(txDesk.state.runs.length, deskLimits.runs);
+      assert.equal(txDesk.state.runs.some(r => r.runId === 'run-000'), true, '写索引失败后最老轮仍在内存索引中');
+      assert.equal((await txDesk.probeRun({ runId: 'run-000' })).records[0].reply, '回答A', '最老轮回答文件未被提前删除');
+      await assert.rejects(fs.stat(path.join(txRoot, 'probes', 'run-030.json')), { code: 'ENOENT' });
+      // dispose 最终写盘失败时必须如实上抛。
+      txDesk.fold('direct', 'flash', { calls: 1, inputTokens: 1, outputTokens: 0, cacheReadTokens: 0, cacheWriteTokens: 0 }, null);
+      await assert.rejects(txDesk.dispose(), /disk full/);
+      failDeskWrite = false;
+      // 重启从磁盘读出：原 30 轮完整保留，最老轮回答可读。
+      const reloaded = new ModelDesk({ root: txRoot, services, stored: contract.desk.stored, now: () => clock, flushMs: 60000 });
+      await reloaded.load();
+      assert.equal(reloaded.state.runs.length, deskLimits.runs);
+      assert.equal((await reloaded.probeRun({ runId: 'run-000' })).records[0].reply, '回答A');
+      await reloaded.dispose();
+    } finally { await fs.rm(txRoot, { recursive: true, force: true }); }
+
+    // 5) R6：共享 backfill 响应单调用者独立取消（不影响其他等待者）以及宿主关闭信号（立即中止 list 并释放卸载）。
+    const cancelRoot = await fs.mkdtemp(path.join(os.tmpdir(), 'whalewing-desk-cancel-'));
+    try {
+      const listEntered = Promise.withResolvers(), listRelease = Promise.withResolvers();
+      let seenSignal = null;
+      const cancelServices = () => ({
+        modelController: { catalog: async () => catalog },
+        sessionController: {
+          list: async (_opts, sig) => {
+            seenSignal = sig;
+            listEntered.resolve();
+            return new Promise((resolve, reject) => {
+              const onAbort = () => reject(sig.reason ?? Object.assign(new Error('aborted'), { name: 'AbortError' }));
+              if (sig?.aborted) return onAbort();
+              sig?.addEventListener('abort', onAbort, { once: true });
+              listRelease.promise.then(() => { sig?.removeEventListener('abort', onAbort); resolve({ items: list }); });
+            });
+          },
+        },
+        agentDefaultModel: { currentSelection: () => catalog.default, saveSelection: async () => {} },
+        settings: { describe: () => [] },
+        llm: { listConfigurableProviders: () => [] },
+      });
+      const d1 = new ModelDesk({ root: cancelRoot, services: cancelServices, stored: contract.desk.stored, now: () => clock, flushMs: 60000 });
+      const ac1 = new AbortController(), ac2 = new AbortController();
+      const req1 = d1.execute({ action: 'usage', days: 30 }, ac1.signal);
+      const req2 = d1.execute({ action: 'usage', days: 30 }, ac2.signal);
+      await listEntered.promise;
+      assert.ok(seenSignal instanceof AbortSignal, 'sessionController.list 必须收到受控取消信号');
+      ac1.abort(Object.assign(new Error('调用者1取消'), { name: 'AbortError' }));
+      await assert.rejects(req1, /调用者1取消/);
+      assert.equal(seenSignal.aborted, false, '单个调用者取消不得中断其余有效等待者的共享补记');
+      listRelease.resolve();
+      const res2 = await req2;
+      assert.equal(res2.backfilled, true, '其余等待者正常完成补记');
+      await d1.dispose();
+
+      // 宿主关闭信号：立即中止在途 list，usage 拒收，dispose 不被拖住，且未误标 backfilled。
+      const closingRoot = await fs.mkdtemp(path.join(os.tmpdir(), 'whalewing-desk-close-'));
+      try {
+        const closing = new AbortController();
+        const hangEntered = Promise.withResolvers();
+        let closingListSignal = null;
+        const hangServices = () => ({
+          modelController: { catalog: async () => catalog },
+          sessionController: {
+            list: async (_opts, sig) => {
+              closingListSignal = sig;
+              hangEntered.resolve();
+              return new Promise((_resolve, reject) => {
+                const onAbort = () => reject(sig.reason ?? Object.assign(new Error('host closing'), { name: 'AbortError' }));
+                if (sig?.aborted) return onAbort();
+                sig?.addEventListener('abort', onAbort, { once: true });
+              });
+            },
+          },
+          agentDefaultModel: { currentSelection: () => catalog.default, saveSelection: async () => {} },
+          settings: { describe: () => [] },
+          llm: { listConfigurableProviders: () => [] },
+        });
+        const d2 = new ModelDesk({ root: closingRoot, services: hangServices, stored: contract.desk.stored, now: () => clock, flushMs: 60000, closingSignal: closing.signal });
+        const req = d2.execute({ action: 'usage', days: 30 }, closing.signal);
+        await hangEntered.promise;
+        closing.abort(Object.assign(new Error('宿主正在卸载'), { name: 'AbortError' }));
+        await assert.rejects(req, /宿主正在卸载/);
+        assert.equal(closingListSignal?.aborted, true, '宿主关闭须立即取消 sessionController.list');
+        await d2.dispose();
+        assert.equal(d2.state.ledger.backfilled, false, '被取消的补记不能标成已完成');
+      } finally { await fs.rm(closingRoot, { recursive: true, force: true }); }
+
+      // F3：即使底层 sessionController.list 收到取消信号后没有立即结束，宿主卸载 dispose() 也必须立刻完成且绝不落盘 backfilled=true。
+      const stallRoot = await fs.mkdtemp(path.join(os.tmpdir(), 'whalewing-desk-stall-'));
+      try {
+        const stallEntered = Promise.withResolvers(), lateListRelease = Promise.withResolvers();
+        const stallClosing = new AbortController();
+        const unresponsiveServices = () => ({
+          modelController: { catalog: async () => catalog },
+          sessionController: {
+            list: async () => { stallEntered.resolve(); await lateListRelease.promise; return { items: list }; },
+          },
+          agentDefaultModel: { currentSelection: () => catalog.default, saveSelection: async () => {} },
+          settings: { describe: () => [] },
+          llm: { listConfigurableProviders: () => [] },
+        });
+        const d3 = new ModelDesk({ root: stallRoot, services: unresponsiveServices, stored: contract.desk.stored, now: () => clock, flushMs: 60000, closingSignal: stallClosing.signal });
+        const req3 = d3.execute({ action: 'usage', days: 30 }, stallClosing.signal);
+        await stallEntered.promise;
+        stallClosing.abort(Object.assign(new Error('卸载中止'), { name: 'AbortError' }));
+        await assert.rejects(req3, /卸载中止/);
+        await d3.dispose();
+        // 放行迟到返回后也不得把 backfilled 改回 true。
+        lateListRelease.resolve();
+        await new Promise(setImmediate);
+        assert.equal(d3.state.ledger.backfilled, false, '不响应取消的迟到列表返回不得再写入 backfilled=true');
+      } finally { await fs.rm(stallRoot, { recursive: true, force: true }); }
+    } finally { await fs.rm(cancelRoot, { recursive: true, force: true }); }
+
+    // 6) F1：保存新一轮 B 期间并发删除旧轮 A，删除返回与重启读盘均只剩 B；回答读取失败后不退出，定时保存仍按期把待写用量落盘。
+    const f1Root = await fs.mkdtemp(path.join(os.tmpdir(), 'whalewing-desk-f1-'));
+    try {
+      const pauseB = Promise.withResolvers(), releaseB = Promise.withResolvers();
+      let pauseNextDeskWrite = false;
+      const d = new ModelDesk({
+        root: f1Root, services, stored: contract.desk.stored, now: () => clock, flushMs: 60000,
+        writeAtomic: async (target, content, opts) => {
+          if (pauseNextDeskWrite && target.endsWith('desk.json')) {
+            pauseNextDeskWrite = false;
+            pauseB.resolve();
+            await releaseB.promise;
+          }
+          return writeFileAtomic(target, content, opts);
+        },
+      });
+      await d.load();
+      const mk = runId => ({ runId, at: new Date(clock).toISOString(), testId: 'strawberry', seed: 1, classic: false, provider: 'direct', model: 'flash', effort: null, ms: 10, usage: null, finish: 'stop', error: null, grade: { made: true, pass: true, answer: '1', expect: '1', note: '对' } });
+      await d.keep(mk('round-a'), 'A');
+      pauseNextDeskWrite = true;
+      const savingB = d.keep(mk('round-b'), 'B');
+      await pauseB.promise;
+      const deletingA = d.execute({ action: 'probeDelete', runId: 'round-a' });
+      await new Promise(setImmediate);
+      releaseB.resolve();
+      await savingB;
+      const delRes = await deletingA;
+      assert.deepEqual(delRes.runs.map(r => r.runId), ['round-b'], '保存 B 时删除 A，删除返回不得把 A 放回来');
+      await d.dispose();
+      const rebooted = new ModelDesk({ root: f1Root, services, stored: contract.desk.stored, now: () => clock, flushMs: 60000 });
+      await rebooted.load();
+      assert.deepEqual(rebooted.state.runs.map(r => r.runId), ['round-b'], '重启后索引只剩 B，不复活已删的 A');
+      assert.equal((await rebooted.probeRun({ runId: 'round-b' })).records[0].reply, 'B');
+      await assert.rejects(fs.stat(path.join(f1Root, 'probes', 'round-a.json')), { code: 'ENOENT' });
+      await rebooted.dispose();
+
+      // G3 & S4：独立验证普通 fold 自身的定时保存（不调用 keep 也不调用 dispose），并用写入完成信号替代脆弱睡眠，确保撤掉 fold -> scheduleSave 必红。
+      const plainTimerRoot = await fs.mkdtemp(path.join(os.tmpdir(), 'whalewing-desk-plain-timer-'));
+      try {
+        const plainSaved = Promise.withResolvers();
+        const plainDesk = new ModelDesk({
+          root: plainTimerRoot, services, stored: contract.desk.stored, now: () => clock, flushMs: 25,
+          writeAtomic: async (target, content, opts) => {
+            const out = await writeFileAtomic(target, content, opts);
+            if (target.endsWith('desk.json')) plainSaved.resolve();
+            return out;
+          },
+        });
+        await plainDesk.load();
+        plainDesk.fold('direct', 'flash', { calls: 1, inputTokens: 5, outputTokens: 0, cacheReadTokens: 0, cacheWriteTokens: 0 }, null);
+        assert.ok(plainDesk.timer !== null, 'fold 记用量后必须立刻排上定时写盘');
+        await plainSaved.promise;
+        await plainDesk.saving;
+        assert.equal(plainDesk.dirty, false, '普通 fold 定时保存完成后应清除 dirty');
+        const plainDisk = JSON.parse(await fs.readFile(path.join(plainTimerRoot, 'desk.json'), 'utf8'));
+        assert.equal(plainDisk.ledger.days[Object.keys(plainDisk.ledger.days)[0]].direct.flash.inputTokens, 5);
+        await plainDesk.dispose();
+      } finally { await fs.rm(plainTimerRoot, { recursive: true, force: true }); }
+
+      // F1(2) & S4：fold 排好定时保存后，一次 keep 读回答报 EBUSY 失败，不得掐断定时器；无新事件且不调用 dispose 也须自动落盘用量（以显式落盘信号等待，不受磁盘写入慢 150ms 误红）。
+      const timerRoot = await fs.mkdtemp(path.join(os.tmpdir(), 'whalewing-desk-timer-'));
+      try {
+        let failOnce = true;
+        const flushed = Promise.withResolvers();
+        const flakyFs = {
+          ...fs,
+          readFile: async (target, enc) => {
+            if (failOnce && String(target).endsWith('round-err.json')) { failOnce = false; throw Object.assign(new Error('busy'), { code: 'EBUSY' }); }
+            return fs.readFile(target, enc);
+          },
+        };
+        const td = new ModelDesk({
+          root: timerRoot, services, stored: contract.desk.stored, fileSystem: flakyFs, now: () => clock, flushMs: 25,
+          writeAtomic: async (target, content, opts) => {
+            await new Promise(resolve => setTimeout(resolve, 40));
+            const out = await writeFileAtomic(target, content, opts);
+            if (target.endsWith('desk.json')) flushed.resolve();
+            return out;
+          },
+        });
+        try {
+          await td.load();
+          td.fold('direct', 'flash', { calls: 1, inputTokens: 7, outputTokens: 0, cacheReadTokens: 0, cacheWriteTokens: 0 }, null);
+          await assert.rejects(td.keep(mk('round-err'), '答'), { code: 'DESK_STORAGE' });
+          assert.ok(td.timer !== null, 'keep 失败后队尾必须立即恢复定时保存');
+          await flushed.promise;
+          await td.saving;
+          assert.equal(td.dirty, false, 'keep 失败后应恢复定时保存并自动落盘用量');
+          const savedDisk = JSON.parse(await fs.readFile(path.join(timerRoot, 'desk.json'), 'utf8'));
+          const dayKey = Object.keys(savedDisk.ledger.days)[0];
+          assert.equal(savedDisk.ledger.days[dayKey].direct.flash.inputTokens, 7);
+        } finally { await td.dispose(); }
+      } finally { await fs.rm(timerRoot, { recursive: true, force: true }); }
+
+      // G1 & S1：同轮多模型探测中，慢模型尚未返回时确认删除该轮，即使慢流忽略取消并迟到完成，也不得重建已删轮次或残留回答文件；空账本业务错误后 dispose 不误报退出失败。
+      const g1Root = await fs.mkdtemp(path.join(os.tmpdir(), 'whalewing-desk-g1-'));
+      try {
+        const slowEntered = Promise.withResolvers(), releaseSlow = Promise.withResolvers();
+        const sigObserved = Promise.withResolvers();
+        let sawAbortSignal = false;
+        const multiCatalog = { groups: [{ id: 'direct', name: '直连', models: [{ id: 'flash', name: 'Flash', reasoning: { efforts: [] } }, { id: 'sonnet', name: 'Sonnet', reasoning: { efforts: [] } }, { id: 'aware', name: 'Aware', reasoning: { efforts: [] } }] }], default: null, failures: [] };
+        const g1Services = () => ({
+          modelController: { catalog: async () => multiCatalog },
+          llm: {
+            prepareCall: async config => ({
+              config,
+              async *stream({ signal }) {
+                if (config.model === 'sonnet') {
+                  // 故意忽略 signal，模拟迟到流在 probeDelete 之后才返回。
+                  slowEntered.resolve();
+                  await releaseSlow.promise;
+                } else if (config.model === 'aware') {
+                  signal?.addEventListener('abort', () => { sawAbortSignal = true; sigObserved.resolve(); }, { once: true });
+                  await sigObserved.promise;
+                  throw Object.assign(new Error('aborted'), { name: 'AbortError' });
+                }
+                yield { type: 'text-delta', index: 0, text: '<svg xmlns="http://www.w3.org/2000/svg"><circle r="5"/></svg>' };
+                yield { type: 'finish', reason: { kind: 'stop' } };
+              },
+            }),
+          },
+        });
+        const g1Desk = new ModelDesk({ root: g1Root, services: g1Services, stored: contract.desk.stored, now: () => clock, flushMs: 60000 });
+        await g1Desk.load();
+        // S1：空账本对不存在的轮次标最佳报错后，dirty 为 false，后续 dispose 不得把已返回的业务错误再抛成退出写盘失败。
+        await assert.rejects(g1Desk.execute({ action: 'probeStar', runId: 'r-none', row: 'pelican|0', key: 'direct\nflash' }), { code: 'DESK_RUN_MISSING' });
+        assert.equal(g1Desk.dirty, false);
+        const s1Check = new ModelDesk({ root: g1Root, services: g1Services, stored: contract.desk.stored, now: () => clock, flushMs: 60000 });
+        await s1Check.load();
+        await assert.rejects(s1Check.execute({ action: 'probeStar', runId: 'r-none', row: 'pelican|0', key: 'direct\nflash' }), { code: 'DESK_RUN_MISSING' });
+        await s1Check.dispose();
+
+        const runId = 'r-same-run';
+        const slowProbe = g1Desk.execute({ action: 'probe', provider: 'direct', model: 'sonnet', runId, testId: 'pelican', classic: false, seed: 77 });
+        const awareProbe = g1Desk.execute({ action: 'probe', provider: 'direct', model: 'aware', runId, testId: 'pelican', classic: false, seed: 77 });
+        await slowEntered.promise;
+        await g1Desk.execute({ action: 'probe', provider: 'direct', model: 'flash', runId, testId: 'pelican', classic: false, seed: 77 });
+        await g1Desk.execute({ action: 'probeStar', runId, row: 'pelican|0', key: 'direct\nflash' });
+        assert.deepEqual((await g1Desk.execute({ action: 'probes' })).runs.map(r => r.runId), [runId]);
+        const afterDelete = await g1Desk.execute({ action: 'probeDelete', runId });
+        assert.deepEqual(afterDelete.runs, []);
+        await sigObserved.promise;
+        assert.equal(sawAbortSignal, true, 'probeDelete 应主动中止同轮在途探测');
+        releaseSlow.resolve();
+        await Promise.all([slowProbe, awareProbe]);
+        assert.deepEqual((await g1Desk.execute({ action: 'probes' })).runs, [], '同轮迟到回答绝不得复活已删除轮次');
+        await g1Desk.dispose();
+        const g1Reboot = new ModelDesk({ root: g1Root, services: g1Services, stored: contract.desk.stored, now: () => clock, flushMs: 60000 });
+        await g1Reboot.load();
+        assert.deepEqual((await g1Reboot.execute({ action: 'probes' })).runs, [], '重启后已删除轮次仍不存在');
+        await assert.rejects(fs.stat(path.join(g1Root, 'probes', `${runId}.json`)), { code: 'ENOENT' });
+        await g1Reboot.dispose();
+      } finally { await fs.rm(g1Root, { recursive: true, force: true }); }
+    } finally { await fs.rm(f1Root, { recursive: true, force: true }); }
+  } finally { await fs.rm(root, { recursive: true, force: true }); }
+});

@@ -60,7 +60,7 @@ test('AI的真实Typert声明指向独立whalewingAiWeb服务，懒域保存重�
 test('缺少真实profile或输入不合法时不打开AI持久域，也不退到全局身份', async t => {
   const h = await host(t, { noProfile: true }); let opens = 0;
   h.ctx.storageDomain.open = async () => { opens++; throw new Error('不应到达'); };
-  await assert.rejects(h.aiWebHost.manageAiWeb({ action: 'save', id: 'invalid', expectedRevision: 0, entry: {} }));
+  await assert.rejects(h.aiWebHost.manageAiWeb({ action: 'save', id: 'invalid', expectedRevision: 0, entry: {} }), { code: 'ZodError' });
   await assert.rejects(h.aiWebHost.manageAiWeb({ action: 'list' }), error => error.code === 'PROFILE_UNAVAILABLE');
   assert.equal(opens, 0); assert.equal(h.aiWebHost.resource.owner, undefined); assert.equal(h.aiWebHost.resource.pending.size, 0);
 });

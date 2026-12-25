@@ -129,3 +129,24 @@ test('给小鲸的回话：没让看、还没点都不带内容；主机等页�
   await tool.execute({ action: 'read', file: 'f1', reason: '看看' }, { signal: new AbortController().signal, agent: { session: { id: 's' } } });
   assert.ok(waited >= readWaitMs + 60_000 && waited < 5 * 60_000, String(waited));
 });
+
+test('回归 B13：本轮结束或再隔一轮另发消息后，未消费的“只这一次”自动失效，不跨轮泄漏', async () => {
+  const s = setup();
+  const call = s.ask('f1'); s.expire(); await call.done;
+  assert.match(s.pick('once'), /只这一次/);
+  // 紧跟点卡片触发的那一次 reset 保留本轮放行；小鲸这一轮没问 f1 就结束了，finish 必须清掉它。
+  s.gate.reset(s.job, [s.turn]);
+  s.gate.finish(s.turn);
+  const later = s.ask('f1'); await s.settle();
+  assert.equal(later.answer, undefined, 'finish 后未消费的 once 已清空，必须重新问');
+  s.pick('deny'); await later.done;
+
+  // 若不经过 finish 而直接再发一轮新消息（第二次 reset），未消费的 once 也必须失效。
+  const call2 = s.ask('f2'); s.expire(); await call2.done;
+  assert.match(s.pick('once'), /只这一次/);
+  s.gate.reset(s.job, [s.turn]);
+  s.gate.reset(s.job, [s.turn]);
+  const nextTurn = s.ask('f2'); await s.settle();
+  assert.equal(nextTurn.answer, undefined, '跨轮 reset 后未消费的 once 失效');
+  s.gate.close([s.turn]); await nextTurn.done;
+});

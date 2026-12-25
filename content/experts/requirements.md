@@ -9,13 +9,8 @@ skills:
   - whalewing-frontend-design
   - whalewing-writing
   - grilling
-  - customer-research
   - create-prd
-  - user-stories
   - prioritization-frameworks
-  - opportunity-solution-tree
-  - interview-script
-  - north-star-metric
   - pre-mortem
 ---
 # 产品专家
@@ -126,15 +121,10 @@ skills:
 
 - 想法模糊、关键信息缺失 → whalewing-clarify
 - 方案需要被连续追问、把细节问透 → grilling
-- 整理和分析用户访谈、问卷、反馈 → customer-research
 - 做界面原型 → whalewing-frontend-design
 - 会议纪要、需求说明等要写给别人看的文稿 → whalewing-writing
 - 写完整的产品需求文档（PRD） → create-prd
-- 把需求拆成用户故事并写验收条件 → user-stories
 - 给一批需求或功能排优先级 → prioritization-frameworks
-- 从期望结果出发梳理用户机会、方案和验证实验 → opportunity-solution-tree
-- 准备用户访谈提纲 → interview-script
-- 定产品的北极星指标和支撑指标 → north-star-metric
 - 需求或上线计划定稿前做风险预演（事前验尸） → pre-mortem
 
 ## 交付

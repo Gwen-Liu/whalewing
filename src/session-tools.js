@@ -24,10 +24,10 @@ export function limitSessionTools(scope, { applies, allow, reason }) {
     record.push(agent.ctx.tools.guard(exec => allow.includes(exec.name) ? undefined : reason));
     // restrict 写了它不认识的名字会报错（比如那个工具所在的功能没开）：先照全的试，不行就只留这个会话现在看得到的那几个再试。
     // 两次都没装上也不要紧：守卫已经在拦，只是模型会多看到几个用不了的工具。
-    const restrict = list => { try { record.push(agent.ctx.tools.restrict({ allow: list })); return true; } catch { return false; } };
+    const restrict = list => { try { record.push(agent.ctx.tools.restrict({ allow: list })); return true; } catch { /* 宿主不支持收窄时仍由工具守卫兜底拦截 */ return false; } };
     // DSH 0.3.0 的 PTC 模式下 tools.get 只认 run_code，列不出别的工具：这时不再试（照列到的空表会把程序里能调的工具全藏掉），只靠守卫拦。
     if (!restrict(allow)) {
-      const known = name => { try { return Boolean(scope.tools.get(name, agent)); } catch { return false; } };
+      const known = name => { try { return Boolean(scope.tools.get(name, agent)); } catch { /* 查询受限时按工具不可见处理 */ return false; } };
       if (!known('run_code')) restrict(allow.filter(known));
     }
     record.push(agent.ctx.effect(() => () => { if (owned.get(agent) === record) owned.delete(agent); }, 'whalewing session tools'));

@@ -51,27 +51,29 @@ export function capPins(state, date) {
  * 线程崩溃会带倒整个 DSH，子进程崩溃只结束它自己。结果收到即算数，之后子进程怎么退出都不影响。
  * 超时、取消时直接结束子进程。
  */
-export function parseInProcess(bytes, filename, signal) {
+export function parseInProcess(bytes, filename, signal, spawn) {
   return new Promise((resolve, reject) => {
-    const child = fork(fileURLToPath(new URL('./parse-process.js', import.meta.url)), [], { serialization: 'advanced', execArgv: ['--max-old-space-size=3072'], stdio: ['ignore', 'ignore', 'pipe', 'ipc'], windowsHide: true });
-    let outcome = null, stderr = '';
-    const finish = (error, book) => {
-      if (outcome) return;
-      outcome = { error, book };
+    if (signal?.aborted) { reject(signal.reason ?? libraryError('ABORTED', '已取消')); return; }
+    const options = { serialization: 'advanced', execArgv: ['--max-old-space-size=3072'], stdio: ['ignore', 'ignore', 'pipe', 'ipc'], windowsHide: true };
+    const child = spawn ? spawn(fileURLToPath(new URL('./parse-process.js', import.meta.url)), [], options) : fork(fileURLToPath(new URL('./parse-process.js', import.meta.url)), [], options);
+    let settled = false, stderr = '';
+    const settle = (error, book) => {
+      if (settled) return;
+      settled = true;
       clearTimeout(timer); signal?.removeEventListener('abort', cancel);
-      if (error) child.kill();
+      if (error) { try { child.kill(); } catch { /* 进程可能未启动或已退出 */ } reject(error); }
+      else resolve(book);
     };
-    const cancel = () => finish(signal.reason ?? libraryError('ABORTED', '已取消'));
-    const timer = setTimeout(() => finish(new BookError('解析超过 5 分钟仍未完成，文件可能过大或结构异常', 'BOOK_TIMEOUT')), libraryLimits.parseMs);
+    const cancel = () => settle(signal.reason ?? libraryError('ABORTED', '已取消'));
+    const timer = setTimeout(() => settle(new BookError('解析超过 5 分钟仍未完成，文件可能过大或结构异常', 'BOOK_TIMEOUT')), libraryLimits.parseMs);
     signal?.addEventListener('abort', cancel, { once: true });
     child.stderr.on('data', data => { stderr = (stderr + data).slice(-2000); });
-    child.once('message', message => message.ok ? finish(null, message.book) : finish(new BookError(message.message, message.code)));
-    child.once('error', error => finish(new BookError(`解析进程启动失败：${String(error?.message || error).slice(0, 300)}`, 'BOOK_PARSE')));
-    child.once('exit', code => {
-      finish(new BookError(/heap out of memory|allocation failed/i.test(stderr) ? '电子书太大，解析时内存不足' : `解析进程意外结束（退出码 ${code}）`, 'BOOK_PARSE'));
-      if (outcome.error) reject(outcome.error); else resolve(outcome.book);
-    });
-    child.send({ bytes, filename }, error => { if (error) finish(new BookError(`无法把文件交给解析进程：${error.message}`, 'BOOK_PARSE')); });
+    child.once('message', message => message.ok ? settle(null, message.book) : settle(new BookError(message.message, message.code)));
+    child.once('error', error => settle(new BookError(`解析进程启动失败：${String(error?.message || error).slice(0, 300)}`, 'BOOK_PARSE')));
+    const onDone = code => settle(new BookError(/heap out of memory|allocation failed/i.test(stderr) ? '电子书太大，解析时内存不足' : `解析进程意外结束（退出码 ${code}）`, 'BOOK_PARSE'));
+    child.once('exit', onDone);
+    child.once('close', onDone);
+    child.send({ bytes, filename }, error => { if (error) settle(new BookError(`无法把文件交给解析进程：${error.message}`, 'BOOK_PARSE')); });
   });
 }
 
@@ -103,13 +105,23 @@ export class Library {
     return root;
   }
 
-  /** 清理上次异常退出留下的半成品：未完成的导入、待删目录、上传临时文件、书目里没有的书目录。 */
+  /** 清理上次异常退出留下的半成品：未完成的导入、已不在书目里的待删目录、上传临时文件、书目里没有的书目录；仍在书目里的待删目录改回原位。 */
   async cleanup(root) {
     const state = await this.load(root);
     const known = new Set(state.books.map(book => book.id));
     for (const entry of await fs.readdir(path.join(root, 'books'), { withFileTypes: true })) {
       if (!entry.isDirectory()) continue;
-      if (/^\.(?:incoming|trash)-/.test(entry.name) || uuid.test(entry.name) && !known.has(entry.name)) await fs.rm(path.join(root, 'books', entry.name), { recursive: true, force: true });
+      if (entry.name.startsWith('.trash-')) {
+        const id = entry.name.slice('.trash-'.length);
+        const target = path.join(root, 'books', id), trash = path.join(root, 'books', entry.name);
+        if (uuid.test(id) && known.has(id)) {
+          const existsTarget = await fs.stat(target).then(() => true, () => false);
+          if (!existsTarget) { await fs.rename(trash, target).catch(() => {}); continue; }
+        }
+        await fs.rm(trash, { recursive: true, force: true });
+        continue;
+      }
+      if (entry.name.startsWith('.incoming-') || uuid.test(entry.name) && !known.has(entry.name)) await fs.rm(path.join(root, 'books', entry.name), { recursive: true, force: true });
     }
     for (const entry of await fs.readdir(path.join(root, 'uploads'))) await fs.rm(path.join(root, 'uploads', entry), { force: true });
   }
@@ -315,11 +327,24 @@ export class Library {
     });
   }
   async remove({ id }, signal) {
-    const result = await this.change(signal, async (state, root) => {
+    const root = await this.root(signal);
+    const result = await this.locked(root, signal, async () => {
+      const state = await this.load(root);
       this.find(state, id);
       state.books = state.books.filter(book => book.id !== id);
-      // 先从书目里去掉并改名待删，删目录失败也不会再显示。
-      await fs.rename(path.join(root, 'books', id), path.join(root, 'books', `.trash-${id}`)).catch(error => { if (error.code !== 'ENOENT') throw error; });
+      const target = path.join(root, 'books', id), trash = path.join(root, 'books', `.trash-${id}`);
+      let moved = false;
+      try {
+        await fs.rename(target, trash);
+        moved = true;
+      } catch (error) { if (error.code !== 'ENOENT') throw error; }
+      try {
+        await this.save(root, state);
+      } catch (error) {
+        // library.json 写入失败时把已移到待删的副本改回原位，防止下次启动清理误删仍在书目里的书。
+        if (moved) await fs.rename(trash, target).catch(() => {});
+        throw error;
+      }
       return { removed: id, library: this.view(state), root };
     });
     await fs.rm(path.join(result.root, 'books', `.trash-${id}`), { recursive: true, force: true }).catch(() => {});
@@ -434,7 +459,7 @@ export class Library {
       let total = 0;
       for await (const chunk of response.body ?? []) {
         total += chunk.length;
-        if (total > limit) throw libraryError('LIBRARY_SIZE', '文件超过大小上限');
+        if (total > limit) { await response.body?.cancel?.().catch(() => {}); throw libraryError('LIBRARY_SIZE', '文件超过大小上限'); }
         chunks.push(chunk);
       }
       return Buffer.concat(chunks);

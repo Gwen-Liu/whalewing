@@ -59,7 +59,7 @@ export function offsetOf(flow, container, offset) {
   const probe = container.ownerDocument.createRange();
   probe.setStart(container, offset); probe.collapse(true);
   let total = 0;
-  for (const [at, node] of flow.nodes.entries()) { if (probe.comparePoint(node, node.data.length) > 0) total = flow.starts[at] + node.data.length; else break; }
+  for (const [at, node] of flow.nodes.entries()) { if (probe.comparePoint(node, node.data.length) <= 0) total = flow.starts[at] + node.data.length; else break; }
   return total;
 }
 
