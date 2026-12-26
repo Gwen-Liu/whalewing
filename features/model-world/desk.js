@@ -50,7 +50,15 @@ export class ModelDesk {
   markDeletedRun(runId) {
     this.deletedRuns.delete(runId);
     this.deletedRuns.add(runId);
-    while (this.deletedRuns.size > 200) this.deletedRuns.delete(this.deletedRuns.values().next().value);
+    this.#trimDeletedRuns();
+  }
+  #trimDeletedRuns() {
+    // 保留最近 200 轮；更早但还在查目录、调模型或排队写入的轮次，等最后一个请求退出再清理。
+    let older = this.deletedRuns.size - 200;
+    for (const id of this.deletedRuns) {
+      if (older-- <= 0) break;
+      if (!this.activeProbes.has(id)) this.deletedRuns.delete(id);
+    }
   }
   today() { return dayOf(this.now()); }
   markDirty() { this.revision += 1; this.dirty = true; }
@@ -256,19 +264,31 @@ export class ModelDesk {
   // ---- 模型测智 ----
   /** 直接调一次模型，不建会话。失败（没配 Key、被限流、超时）记成这一格的错误，不抛给整轮。 */
   async probe(input, signal) {
-    const { llm } = this.services();
-    if (typeof llm?.prepareCall !== 'function') fail('DESK_UNAVAILABLE', '当前 DSH 不能直接调用模型，模型测智用不了');
-    const selected = await this.target(input), question = probeQuestion(input.testId, input.seed, input.classic), started = this.now();
     const runAbort = new AbortController();
     const effectiveSignal = AbortSignal.any([runAbort.signal, ...(signal ? [signal] : [])]);
     let activeGroup = this.activeProbes.get(input.runId);
     if (!activeGroup) { activeGroup = new Set(); this.activeProbes.set(input.runId, activeGroup); }
     activeGroup.add(runAbort);
-    if (this.deletedRuns.has(input.runId)) runAbort.abort(abortError('这一轮测智已删除'));
+    try {
+      if (this.deletedRuns.has(input.runId)) runAbort.abort(abortError('这一轮测智已删除'));
+      return await this.#runProbe(input, effectiveSignal);
+    } finally {
+      activeGroup.delete(runAbort);
+      if (activeGroup.size === 0) {
+        this.activeProbes.delete(input.runId);
+        this.#trimDeletedRuns();
+      }
+    }
+  }
+  async #runProbe(input, effectiveSignal) {
+    const { llm } = this.services();
+    if (typeof llm?.prepareCall !== 'function') fail('DESK_UNAVAILABLE', '当前 DSH 不能直接调用模型，模型测智用不了');
+    const selected = await this.target(input), question = probeQuestion(input.testId, input.seed, input.classic), started = this.now();
     let reply = '', usage = null, finish = 'stop', error = null;
     try {
       effectiveSignal.throwIfAborted();
       const call = await llm.prepareCall(selected, effectiveSignal);
+      effectiveSignal.throwIfAborted();
       const assembler = new BlockAssembler();
       for await (const chunk of call.stream({ ...call.config, messages: [createUserMessage({ content: [{ type: 'text', text: question.prompt }], source: { kind: 'whalewing-model-probe' } })], purpose: 'whalewing-model-probe', signal: effectiveSignal })) { effectiveSignal.throwIfAborted(); assembler.push(chunk); }
       const end = assembler.finish;
@@ -280,9 +300,6 @@ export class ModelDesk {
     } catch (failure) {
       if (effectiveSignal.aborted) { finish = 'aborted'; error = '已停止或超时'; }
       else { finish = 'error'; error = `调用没有成功：${failure?.message ?? failure}`.slice(0, 1000); }
-    } finally {
-      activeGroup.delete(runAbort);
-      if (activeGroup.size === 0) this.activeProbes.delete(input.runId);
     }
     if (usage) this.fold(selected.provider, selected.model, usage, null);
     const judged = probeGrade(question, reply);
@@ -376,11 +393,11 @@ export class ModelDesk {
         this.state.runs = nextRuns;
         if (targetRevision > this.savedRevision) this.savedRevision = targetRevision;
         this.dirty = this.revision > this.savedRevision;
-        await this.fs.rm(this.replyFile(input.runId), { force: true }).catch(() => { /* 索引已删除该轮次，残留回答清理失败不阻塞 */ });
       }
       this.markDeletedRun(input.runId);
       const inflight = this.activeProbes.get(input.runId);
       if (inflight) for (const controller of inflight) controller.abort(abortError('这一轮测智已删除'));
+      if (at >= 0) await this.fs.rm(this.replyFile(input.runId), { force: true }).catch(() => { /* 索引已删除该轮次，残留回答清理失败不阻塞 */ });
       return { runs: structuredClone(this.state.runs) };
     });
   }

@@ -186,7 +186,7 @@ export function tokenizeJs(text) {
     }
     // 标点与运算符
     const start = i;
-    if ((ch === '+' && next === '+') || (ch === '-' && next === '-') || (ch === '=' && next === '>') || (ch === '?' && next === '.')) {
+    if ((ch === next && '+-?&|'.includes(ch)) || (ch === '=' && next === '>') || (ch === '?' && next === '.')) {
       i += 2;
       push('punct', text.slice(start, i), start, i);
       continue;
@@ -358,9 +358,14 @@ function isNullishMatcher(argTokens) {
     let depth = 0;
     for (let i = 1; i < inner.length; i++) {
       const tok = inner[i];
+      if (tok.type === 'template-head') { depth++; continue; }
+      if (tok.type === 'template-tail') { depth--; continue; }
       if (tok.type === 'punct' && (tok.value === '(' || tok.value === '[' || tok.value === '{')) { depth++; continue; }
       if (tok.type === 'punct' && (tok.value === ')' || tok.value === ']' || tok.value === '}')) { depth--; continue; }
-      if (depth === 0 && tok.type === 'punct' && ['??', '||', '&&', '?', ':', ','].includes(tok.value)) return false;
+      if (depth !== 0 || tok.type !== 'punct') continue;
+      // void 的结果为 undefined：&& 会短路，只有 || 和 ?? 才会采用右侧匹配器。
+      if (tok.value === '||' || tok.value === '??') return isNullishMatcher(inner.slice(i + 1));
+      if (['?', ':', ','].includes(tok.value)) return false;
     }
     return depth === 0;
   }

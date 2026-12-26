@@ -330,6 +330,7 @@ export class Vault {
     const stat = await exists(this.root);
     const recovery = await this.readInternal('.whalewing/initializing.json');
     if (stat && (!stat.isDirectory() || ((await fs.readdir(this.root)).length && !recovery))) fail('ROOT_NOT_EMPTY', '目标目录已有内容；请选择新的独立目录，不覆盖既有知识库');
+    abort(signal);
     await fs.mkdir(this.root, { recursive: true });
     await fs.mkdir(path.join(this.root, '.whalewing'), { recursive: true });
     const initLockPath = await this.resolve('.whalewing/init.lock', true);
@@ -340,7 +341,9 @@ export class Vault {
     try {
       const date = recovery ? parseVaultJson(recovery.content, 'RECOVERY', '初始化恢复记录损坏').date : localDate();
       if (typeof date !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(date)) fail('RECOVERY', '初始化恢复记录损坏');
-      if (!recovery) await this.atomic('.whalewing/initializing.json', JSON.stringify({ date }) + '\n', signal);
+      // 建好内部目录后必须先写完恢复标记，否则中途取消后，重试会把刚建的目录当成陌生目录。
+      if (!recovery) await this.atomic('.whalewing/initializing.json', JSON.stringify({ date }) + '\n');
+      abort(signal);
       for (const folder of [...zones, ...layout]) await fs.mkdir(path.join(this.root, ...folder.split('/')), { recursive: true });
       for (const folder of ['skills', 'candidates', 'disabled', 'recovery']) await fs.mkdir(path.join(this.root, '.whalewing', folder), { recursive: true });
       const bundle = await bundleFiles(date), hashes = {};
@@ -369,9 +372,9 @@ export class Vault {
       await fs.unlink(await this.resolve('.whalewing/initializing.json', true));
       return { initialized: true, root: this.root, files: initializedFiles };
     } catch (error) {
-      // 保留半成品供用户检查，绝不递归清空可能已被其它进程使用的目录。
-      error.message += `；初始化未完成，保留目录 ${this.root}`;
-      throw error;
+      // 取消原因可能是只读的 DOMException；不改写原异常，也不清空可能已被其它进程使用的目录。
+      if (signal?.aborted && error === signal.reason) throw error;
+      throw Object.assign(new Error(`${error.message}；初始化未完成，保留目录 ${this.root}`, { cause: error }), { name: error.name, code: error.code });
     } finally {
       await initLock.close();
       await fs.unlink(initLockPath);

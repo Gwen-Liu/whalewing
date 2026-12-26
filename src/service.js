@@ -102,25 +102,37 @@ export class WhalewingCore {
   }
 
   async ensureReady(signal) {
-    // 首次并发请求共用初始化；失败解除占位，修复目录后可从原入口重试。
-    const ready = this.ready ??= (async () => {
-      if (!(await this.vault.initialized())) {
-        await this.vault.initialize(signal);
-        this.dependencies.changed?.();
-      }
-      // 随包骨架每个实例核对一次；失败不阻断知识使用，下次请求重试。
-      if (this.bundle) return;
-      try {
-        this.bundle = await this.vault.upgrade(signal);
-        this.bundleIssue = undefined;
-        if (this.bundle.added.length || this.bundle.updated.length || this.bundle.replaced.length) this.dependencies.changed?.();
-      } catch (error) {
-        abort(signal);
-        this.bundleIssue = error.message;
-      }
-    })();
-    try { await ready; }
-    finally { if (this.ready === ready) this.ready = undefined; }
+    abort(signal);
+    abort(this.closing.signal);
+    // 页面刷新只取消自己的等待。共享建库由宿主限时和中止，卸载时即使已无人等待也要等它释放文件锁。
+    if (!this.ready) {
+      const task = this.#prepareVault(AbortSignal.any([this.closing.signal, AbortSignal.timeout(this.vault.limits.operationMs)]));
+      this.ready = task;
+      this.pending.add(task);
+      const release = () => { this.pending.delete(task); this.ready = undefined; };
+      task.then(release, release);
+    }
+    const ready = this.ready;
+    return observeRead(() => ready, signal);
+  }
+
+  async #prepareVault(signal) {
+    if (!(await this.vault.initialized())) {
+      await this.vault.initialize(signal);
+      abort(signal);
+      this.dependencies.changed?.();
+    }
+    // 随包骨架每个实例核对一次；失败不阻断知识使用，下次请求重试。
+    if (this.bundle) return;
+    try {
+      this.bundle = await this.vault.upgrade(signal);
+      abort(signal);
+      this.bundleIssue = undefined;
+      if (this.bundle.added.length || this.bundle.updated.length || this.bundle.replaced.length) this.dependencies.changed?.();
+    } catch (error) {
+      abort(signal);
+      this.bundleIssue = error.message;
+    }
   }
 
   /**

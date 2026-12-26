@@ -126,6 +126,111 @@ test('首个知识请求自动建库，并发只初始化一次，不登记来�
   assert.equal(count, 1);
 });
 
+// 在首次建库的恢复标记处暂停真实文件写入，控制请求取消与宿主退出的先后顺序。
+function pauseMarker(core) {
+  const entered = Promise.withResolvers(), resume = Promise.withResolvers();
+  const atomic = core.vault.atomic.bind(core.vault);
+  core.vault.atomic = async (...args) => {
+    if (args[0] === '.whalewing/initializing.json') { entered.resolve(); await resume.promise; }
+    return atomic(...args);
+  };
+  return { entered: entered.promise, resume: resume.resolve };
+}
+
+test('首次建库期间刷新：旧页面取消只结束自己的等待，新页面共享原任务且能读到目录', async t => {
+  const { root, defer } = await fixture(t);
+  const core = new WhalewingCore(path.join(root, 'vault'), { skillsRoot: path.join(root, 'skills'), schedule: () => undefined });
+  const marker = pauseMarker(core);
+  defer(async () => { marker.resume(); await core.dispose(); });
+  const controller = new AbortController();
+  const actions = [];
+  const dispatch = core.dispatch.bind(core);
+  core.dispatch = (args, caller) => { actions.push(args.action); return dispatch(args, caller); };
+  const first = core.execute({ action: 'status' }, { kind: 'human', signal: controller.signal });
+  await marker.entered;
+  const opening = core.ready;
+  controller.abort();
+  let left = false;
+  const cancelled = assert.rejects(first, { name: 'AbortError' }).then(() => { left = true; });
+  await new Promise(setImmediate);
+  const leftBeforeResume = left;
+  assert.equal(core.ready, opening, '取消单个页面不能释放初始化占位');
+  const current = core.execute({ action: 'status' }, { kind: 'human' });
+  const browse = core.execute({ action: 'browse', directory: '' }, { kind: 'human' });
+  marker.resume();
+  const [, status, directory] = await Promise.all([cancelled, current, browse]);
+  assert.equal(leftBeforeResume, true, '无需等磁盘写入完成才通知旧页面取消');
+  assert.deepEqual(actions.sort(), ['browse', 'status'], '旧页面取消后不再执行它的业务请求');
+  assert.equal(status.initialized, true);
+  assert.ok(directory.folders.some(entry => entry.path === '00-系统'));
+  assert.equal(core.ready, undefined);
+  assert.equal((await core.vault.files()).length, 22);
+});
+
+test('唯一请求同步取消后，共享任务的失败仍会清理；已取消的请求不会另起建库', async t => {
+  const { root, defer } = await fixture(t);
+  const core = new WhalewingCore(path.join(root, 'vault'), { skillsRoot: path.join(root, 'skills'), schedule: () => undefined });
+  defer(() => core.dispose());
+  await fs.mkdir(core.vault.root);
+  await fs.writeFile(path.join(core.vault.root, 'other.txt'), '不要覆盖');
+  const controller = new AbortController();
+  const pending = core.execute({ action: 'status' }, { kind: 'human', signal: controller.signal });
+  controller.abort();
+  await assert.rejects(pending, { name: 'AbortError' });
+  await core.dispose();
+  assert.equal(core.ready, undefined);
+  assert.equal(core.pending.size, 0);
+  await assert.rejects(core.ensureReady(controller.signal), { name: 'AbortError' });
+  assert.deepEqual(await fs.readdir(core.vault.root), ['other.txt']);
+});
+
+test('首次写恢复标记时卸载：等写入结束再释放锁，保留取消原因，新实例可以继续建库', async t => {
+  const { root, defer } = await fixture(t);
+  const changes = [];
+  const create = () => new WhalewingCore(path.join(root, 'vault'), { skillsRoot: path.join(root, 'skills'), schedule: () => undefined, changed: () => changes.push('changed') });
+  const core = create();
+  const marker = pauseMarker(core);
+  defer(async () => { marker.resume(); await core.dispose(); });
+  const controller = new AbortController();
+  const first = core.execute({ action: 'status' }, { kind: 'human', signal: controller.signal });
+  await marker.entered;
+  const opening = core.ready;
+  controller.abort();
+  const cancelled = assert.rejects(first, { name: 'AbortError' });
+  await new Promise(setImmediate);
+  let closed = false;
+  const stopping = core.dispose().then(() => { closed = true; });
+  const interrupted = assert.rejects(opening, /鲸翼已卸载/);
+  await new Promise(setImmediate);
+  const closedEarly = closed;
+  marker.resume();
+  await Promise.all([cancelled, interrupted, stopping]);
+  assert.equal(closedEarly, false);
+  assert.deepEqual(changes, []);
+  assert.deepEqual(await fs.readdir(path.join(core.vault.root, '.whalewing')), ['initializing.json']);
+  const reopened = create();
+  defer(() => reopened.dispose());
+  assert.equal((await reopened.execute({ action: 'status' }, { kind: 'human' })).initialized, true);
+  assert.equal((await reopened.vault.files()).length, 22);
+});
+
+test('建库中取消保留只读的 AbortError，未带恢复标记的陌生目录仍拒绝接管', async t => {
+  const { root, defer } = await fixture(t);
+  const core = new WhalewingCore(path.join(root, 'vault'), { skillsRoot: path.join(root, 'skills'), schedule: () => undefined });
+  const marker = pauseMarker(core);
+  defer(async () => { marker.resume(); await core.dispose(); });
+  const controller = new AbortController();
+  const operation = core.vault.initialize(controller.signal);
+  await marker.entered;
+  controller.abort();
+  marker.resume();
+  await assert.rejects(operation, error => error === controller.signal.reason && error.name === 'AbortError');
+  const hidden = path.join(core.vault.root, '.whalewing');
+  assert.deepEqual(await fs.readdir(hidden), ['initializing.json']);
+  await fs.rename(path.join(hidden, 'initializing.json'), path.join(root, 'saved-marker.json'));
+  await assert.rejects(core.vault.initialize(), { code: 'ROOT_NOT_EMPTY' });
+});
+
 test('自动初始化拒绝陌生非空目录且失败可重试，原件字节保持', async t => {
   const { root, defer } = await fixture(t);
   const core = new WhalewingCore(path.join(root, 'vault'), { skillsRoot: path.join(root, 'skills'), schedule: () => undefined });

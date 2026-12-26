@@ -5213,23 +5213,29 @@ test('回归 R5：编辑技能保存后迟到的旧列表响应，不得把随�
   f.unmount();
 });
 
-test('回归 F4/G2/G3：退役个人技能在列表与打开的详情抽屉状态严格一致（覆盖同哈希列表诊断继承、发现未知、变哈希与单项新错误优先）', async () => {
-  const textOf = node => typeof node === 'string' ? node : !node || typeof node !== 'object' ? '' : Array.isArray(node) ? node.map(textOf).join('') : textOf(node.props?.children);
-  const drawerStatus = tree => {
-    const dialog = nodes(tree).find(node => node.type === 'dialog');
-    assert.ok(dialog, '详情抽屉必须已打开');
-    const dl = nodes(dialog).find(node => node.type === 'dl');
-    assert.ok(dl, '详情抽屉应包含属性列表 dl');
-    const items = nodes(dl).filter(node => node.type === 'dt' || node.type === 'dd');
-    const idx = items.findIndex(node => node.type === 'dt' && textOf(node) === '状态');
-    assert.ok(idx >= 0 && items[idx + 1]?.type === 'dd', '详情抽屉 dl 必须有“状态”项');
-    return {
-      dialog,
-      statusText: textOf(items[idx + 1]),
-      statusTitle: items[idx + 1].props?.title ?? '',
-      notices: nodes(dialog).filter(node => node.type === 'p' && String(node.props?.className ?? '').includes('ww-notice')).map(textOf),
-    };
+const textOf = node => typeof node === 'string' ? node : !node || typeof node !== 'object' ? '' : Array.isArray(node) ? node.map(textOf).join('') : textOf(node.props?.children);
+const drawerStatus = tree => {
+  const dialog = nodes(tree).find(node => node.type === 'dialog');
+  assert.ok(dialog, '详情抽屉必须已打开');
+  // 只在打开的抽屉里找操作，不能把背景列表中的同名按钮算进去。
+  const edit = button(dialog, '编辑技能');
+  for (const [name, action] of [['编辑技能', edit], ['删除用户技能', button(dialog, '删除用户技能')]]) {
+    assert.equal(action.props.disabled, false, name);
+    assert.equal(typeof action.props.onClick, 'function', name);
+  }
+  const dl = nodes(dialog).find(node => node.type === 'dl');
+  assert.ok(dl, '详情抽屉应包含属性列表 dl');
+  const items = nodes(dl).filter(node => node.type === 'dt' || node.type === 'dd');
+  const idx = items.findIndex(node => node.type === 'dt' && textOf(node) === '状态');
+  assert.ok(idx >= 0 && items[idx + 1]?.type === 'dd', '详情抽屉 dl 必须有“状态”项');
+  return {
+    edit: edit.props.onClick,
+    statusText: textOf(items[idx + 1]),
+    notices: nodes(dialog).filter(node => node.type === 'p' && String(node.props?.className ?? '').includes('ww-notice')).map(textOf),
   };
+};
+
+test('回归 F4/G2/G3：退役个人技能在列表与打开的详情抽屉状态严格一致（覆盖同哈希列表诊断继承、发现未知、变哈希与单项新错误优先）', async () => {
   const baseBody = '---\nname: old-skill\ndescription: 旧内置改过的个人版\n---\n正文\n';
   const cases = [
     { label: 'available同版', listDiscovery: 'available', listIssue: undefined, readHash: 'h-ret', readIssue: undefined, expectListStatus: '', expectDrawerStatus: '可以用', expectUsable: true, expectNotice: null },
@@ -5281,6 +5287,10 @@ test('回归 F4/G2/G3：退役个人技能在列表与打开的详情抽屉状�
     if (itemCase.expectUsable) assert.match(retiredNotice, /可继续使用、编辑或删除/);
     else assert.doesNotMatch(retiredNotice, /可继续使用/, `${itemCase.label}: 非可用态抽屉绝不能写可继续使用`);
     if (itemCase.expectNotice) assert.ok(info.notices.some(text => itemCase.expectNotice.test(text)), `${itemCase.label}: 抽屉必须展示预期诊断`);
+    await info.edit();
+    const editor = nodes(f.render()).find(node => node.type?.name === 'SkillEditor');
+    assert.equal(editor.props.entry.id, readEntry.id);
+    assert.equal(editor.props.entry.content, baseBody);
     f.unmount();
   }
 });
@@ -5291,19 +5301,6 @@ test('回归 G2 真实宿主联测：同目录损坏文件触发真实候选读�
   const path = await import('node:path');
   const { SkillLibrary } = await import('../src/skills.js');
   const { Vault } = await import('../src/vault.js');
-  const textOf = node => typeof node === 'string' ? node : !node || typeof node !== 'object' ? '' : Array.isArray(node) ? node.map(textOf).join('') : textOf(node.props?.children);
-  const drawerStatus = tree => {
-    const dialog = nodes(tree).find(node => node.type === 'dialog');
-    assert.ok(dialog, '详情抽屉必须已打开');
-    const dl = nodes(dialog).find(node => node.type === 'dl');
-    const items = nodes(dl).filter(node => node.type === 'dt' || node.type === 'dd');
-    const idx = items.findIndex(node => node.type === 'dt' && textOf(node) === '状态');
-    assert.ok(idx >= 0 && items[idx + 1]?.type === 'dd');
-    return {
-      statusText: textOf(items[idx + 1]),
-      notices: nodes(dialog).filter(node => node.type === 'p' && String(node.props?.className ?? '').includes('ww-notice')).map(textOf),
-    };
-  };
   const root = await fs.mkdtemp(path.join(os.tmpdir(), 'whalewing-g2-real-'));
   try {
     const vaultRoot = path.join(root, 'vault');
@@ -5356,6 +5353,10 @@ test('回归 G2 真实宿主联测：同目录损坏文件触发真实候选读�
     const changedHashInfo = drawerStatus(f.render());
     assert.equal(changedHashInfo.statusText, '未确认', '打开前目标文件已变更时抽屉应显示未确认而非可以用或旧版故障');
     assert.ok(changedHashInfo.notices.every(text => !text.includes('可继续使用')));
+    await changedHashInfo.edit();
+    const editor = nodes(f.render()).find(node => node.type?.name === 'SkillEditor');
+    assert.equal(editor.props.entry.id, 'retired-builtin/SKILL.md');
+    assert.equal(editor.props.entry.content, await fs.readFile(targetFile, 'utf8'));
     f.unmount();
   } finally {
     await fs.rm(root, { recursive: true, force: true });

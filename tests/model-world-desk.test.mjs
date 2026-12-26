@@ -15,16 +15,16 @@ const catalog = { default: { provider: 'direct', model: 'flash', reasoningEffort
   { id: 'relay', name: '转发站', models: [{ id: 'sonnet', name: 'Sonnet' }] }] };
 
 /** 一套假的 DSH 服务：记下谁被调用，模型流按给定的分片回放。 */
-async function desk({ chunks, list = [] } = {}) {
+async function desk({ chunks, list = [], readCatalog = async () => catalog } = {}) {
   const root = await fs.mkdtemp(path.join(os.tmpdir(), 'whalewing-desk-')), calls = { saved: [], selected: [], prepared: [], prompts: [] };
   let current = { ...catalog.default };
   const services = () => ({
-    modelController: { catalog: async () => catalog },
+    modelController: { catalog: readCatalog },
     sessionController: { list: async () => ({ items: list }), resolveAgent: async id => ({ agent: { model: { select: value => calls.selected.push([id, value]) } } }) },
     agentDefaultModel: { currentSelection: () => current, saveSelection: async value => { calls.saved.push(value); current = value; } },
     // DSH 的设置服务只有 describe()（没有 get）：每节一项，value 是这一节能在设置页改的配置；渠道在哪一节、哪条路径由 llm 的渠道目录给出。
     settings: { describe: () => [{ ns: 'ui-settings', value: {} }, { ns: 'llm-pi-ai', value: { providers: { relay: { baseURL: 'https://relay.example.com/v1', apiKeyEnv: 'SECRET_NAME' }, direct: { baseURL: 'https://api.deepseek.com' } } } }] },
-    llm: { listConfigurableProviders: () => [{ provider: 'direct', settingsNs: 'llm-pi-ai', settingsPath: ['providers', 'direct'] }, { provider: 'relay', settingsNs: 'llm-pi-ai', settingsPath: ['providers', 'relay'] }], async prepareCall(config) { calls.prepared.push(config); return { config, async *stream(options) { calls.prompts.push(options.messages[0].content[0].text); for (const chunk of typeof chunks === 'function' ? chunks(config, options) : chunks ?? []) yield chunk; } }; } },
+    llm: { listConfigurableProviders: () => [{ provider: 'direct', settingsNs: 'llm-pi-ai', settingsPath: ['providers', 'direct'] }, { provider: 'relay', settingsNs: 'llm-pi-ai', settingsPath: ['providers', 'relay'] }], async prepareCall(config) { calls.prepared.push(config); return { config, async *stream(options) { calls.prompts.push(options.messages[0].content[0].text); for await (const chunk of typeof chunks === 'function' ? chunks(config, options) : chunks ?? []) yield chunk; } }; } },
   });
   const make = () => new ModelDesk({ root, services, stored: contract.desk.stored, now: () => now, flushMs: 60000 });
   const instance = make();
@@ -131,6 +131,128 @@ test('模型没答完或调用失败记成这一格的结果，不让整轮失�
   const drawn = await canned.run({ action: 'probe', runId: 'r-canned', testId: 'pelican', seed: 5, classic: false, provider: 'relay', model: 'sonnet' });
   assert.deepEqual([drawn.grade.made, drawn.grade.pass], [false, null]); assert.match(drawn.grade.note, /可能不是按这次的题现做的/);
   await canned.cleanup();
+});
+
+const probeInput = (runId, model = 'flash') => ({ action: 'probe', runId, provider: model === 'flash' ? 'direct' : 'relay', model, testId: 'pelican', classic: false, seed: 77 });
+
+test('测智删除满 200 轮后，仍在读目录或等待慢流的请求都不得重建已删记录', async t => {
+  const reading = Promise.withResolvers(), catalogReady = Promise.withResolvers();
+  const streaming = Promise.withResolvers(), streamReady = Promise.withResolvers();
+  let pauseCatalog = false;
+  const d = await desk({
+    readCatalog: async () => {
+      if (pauseCatalog) { reading.resolve(); await catalogReady.promise; }
+      return catalog;
+    },
+    async *chunks(config) {
+      if (config.model === 'sonnet') { streaming.resolve(); await streamReady.promise; }
+      yield* reply('迟到的回答');
+    },
+  });
+  t.after(async () => { catalogReady.resolve(); streamReady.resolve(); if (!d.desk.disposing) await d.desk.dispose(); await d.cleanup(); });
+  await d.run(probeInput('r-catalog'));
+  await d.run(probeInput('r-stream'));
+  const slow = d.run(probeInput('r-stream', 'sonnet'));
+  await streaming.promise;
+  pauseCatalog = true;
+  const pending = d.run(probeInput('r-catalog', 'sonnet'));
+  await reading.promise;
+  for (const runId of ['r-catalog', 'r-stream']) await d.run({ action: 'probeDelete', runId });
+  // 请求被删除后故意不放行；后续删除使用与界面相同的入口，不能直接改内部集合。
+  for (let i = 0; i < 200; i++) await d.run({ action: 'probeDelete', runId: `r-other-${i}` });
+  catalogReady.resolve();
+  streamReady.resolve();
+  const results = await Promise.all([pending, slow]);
+  assert.equal(d.desk.activeProbes.size, 0);
+  assert.ok(d.desk.deletedRuns.size <= 200, '在途请求结束后回收超出的删除标记');
+  assert.deepEqual((await d.run({ action: 'probes' })).runs, []);
+  await d.desk.dispose();
+  assert.deepEqual((await d.runOn(d.make(), { action: 'probes' })).runs, []);
+  assert.deepEqual(await fs.readdir(path.join(d.root, 'probes')), []);
+  assert.deepEqual(results.map(item => item.finish), ['aborted', 'aborted']);
+  assert.equal(d.calls.prepared.length, 3, '目录返回时已经删除，不应再发起调用');
+});
+
+test('同轮两个模型错峰结束，删除期间卡在准备阶段的模型不再请求回答', async t => {
+  const preparing = Promise.withResolvers(), resume = Promise.withResolvers();
+  const d = await desk({ chunks: reply('不应发出的回答') });
+  t.after(async () => { resume.resolve(); await d.desk.dispose(); await d.cleanup(); });
+  const services = d.desk.services();
+  const prepare = services.llm.prepareCall;
+  services.llm.prepareCall = async config => {
+    if (config.model === 'sonnet') { preparing.resolve(); await resume.promise; }
+    return prepare(config);
+  };
+  d.desk.services = () => services;
+  const runId = 'r-prepare';
+  const late = d.run(probeInput(runId, 'sonnet'));
+  await preparing.promise;
+  await d.run(probeInput(runId));
+  await d.run({ action: 'probeDelete', runId });
+  for (let i = 0; i < 200; i++) await d.run({ action: 'probeDelete', runId: 'r-next-' + i });
+  resume.resolve();
+  assert.equal((await late).finish, 'aborted');
+  assert.equal(d.calls.prompts.length, 1, '删除后不应启动第二条模型流');
+  assert.deepEqual((await d.runOn(d.make(), { action: 'probes' })).runs, []);
+  await assert.rejects(fs.stat(path.join(d.root, 'probes', runId + '.json')), { code: 'ENOENT' });
+});
+
+test('测智回答已在删除操作后排队时，轮到写入仍须检查删除结果', async t => {
+  const writing = Promise.withResolvers(), resume = Promise.withResolvers();
+  const d = await desk({ chunks: reply('回答') });
+  t.after(async () => { resume.resolve(); if (!d.desk.disposing) await d.desk.dispose(); await d.cleanup(); });
+  const runId = 'r-queued';
+  await d.run(probeInput(runId));
+  const write = d.desk.writeAtomic;
+  d.desk.writeAtomic = async (...args) => {
+    if (args[0] === d.desk.file) { writing.resolve(); await resume.promise; }
+    return write(...args);
+  };
+  const deletion = d.run({ action: 'probeDelete', runId });
+  await writing.promise;
+  // 在同一条写队列中跨过删除标记上限，覆盖模型返回后、真正写入前的窗口。
+  const otherDeletes = Array.from({ length: 200 }, (_, i) => d.run({ action: 'probeDelete', runId: 'r-wait-' + i }));
+  await new Promise(setImmediate);
+  const before = d.desk.saving;
+  const late = d.run(probeInput(runId, 'sonnet'));
+  // 模型和目录都只经过微任务；下个事件循环再核对写队列，确保没误测成删除完成后才发请求。
+  await new Promise(setImmediate);
+  assert.notEqual(d.desk.saving, before, '回答已排在删除之后');
+  resume.resolve();
+  await Promise.all([deletion, ...otherDeletes, late]);
+  assert.deepEqual((await d.run({ action: 'probes' })).runs, []);
+  await d.desk.dispose();
+  assert.deepEqual((await d.runOn(d.make(), { action: 'probes' })).runs, []);
+  await assert.rejects(fs.stat(path.join(d.root, 'probes', `${runId}.json`)), { code: 'ENOENT' });
+});
+
+test('测智删除写入失败不取消同轮请求，主动停止仍保存已停止记录，目录失败释放登记', async t => {
+  const started = Promise.withResolvers(), resume = Promise.withResolvers();
+  const stop = new AbortController();
+  let stopping = false;
+  const d = await desk({ async *chunks(config) {
+    if (stopping) stop.abort();
+    if (config.model === 'sonnet') { started.resolve(); await resume.promise; }
+    yield* reply('正常回答');
+  } });
+  t.after(async () => { resume.resolve(); if (!d.desk.disposing) await d.desk.dispose(); await d.cleanup(); });
+  const runId = 'r-keep';
+  await assert.rejects(d.run(probeInput(runId, 'missing')), { code: 'DESK_MODEL_MISSING' });
+  assert.equal(d.desk.activeProbes.size, 0);
+  await d.run(probeInput(runId));
+  const pending = d.run(probeInput(runId, 'sonnet'));
+  await started.promise;
+  const write = d.desk.writeAtomic;
+  d.desk.writeAtomic = async () => { throw Object.assign(new Error('索引写入失败'), { code: 'ENOSPC' }); };
+  await assert.rejects(d.run({ action: 'probeDelete', runId }), { code: 'ENOSPC' });
+  d.desk.writeAtomic = write;
+  assert.equal((await d.runOn(d.make(), { action: 'probeRun', runId })).records[0].reply, '正常回答');
+  resume.resolve();
+  assert.equal((await pending).finish, 'stop');
+  stopping = true;
+  assert.equal((await d.desk.execute(probeInput('r-stop'), stop.signal)).finish, 'aborted');
+  assert.equal((await d.runOn(d.make(), { action: 'probeRun', runId: 'r-stop' })).records[0].finish, 'aborted');
+  assert.equal((await d.runOn(d.make(), { action: 'probeRun', runId })).records.length, 2);
 });
 
 test('测智记录最多留三十轮，旧的连同回答一起删；账本文件读不懂时另存原文件、从空的开始，不覆盖', async () => {

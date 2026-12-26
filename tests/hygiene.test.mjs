@@ -4,7 +4,7 @@ import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { runHygiene, weightedSkillSize } from '../scripts/hygiene.mjs';
+import { runHygiene, tokenizeJs, weightedSkillSize } from '../scripts/hygiene.mjs';
 import { teardown } from './teardown.mjs';
 
 const pluginRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
@@ -92,6 +92,10 @@ test('反例测试：门禁准确拦截正反斜杠路径泄露、技能死链�
     "  assert.throws(runSync, '只写了失败说明没写匹配器');",
     "  assert.throws(runSync, undefined, '三参未定义匹配器仍放过任意异常');",
     "  assert.throws(runSync, void 0, '三参 void 0 匹配器同样放过任意异常');",
+    "  assert.throws(runSync, void 0 && /不会执行/, '短路后仍是 undefined');",
+    "  assert.throws(runSync, void (0 || /忽略/), '括号内的值会被 void 丢弃');",
+    "  assert.throws(runSync, void 0 || undefined, '兜底值本身也必须有效');",
+    "  assert.throws(runSync, void `${reason || '提示'}`, '模板中的兜底不会改变 void 的结果');",
     '});',
   ].join('\n'), 'utf8');
   await fs.writeFile(path.join(fakePlugin, 'e2e/specs/bad.test.mjs'), "test.only('独占', () => {});\n", 'utf8');
@@ -163,8 +167,12 @@ test('反例测试：门禁准确拦截正反斜杠路径泄露、技能死链�
       'plugins/whalewing/tests/sample.test.mjs:15',
       'plugins/whalewing/tests/sample.test.mjs:16',
       'plugins/whalewing/tests/sample.test.mjs:17',
+      'plugins/whalewing/tests/sample.test.mjs:18',
+      'plugins/whalewing/tests/sample.test.mjs:19',
+      'plugins/whalewing/tests/sample.test.mjs:20',
+      'plugins/whalewing/tests/sample.test.mjs:21',
     ],
-    '应按具体文件和行号标出全部 6 处裸异常（单参、尾逗号、字符串第 2 参、3 参 undefined/void 0 与示例测试）',
+    '应按具体文件和行号标出全部 10 处裸异常（单参、尾逗号、字符串第 2 参、3 参 undefined/void 0 与示例测试）',
   );
   assert.equal(warnsByRule('skill-budget').length, 3, '应标出中文超限、英文加权超限与 frontend-slides 超 30K 硬顶');
   assert.equal(warnsByRule('expert-skill-overload').length, 1, '应通过模板解析器拦住四空格缩进的 11 项绑定');
@@ -197,9 +205,12 @@ test('正向放行测试：合规写法、带空格尖括号链接、注释示�
     "  await assert.rejects(runTask(), { code: 'PACK_SIZE' });",
     '  assert.throws(() => parse(), /格式不对/);',
     '  assert.throws(() => parse(), void 0 ?? /格式不对/, "含兜底正则的 void 0 ?? /regex/ 属于合法匹配器，不得误报");',
+    '  assert.throws(() => parse(), void 0 || /格式不对/, "按正则匹配");',
+    '  assert.throws(() => parse(), void 0 && /未执行/ || /格式不对/);',
     '  assert.throws(() => parse(), err => err.code === "BAD", "自定义失败说明放在第 3 参");',
     '});',
   ].join('\n'), 'utf8');
+  assert.deepEqual(tokenizeJs('a && b || c; d ?? /x/').map(t => t.value), ['a', '&&', 'b', '||', 'c', ';', 'd', '??', '/x/']);
   // 15,000 字符英文原文（加权 4,500 <= 12,000）合规放行。
   const english = 'a'.repeat(15000);
   assert.equal(weightedSkillSize(english), 4500);
