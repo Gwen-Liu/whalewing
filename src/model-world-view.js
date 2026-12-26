@@ -23,7 +23,7 @@ export const worldViewCopy = Object.freeze({
   effort: '思考强度', efforts: '各档成绩', index: '能力分', cost: '相对消耗', band: '消耗档位', recommend: '推荐方案', alternatives: '同档其他选择', frontier: '同价最强', plans: '方案', showAll: '显示全部方案', showFrontier: '只看同价最强', strongestTier: '最强档', noCost: '未公布',
   dealt: '造成', duelRule: '谁赢、胜方剩多少体力只看综合实力：分高的一方赢，分差越大剩得越多。过程每一场现排：谁先出手、用哪一招、每一击多重、有没有闪开和对拼都不固定，再来一次不会一模一样；伤害不超过 6 的一击算格挡。下方的推理、编程、智能体来自另一组第三方评测，个别单项由低分方领先属于正常。', duelBasis: '综合实力', duelFallback: '双方缺少综合实力分，按分项百分位判定',
   release: '发布日期', context: '上下文', output: '最大输出', cutoff: '知识截止', weights: '开放权重', license: '许可证', input: '输入模态', outputModal: '输出模态',
-  priceInput: '输入价格', priceCached: '缓存输入价格', priceOutput: '输出价格', priceUnit: '海外模型价格：美元 / 百万 tokens，取自公开目录', priceUnitCny: `国产模型价格：人民币 / 百万 tokens，按厂商官网标价（${worldCnyPriceAsOf} 核对），官网未单列或尚未核对的不显示`, yes: '是', no: '否',
+  priceInput: '输入价格', priceCached: '缓存输入价格', priceOutput: '输出价格', priceUnit: '海外模型价格：美元 / 百万 tokens，取自公开目录', priceUnitCny: `国产模型价格：人民币 / 百万 tokens，按厂商官网标价（${worldCnyPriceAsOf}核对），官网未单列或尚未核对的不显示`, yes: '是', no: '否',
   generated: '数据生成于', accepted: '本机更新于', previous: '上一页', next: '下一页', descending: '从高到低', ascending: '从低到高', sortToggle: '切换排序方向', unrated: '评测不足',
   ...Object.fromEntries(Object.entries(worldEfforts).map(([key, value]) => [`effort_${key}`, value])),
   indexButton: '综合实力数据', indexTitle: '综合实力数据',
@@ -36,7 +36,7 @@ export const worldViewCopy = Object.freeze({
   indexKeyLabel: 'Artificial Analysis API Key', indexPaste: '粘贴你的 API Key', indexReplace: '粘贴新的 Key 可替换已保存的', indexSave: '保存', indexSaving: '正在保存',
   indexClear: '清除 Key', indexClearConfirm: '清除后，「更新数据」只用随插件发布的综合实力数据。确定清除？', indexClearYes: '确定清除',
   indexSaved: 'Key 已保存，点「更新数据」时会一起更新综合实力', indexCleared: 'Key 已清除，之后使用随插件发布的综合实力数据', indexSaveFailed: '保存没有成功',
-  indexPrivacy: 'Key 只保存在本机 DSH 的凭据文件里，不进知识库、不随插件导出，只在更新时发给 Artificial Analysis。每次更新约用 4 次请求，免费额度每天 100 次。',
+  indexPrivacy: 'Key 只保存在本机 DSH 的凭据文件里，不进知识库、不随插件导出，只在更新时发给 Artificial Analysis。每页数据用 1 次请求，免费额度每天 100 次。',
   indexRefreshFailed: '模型目录已更新，综合实力仍用之前的数据：',
   modalFailed: '窗口打开失败，请重试', loadFailed: '读取失败，请重试', updating: '正在更新数据',
   viewLarge: '查看大图', viewerTitle: '立绘大图', save: '保存图片', zoomIn: '放大', fit: '适应窗口', prevRole: '上一位', nextRole: '下一位',
@@ -139,7 +139,7 @@ export function worldMetricRows(model, c = worldViewCopy, { known = false } = {}
 }
 
 export const worldViewCss = `
-.ww-mw-header-actions{display:flex;align-items:center;gap:10px}.ww-mw-status{display:inline-flex;align-items:center;gap:8px;font-size:12px;color:var(--dsw-alias-label-secondary)}.ww-mw-status-late{animation:ww-mw-late .2s ease-out .8s both}@keyframes ww-mw-late{from{opacity:0;visibility:hidden}to{opacity:1;visibility:visible}}@media(prefers-reduced-motion:reduce){.ww-mw-status-late{animation-duration:.01s}}.ww-mw-status-warn{color:#b45309}
+.ww-mw-header-actions{display:flex;align-items:center;gap:10px;flex-wrap:wrap}.ww-page .ww-mw-header-actions select.ww-mw-version{display:inline-block;width:auto;min-width:6rem;align-self:center}.ww-mw-status{display:inline-flex;align-items:center;gap:8px;font-size:12px;color:var(--dsw-alias-label-secondary)}.ww-mw-status-late{animation:ww-mw-late .2s ease-out .8s both}@keyframes ww-mw-late{from{opacity:0;visibility:hidden}to{opacity:1;visibility:visible}}@media(prefers-reduced-motion:reduce){.ww-mw-status-late{animation-duration:.01s}}.ww-mw-status-warn{color:#b45309}
 .ww-mw-boards .ww-mw-sort{margin-left:auto;border-radius:8px!important}
 .ww-page .ww-mw-toolbar{flex-wrap:wrap}.ww-page .ww-mw-toolbar input{flex:1 1 12.5rem;width:auto;min-width:min(100%,10rem)}.ww-page .ww-mw-toolbar select{flex:0 1 auto;width:auto;min-width:min(100%,8.75rem);max-width:min(100%,13.75rem)}.ww-page .ww-mw-toolbar button{flex:none}
 .ww-mw{color:var(--dsw-alias-label-primary);display:flex;flex-direction:column;gap:18px;min-width:0;font-size:13px}.ww-mw h2,.ww-mw h3,.ww-mw-dialog h2,.ww-mw-dialog h3{font-weight:500;margin:0}.ww-mw p,.ww-mw-dialog p{margin:0}.ww-mw small,.ww-mw-dialog small{color:var(--dsw-alias-label-secondary);font-size:12px}
@@ -337,7 +337,7 @@ export function createModelWorldView(React, approvedPortraits = {}, { loadLarge,
   }
 
   /** 综合实力数据的来源和员工自己的 AA Key：保存、替换、清除都走宿主凭据服务，界面从不显示 Key 本身。 */
-  function KeyWindow({ index, api, notify, onClose, onChange, returnFocus, fallbackFocus, copy: c }) {
+  function KeyWindow({ index, selectedVersion, api, notify, onClose, onChange, returnFocus, fallbackFocus, copy: c }) {
     const dialog = useRef(null), field = useRef(null), mountedKey = useRef(true);
     const [value, setValue] = useState(''), [busy, setBusy] = useState(false), [failure, setFailure] = useState(''), [confirming, setConfirming] = useState(false), [openError, setOpenError] = useState(false);
     useEffect(() => {
@@ -353,13 +353,17 @@ export function createModelWorldView(React, approvedPortraits = {}, { loadLarge,
       finally { if (mountedKey.current) setBusy(false); }
     };
     const key = value.trim();
+    const showingPrevious = index.previous && selectedVersion === index.previous.version;
+    const current = showingPrevious ? index.previous : index;
+    const alternate = showingPrevious ? index : index.previous;
     const keyText = { none: c.indexKeyNone, saved: c.indexKeySaved, env: c.indexKeyEnv, unavailable: c.indexKeyUnavailable }[index.key];
     return h(React.Fragment, null, openError && h('p', { role: 'alert' }, c.modalFailed, button(c.close, onClose)),
       h('dialog', { ref: dialog, className: 'ww-mw-dialog ww-mw-key', 'aria-label': c.indexTitle, onCancel: event => { event.preventDefault(); if (!busy) onClose(); } },
         h('header', null, h('h2', null, c.indexTitle), button(c.close, onClose, { disabled: busy })),
         h('div', { className: 'ww-mw-dialog-body' },
           h('p', null, c.indexIntro),
-          h('p', null, h('strong', null, `${c.indexNow}：`), `${index.source === 'online' ? c.indexOnline : c.indexBundled}，${c.indexAsOf} ${index.asOf} · ${keyText}`),
+          h('p', null, h('strong', null, `${c.indexNow}：`), `AA v${current.version} · ${current.source === 'online' ? c.indexOnline : c.indexBundled}，${c.indexAsOf} ${current.asOf} · ${keyText}`),
+          alternate && h('p', null, `${showingPrevious ? '最新版' : '上一版'} AA v${alternate.version} · ${alternate.source === 'online' ? c.indexOnline : c.indexBundled}，${c.indexAsOf} ${alternate.asOf}`),
           index.error && h('p', { className: 'ww-mw-key-alert', role: 'alert' }, `${c.indexLastError}：${index.error}`),
           index.key !== 'unavailable' && h(React.Fragment, null,
             h('h3', null, c.indexStepsTitle),

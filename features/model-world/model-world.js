@@ -5,13 +5,18 @@ import { z } from 'zod';
 import { withFileLock } from '@deepseek-ai/dsh-atomic-write';
 import { modelWorldContract, worldLimits, worldCapabilityKeys as capKeys, worldPriceKeys as priceKeys, worldBoards, worldEffortIds } from './contract.js';
 import { rateWorldModels } from '../../src/model-world-rating.js';
-import { matchWorldIndex, worldIndex, worldIndexAsOf, worldIndexFrom, worldIndexSource, worldIndexVersion, worldValuePlans } from '../../src/model-world-index.js';
-import { fetchAaIndex } from '../../src/model-world-aa.js';
+import { matchWorldIndex, worldIndex, worldIndexAsOf, worldIndexFrom, worldIndexSource, worldIndexVersion, worldNameKey, worldValuePlans } from '../../src/model-world-index.js';
+import { aaVersion, fetchAaIndex, latestAaVersions } from '../../src/model-world-aa.js';
+import { previousWorldIndex, worldIndexFetchedAt } from '../../src/model-world-index-data.js';
+import { beijingDate } from '../../src/beijing-date.js';
 import { worldBenchAsOf, worldBenchRows, worldBenchScores, worldBenchSource } from '../../src/model-world-bench.js';
 import { modelWorldVendors } from '../../src/model-world-roster.js';
 
 export { worldLimits } from './contract.js';
 const contract = modelWorldContract(z);
+const previousEntries = worldIndexFrom(previousWorldIndex.rows);
+const entriesOf = table => table.entries ?? worldIndexFrom(table.rows);
+const indexInfo = table => ({ version: table.version, asOf: table.asOf, source: table.entries ? 'bundled' : 'online' });
 
 /**
  * 模型目录与官方渠道价格都直接读 models.dev；评测成绩随插件发布。
@@ -19,12 +24,12 @@ const contract = modelWorldContract(z);
  */
 export const worldCatalogUrl = 'https://models.dev/models.json';
 export const worldPriceUrl = 'https://models.dev/api.json';
-export const worldAttributionsFor = version => Object.freeze([
+export const worldAttributionsFor = (version, previousVersion) => Object.freeze([
   { name: 'models.dev', url: 'https://github.com/anomalyco/models.dev', license: 'MIT', changes: '读取规范模型目录与各厂商官方渠道价格，只收录图鉴名单内的厂商。' },
-  { name: `Artificial Analysis Intelligence Index v${version}`, url: worldIndexSource.url, license: '公开排行榜数据，引用须注明来源', changes: '综合实力取各模型最强思考档的指数；性价比按单次任务成本折算相对消耗。' },
+  { name: `Artificial Analysis Intelligence Index v${version}${previousVersion ? ` / v${previousVersion}` : ''}`, url: worldIndexSource.url, license: '公开排行榜数据，引用须注明来源', changes: '综合实力取各模型最强思考档的指数；性价比按单次任务成本折算相对消耗。' },
   { name: worldBenchSource.name, url: worldBenchSource.url, license: worldBenchSource.license, licenseUrl: worldBenchSource.licenseUrl, changes: '采用 Epoch AI 收录的第三方评测成绩，换算为百分位计算推理、编程、智能体分项。' },
 ]);
-export const worldAttributions = worldAttributionsFor(worldIndexVersion);
+export const worldAttributions = worldAttributionsFor(worldIndexVersion, previousWorldIndex.version);
 const worldLeagues = Object.freeze(Object.entries(worldBoards).map(([id, name]) => ({ id, name })));
 const worldVendors = new Map(modelWorldVendors.map(vendor => [vendor.id, vendor]));
 const modelKeys = 'capabilities contextWindow id knowledgeCutoff license maxOutput modalities name openWeights pricing releaseDate releaseDatePrecision vendorId'.split(' ');
@@ -122,7 +127,7 @@ export function buildWorldCatalog(catalogText, priceText, fetchedAt = new Date()
  * 校验鲸翼目录格式并合成快照：评测成绩按名称对上 Epoch 数据，综合实力对上 AA 指数；未知字段拒收。
  * reference 默认用随插件发布的 AA 指数与 Epoch 成绩，测试可换成合成数据。
  */
-export function acceptWorldSnapshot(raw, { index = worldIndex, benchRows = worldBenchRows, indexAsOf = worldIndexAsOf, indexVersion = worldIndexVersion } = {}) {
+export function acceptWorldSnapshot(raw, { index = worldIndex, benchRows = worldBenchRows, previousIndex = index === worldIndex ? previousEntries : [], indexVersion = worldIndexVersion, previousVersion = previousIndex === previousEntries ? previousWorldIndex.version : undefined } = {}) {
   if (typeof raw !== 'string' || Buffer.byteLength(raw, 'utf8') > worldLimits.snapshotBytes) fail('WORLD_SCALE', '模型快照超过字节上限');
   let input;
   try { input = JSON.parse(raw); } catch { fail('WORLD_SCHEMA', '模型快照不是完整 JSON'); }
@@ -145,32 +150,43 @@ export function acceptWorldSnapshot(raw, { index = worldIndex, benchRows = world
     return { ...model, pricing: { ...model.pricing, unit: 'USD / 1M tokens', note: pricingNote }, scores: worldBenchScores(model, benchRows) };
   });
   // AA 榜单收录、但目录里还没有的模型补一条只有名称和厂商的记录，保证综合实力榜不缺席。
-  const { matched, missing } = matchWorldIndex(models, index, indexAsOf);
-  for (const entry of missing) if (!ids.has(entry.id) && worldVendors.has(entry.vendorId)) {
+  // 先对同一份原始目录分别匹配，再补两版共有的占位，不能让新版占位影响旧版匹配。
+  const current = matchWorldIndex(models, index, previousIndex);
+  const previous = matchWorldIndex(models, previousIndex, index);
+  for (const entry of [...current.missing, ...previous.missing]) if (!ids.has(entry.id) && worldVendors.has(entry.vendorId)) {
     ids.add(entry.id);
     const placeholder = { id: entry.id, name: entry.name, vendorId: entry.vendorId };
     models.push({ ...placeholder, releaseDate: null, releaseDatePrecision: null, contextWindow: null, maxOutput: null, knowledgeCutoff: null, license: null, openWeights: null,
       capabilities: Object.fromEntries(capKeys.map(key => [key, null])), pricing: { ...Object.fromEntries(priceKeys.map(key => [key, null])), unit: 'USD / 1M tokens', note: pricingNote }, modalities: null, scores: worldBenchScores(placeholder, benchRows) });
   }
-  const rated = rateWorldModels(models, matched);
+  const rated = rateWorldModels(models, current.matched, previous.matched);
   const sources = {
     'models.dev': { fetchedAt: input.generatedAt, note: `规范目录中名单内模型 ${input.models.length} 个`, ok: true },
     'epoch.ai': { fetchedAt: `${worldBenchAsOf}T00:00:00.000Z`, note: '随插件发布的第三方评测成绩', ok: true },
   };
   const vendors = modelWorldVendors.map(({ id, name, nameZh, homepage }) => ({ id, name, nameZh, homepage }));
-  return contract.snapshot.parse({ generatedAt: input.generatedAt, sources, vendors, models: rated, leagues: rated.some(model => model.rating.overall !== null) ? worldLeagues : [], attributions: worldAttributionsFor(indexVersion) });
+  return contract.snapshot.parse({ generatedAt: input.generatedAt, sources, vendors, models: rated, leagues: rated.some(model => model.rating.overall !== null) ? worldLeagues : [], attributions: worldAttributionsFor(indexVersion, previousVersion) });
 }
 
 /** 在线更新得到的 AA 指数：与随包数据同样的行，保存在快照里，读取时逐项核对。 */
 export function acceptWorldIndex(value) {
-  object(value, ['asOf', 'version', 'rows']);
+  object(value, ['asOf', 'version', 'rows', 'fetchedAt'], ['asOf', 'version', 'rows']);
+  if (value.fetchedAt !== undefined) {
+    timestamp(value.fetchedAt);
+    if (value.asOf !== beijingDate(Date.parse(value.fetchedAt))) fail('WORLD_SCHEMA', '综合实力数据时间与日期不一致');
+  }
   if (datePrecision(value.asOf) !== 'day') fail('WORLD_SCHEMA', '综合实力数据日期无效');
   string(value.version, 40); array(value.rows, worldLimits.models);
+  if (!value.rows.length) fail('WORLD_SCHEMA', '综合实力数据缺少模型');
+  const seen = new Set();
   for (const row of value.rows) {
     if (!Array.isArray(row) || row.length !== 4) fail('WORLD_SCHEMA', '综合实力数据结构无效');
     const [vendorId, name, released, levels] = row;
     if (!worldVendors.has(vendorId)) fail('WORLD_SCHEMA', '综合实力数据厂商不在名单内');
     string(name, worldLimits.id);
+    const key = worldNameKey(name), id = `${vendorId}/${key}`;
+    if (!key || id.length > worldLimits.id || seen.has(id)) fail('WORLD_SCHEMA', '综合实力数据的型号名称无效或重复');
+    seen.add(id);
     if (released !== null && datePrecision(released) !== 'day') fail('WORLD_SCHEMA', '综合实力数据发布日期无效');
     array(levels, worldLimits.efforts);
     if (!levels.length) fail('WORLD_SCHEMA', '综合实力数据缺少成绩');
@@ -230,14 +246,30 @@ export class ModelWorld {
     if (!path.isAbsolute(root)) fail('WORLD_PATH', '模型数据目录须为绝对路径');
     this.root = path.resolve(root); this.file = path.join(this.root, 'snapshot.json'); this.fs = fileSystem; this.fetcher = fetcher; this.vendorIds = vendorIds; this.reference = reference;
     this.indexKey = indexKey; this.indexFetch = indexFetch; this.keyState = indexKey ? 'none' : 'unavailable'; this.indexError = null;
+    this.bundled = [{
+      version: reference.indexVersion ?? worldIndexVersion, asOf: reference.indexAsOf ?? worldIndexAsOf,
+      fetchedAt: worldIndexFetchedAt, entries: reference.index ?? worldIndex,
+    }];
+    if (!reference.index) this.bundled.push({ version: previousWorldIndex.version, asOf: previousWorldIndex.asOf, fetchedAt: previousWorldIndex.fetchedAt, entries: previousEntries });
     this.closing = new AbortController(); this.current = null; this.refreshing = null; this.lastRefresh = null;
   }
-  bundledIndex() { return { source: 'bundled', asOf: this.reference.indexAsOf ?? worldIndexAsOf, version: this.reference.indexVersion ?? worldIndexVersion }; }
-  /** 在线数据比随包数据新才用它；插件升级带来更新的随包数据时，旧的在线数据自动让位。 */
-  referenceFor(online) {
-    const bundled = this.bundledIndex();
-    if (!online || online.asOf < bundled.asOf) return { reference: this.reference, info: bundled };
-    return { reference: { ...this.reference, index: worldIndexFrom(online.rows), indexAsOf: online.asOf, indexVersion: online.version }, info: { source: 'online', asOf: online.asOf, version: online.version } };
+  // 旧格式只有一份 index；旧版未标版本的数据不能占用两个有效代际之一。
+  indexes(stored) {
+    const candidates = [...this.bundled];
+    for (const table of [stored.index, stored.previousIndex]) {
+      if (table === undefined) continue;
+      acceptWorldIndex(table);
+      const version = aaVersion(table.version);
+      if (version) candidates.push({ ...table, version });
+    }
+    return latestAaVersions(candidates);
+  }
+  referenceFor(stored) {
+    const [current, previous] = this.indexes(stored);
+    const info = indexInfo(current);
+    const previousIndex = previous ? entriesOf(previous) : [];
+    if (previousIndex.length) info.previous = indexInfo(previous);
+    return { reference: { ...this.reference, index: entriesOf(current), previousIndex, indexVersion: current.version, previousVersion: info.previous?.version }, info };
   }
   async syncKey() {
     if (!this.indexKey) { this.keyState = 'unavailable'; return; }
@@ -249,11 +281,12 @@ export class ModelWorld {
     const key = this.indexKey && this.indexFetch ? await this.indexKey.resolve() : undefined;
     if (!key) return { index: null, error: null };
     try {
+      const now = new Date();
       const result = await fetchAaIndex(url => abortableRead(() => this.indexFetch(url, key, signal), signal));
-      return { index: acceptWorldIndex({ asOf: new Date().toISOString().slice(0, 10), version: result.version.slice(0, 40), rows: result.rows }), error: null };
+      return { index: acceptWorldIndex({ asOf: beijingDate(now), fetchedAt: now.toISOString(), version: result.version, rows: result.rows }), error: null };
     } catch (error) {
       if (signal.aborted) throw error;
-      return { index: this.current?.index ?? null, error: String(error.message).slice(0, worldLimits.error) };
+      return { index: null, error: String(error.message).slice(0, worldLimits.error) };
     }
   }
   async safePath(file, directory = false) {
@@ -270,11 +303,10 @@ export class ModelWorld {
     try { stored = JSON.parse(text); } catch { fail('WORLD_STORAGE', '本地模型快照损坏，可手动刷新恢复'); }
     // 改用 models.dev 之前保存的快照格式不同，提示重新获取而不是报损坏。
     if (plain(stored) && Object.hasOwn(stored, 'commit') && Object.hasOwn(stored, 'blob')) fail('WORLD_SOURCE_CHANGED', '模型数据来源已改为 models.dev，点「更新数据」重新获取');
-    object(stored, ['source', 'acceptedAt', 'raw', 'sha256', 'index'], ['source', 'acceptedAt', 'raw', 'sha256']);
+    object(stored, ['source', 'acceptedAt', 'raw', 'sha256', 'index', 'previousIndex'], ['source', 'acceptedAt', 'raw', 'sha256']);
     if (stored.source !== 'models.dev' || typeof stored.raw !== 'string' || hash(stored.raw) !== stored.sha256) fail('WORLD_STORAGE', '本地模型快照内容校验失败');
     timestamp(stored.acceptedAt);
-    if (stored.index !== undefined) acceptWorldIndex(stored.index);
-    const { reference, info } = this.referenceFor(stored.index);
+    const { reference, info } = this.referenceFor(stored);
     return { ...stored, indexInfo: info, snapshot: curateWorldSnapshot(acceptWorldSnapshot(stored.raw, reference), this.vendorIds) };
   }
   async readFile() {
@@ -298,18 +330,41 @@ export class ModelWorld {
       sources: this.current?.snapshot.sources ?? {}, modelCount: this.current?.snapshot.models.length ?? 0,
       vendors: this.current?.snapshot.vendors ?? [], leagues: this.current?.snapshot.leagues ?? [],
       lastRefresh: this.lastRefresh, attributions: this.current?.snapshot.attributions ?? worldAttributions,
-      index: { ...(this.current?.indexInfo ?? this.bundledIndex()), key: this.keyState, error: this.indexError },
+      index: { ...(this.current?.indexInfo ?? this.referenceFor({}).info), key: this.keyState, error: this.indexError },
     });
   }
-  async persist(candidate, signal) {
+  // 锁外下载期间，另一个窗口可能已存入更新的两版。用锁内读到的有效文件决定保留哪两版。
+  selectForWrite(text, fetched) {
+    if (!fetched.index && !fetched.error) return {}; // 未配置或已清除凭据：显式刷新后回到随包数据。
+    let stored = this.current ?? {};
+    if (text !== null) {
+      try { stored = this.decode(text); }
+      catch (error) {
+        // 损坏或旧来源的快照允许用手动更新修复；原文仍由 persist 保留，以备写入失败时恢复。
+        if (!(error instanceof z.ZodError) && !String(error.code).startsWith('WORLD_')) throw error;
+      }
+    }
+    const prior = this.indexes(stored);
+    let active = prior;
+    if (fetched.index) {
+      const next = latestAaVersions([fetched.index, ...prior]);
+      if (next[0] === fetched.index) active = next;
+      else fetched.error = 'Artificial Analysis 返回的数据较旧，已保留原来的综合实力数据';
+    }
+    const [index, previousIndex] = active.filter(table => !table.entries);
+    return { index, previousIndex };
+  }
+  async persist(candidate, fetched, signal) {
     await this.prepareRoot(); signal.throwIfAborted();
     // 网络在锁外；同 profile 的整个提交/恢复闭包互斥，争用直接失败而不后台排队。
     return withFileLock(this.file, async () => {
       signal.throwIfAborted();
-      const text = JSON.stringify(candidate), temporary = path.join(this.root, `.snapshot-${randomUUID()}.tmp`);
+      const temporary = path.join(this.root, `.snapshot-${randomUUID()}.tmp`);
       let previous = null, replaced = false;
       try {
         try { previous = await this.readFile(); } catch (error) { if (error.code !== 'ENOENT') throw error; }
+        const text = JSON.stringify({ ...candidate, ...this.selectForWrite(previous, fetched) });
+        if (Buffer.byteLength(text) > worldLimits.responseBytes) fail('WORLD_SCALE', '模型快照文件超过上限');
         await this.fs.writeFile(temporary, text, { flag: 'wx', encoding: 'utf8', mode: 0o600, flush: true });
         this.decode(await this.fs.readFile(temporary, 'utf8')); signal.throwIfAborted();
         await this.safePath(this.file); await this.fs.rename(temporary, this.file); replaced = true;
@@ -332,11 +387,11 @@ export class ModelWorld {
     const operation = (async () => {
       try {
         const downloaded = await fetchWorldSnapshot(this.fetcher, signal);
-        const { index, error: indexError } = await this.fetchIndex(signal);
-        acceptWorldSnapshot(downloaded.raw, this.referenceFor(index).reference); signal.throwIfAborted();
-        const candidate = { source: 'models.dev', acceptedAt: new Date().toISOString(), raw: downloaded.raw, sha256: hash(downloaded.raw), ...(index ? { index } : {}) };
-        this.current = await this.persist(candidate, signal);
-        this.indexError = indexError;
+        const fetched = await this.fetchIndex(signal);
+        signal.throwIfAborted();
+        const candidate = { source: 'models.dev', acceptedAt: new Date().toISOString(), raw: downloaded.raw, sha256: hash(downloaded.raw) };
+        this.current = await this.persist(candidate, fetched, signal);
+        this.indexError = fetched.error;
         this.lastRefresh = { status: 'ok', at: candidate.acceptedAt };
       } catch (error) {
         // 只有取消自身的拒绝才算取消；同时到达的取消不能覆盖提交/readback/恢复结果。

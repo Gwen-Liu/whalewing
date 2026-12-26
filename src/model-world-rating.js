@@ -1,5 +1,5 @@
 import { worldBenchmarks, worldDimensions } from '../features/model-world/contract.js';
-import { matchWorldIndex, strongestEffort, worldTierFor } from './model-world-index.js';
+import { matchWorldIndex, worldOverall } from './model-world-index.js';
 
 const round = value => Math.round(value * 10) / 10;
 const minimumPopulation = 5;
@@ -9,7 +9,7 @@ const minimumPopulation = 5;
  * 推理与知识、编程、智能体三个分项：每项第三方评测先换算为在全体已测模型中的百分位，再按维度取平均；
  * `composite` 是四个维度的加权百分位，只在双方都没有 AA 指数时用于对决比较。
  */
-export function rateWorldModels(models, index = matchWorldIndex(models).matched) {
+export function rateWorldModels(models, index = matchWorldIndex(models).matched, previous = new Map()) {
   const populations = new Map();
   for (const model of models) for (const score of model.scores) {
     if (!populations.has(score.league)) populations.set(score.league, []);
@@ -35,8 +35,7 @@ export function rateWorldModels(models, index = matchWorldIndex(models).matched)
     for (const [key, value] of Object.entries(dimensions)) if (value !== null) { weight += worldDimensions[key].weight; total += worldDimensions[key].weight * value; }
     const composite = coverage >= 2 && weight >= 0.4 ? round(total / weight) : null;
     const efforts = index.get(model.id)?.efforts.map(item => ({ ...item })) ?? [];
-    const best = strongestEffort(efforts);
-    const overall = best?.index ?? null;
-    return { ...model, efforts, rating: { overall, tier: worldTierFor(overall), effort: best?.effort ?? null, composite, ...dimensions, coverage } };
+    const previousEfforts = previous.get(model.id)?.efforts.map(item => ({ ...item })) ?? [];
+    return { ...model, efforts, previousEfforts, rating: { ...worldOverall(efforts), composite, ...dimensions, coverage } };
   });
 }

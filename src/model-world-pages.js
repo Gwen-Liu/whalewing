@@ -1,7 +1,7 @@
 import { worldBoards, worldDimensions } from '../features/model-world/contract.js';
 import { modelWorldVendors, modelWorldVariants, modelWorldPlatforms, portraitIdFor } from './model-world-roster.js';
 import { worldPersonas } from './model-world-persona.js';
-import { worldIndexAsOf, worldTierText, worldValuePlans } from './model-world-index.js';
+import { worldIndexAsOf, worldOverall, worldTierText, worldValuePlans } from './model-world-index.js';
 import { isDomesticVendor, worldPriceText } from './model-world-cny-prices.js';
 import { battleKit } from './model-world-battle-kits.js';
 import { probeTests, probeTest, probeQuestion, probeArtifact, probeFrameDocument, probeSvgUrl, probeSummary } from './model-world-probe.js';
@@ -19,6 +19,7 @@ const periods = Object.freeze({ week: '近 7 天', month: '本月', d30: '近 30
 /** 一个时间段要读几天：本月从 1 号到今天（北京时间）。 */
 const periodDays = key => key === 'week' ? 7 : key === 'd30' ? 30 : Number(dayOf(Date.now()).slice(8));
 const channelText = { official: '官方渠道', relay: '转发站', local: '本机', unknown: '' };
+const noModels = Object.freeze([]);
 
 /** 数量按“万、亿”写，钱分币种写：不到 1 的留两位小数。 */
 export const worldCount = value => value >= 1e8 ? `${(value / 1e8).toFixed(2)} 亿` : value >= 1e4 ? `${(value / 1e4).toFixed(value >= 1e6 ? 0 : 1)} 万` : String(Math.round(value));
@@ -136,20 +137,40 @@ export function createModelWorldPages(React, kit) {
   return function ModelWorldView({ api, notify = () => {} }) {
     const [world, setWorld] = useState(null), [busy, setBusy] = useState(false), [mine, setMine] = useState(null), [usage, setUsage] = useState(null), [runs, setRuns] = useState([]);
     const [tab, setTab] = useState('mine'), [rank, setRank] = useState({ board: 'overall', query: '', vendorId: '', onlyMine: false, view: 'table', direction: 'desc', page: 0, allPlans: false });
+    const [chosenVersion, setChosenVersion] = useState(null);
     const [picks, setPicks] = useState([]), [dialog, setDialog] = useState(null), [viewer, setViewer] = useState(null), [keyWindow, setKeyWindow] = useState(false);
     const [period, setPeriod] = useState('month'), [hidden, setHidden] = useState({}), [showAll, setShowAll] = useState(false);
     const [fresh, setFresh] = useState([]), [newFilter, setNewFilter] = useState('all'), [older, setOlder] = useState(false), [onlyMet, setOnlyMet] = useState(false);
     const [duel, setDuel] = useState({ slots: [null, null], active: 0, query: '', filter: '' });
     const [probe, setProbe] = useState({ who: null, what: ['pelican', 'candy', 'carwash'], classic: false, run: null, view: null, live: false });
-    const mounted = useRef(true), request = useRef(null), probing = useRef(null), trigger = useRef(null), fallback = useRef(null), cache = useRef({ mine: null, world: null, items: [] });
+    const mounted = useRef(true), request = useRef(null), probing = useRef(null), trigger = useRef(null), fallback = useRef(null), cache = useRef({ mine: null, models: null, items: [] }), projection = useRef({ world: null, version: null, models: noModels });
 
-    const models = world?.models ?? [], byId = new Map(models.map(model => [model.id, model]));
+    const latestVersion = world?.index?.version, previousVersion = world?.index?.previous?.version;
+    // 用版本号而非“第几代”保存选择：刷新后旧版若已退出两代范围，不会误指新数据。
+    const selectedVersion = previousVersion && chosenVersion === previousVersion ? previousVersion : latestVersion;
+    if (projection.current.world !== world || projection.current.version !== selectedVersion) {
+      const source = world?.models ?? noModels;
+      const models = selectedVersion && selectedVersion === previousVersion ? source.map(model => {
+        const efforts = model.previousEfforts;
+        return { ...model, efforts, rating: { ...model.rating, ...worldOverall(efforts) } };
+      }) : source;
+      projection.current = { world, version: selectedVersion, models };
+    }
+    const models = projection.current.models, byId = new Map(models.map(model => [model.id, model])), originalById = new Map((world?.models ?? noModels).map(model => [model.id, model]));
+    const otherVersion = selectedVersion === previousVersion ? latestVersion : previousVersion;
+    const otherEfforts = model => selectedVersion === previousVersion ? originalById.get(model.id).efforts : model.previousEfforts;
+    const otherScore = model => worldOverall(otherEfforts(model)).overall;
+    const switchVersion = version => {
+      setChosenVersion(version); setPicks([]); setDialog(null);
+      setDuel({ slots: [null, null], active: 0, query: '', filter: '' });
+      setRank(previous => ({ ...previous, page: 0 }));
+    };
     // 榜首的综合分：“我的模型”里综合条上的竖线，告诉员工离最强的差多少。
     const topOverall = models.reduce((top, model) => Math.max(top, typeof model.rating?.overall === 'number' ? model.rating.overall : 0), 0) || null;
     const vendorName = model => { const vendor = world?.vendors.find(item => item.id === model.vendorId); return vendor?.nameZh || vendor?.name || model.vendorId; };
     const roleTitle = id => { const vendorId = roleVendor(id), vendor = world?.vendors.find(item => item.id === vendorId) ?? modelWorldVendors.find(item => item.id === vendorId); return roleName(id, vendorId, vendor?.nameZh || vendor?.name || vendorId); };
     // 员工配好的型号对到模型世界：目录或模型数据变了才重算。
-    if (cache.current.mine !== mine || cache.current.world !== world) cache.current = { mine, world, items: mine?.groups && world?.available ? mineItems(mine, models) : [] };
+    if (cache.current.mine !== mine || cache.current.models !== models) cache.current = { mine, models, items: mine?.groups && world?.available ? mineItems(mine, models) : [] };
     // chatItems：能对话的那些；生图模型只在“我的模型”里列出来，测智和对决不用它。
     const items = cache.current.items, chatItems = items.filter(item => !item.image), imageCount = items.length - chatItems.length, mineIds = new Set(items.filter(item => item.world).map(item => item.world.id)), itemOf = model => items.find(item => item.world?.id === model.id) ?? null;
     const usedRows = (mine?.used ?? []).map(row => ({ ...row, world: usedWorld(row, items, models) }));
@@ -170,6 +191,8 @@ export function createModelWorldPages(React, kit) {
         if (!live()) return;
         if (refreshed && world?.available) { const before = new Set(world.models.map(model => model.id)), added = value.models.filter(model => !before.has(model.id)).map(model => model.id); setFresh(added); notify(value.index?.error ? `${c.indexRefreshFailed}${value.index.error}` : added.length ? `${c.refreshOk}：新增 ${added.length} 个模型` : c.refreshOk, value.index?.error ? { kind: 'error' } : added.length ? { action: { label: '去看看', run: () => setTab('new') } } : undefined); }
         else if (refreshed) notify(c.refreshOk);
+        // 每次重新读取数据默认看最新版本，避免新版发布后仍停在旧榜。
+        if (refreshed || chosenVersion !== null || (world?.index?.version && world.index.version !== value.index?.version)) switchVersion(null);
         setWorld(value);
       } catch (error) {
         // 本地写入结果没确认时不再联网重试，只给“重新读取”核对。
@@ -296,7 +319,7 @@ export function createModelWorldPages(React, kit) {
       if (value) {
         const { bands, plans } = worldValuePlans(list.filter(model => model.efforts.length).map(model => ({ id: model.id, name: model.name, vendorId: model.vendorId, efforts: model.efforts })));
         const label = plan => [plan.name, worldEffortText(plan.effort, c)].filter(Boolean).join(' · '), planRow = plan => { const model = byId.get(plan.modelId); return h('div', null, mini(model), h('div', { className: 'ww-mw-model-name' }, h('button', { type: 'button', className: 'ww-mw-name', onClick: event => detail(model, event) }, label(plan)), h('small', null, [vendorName(model), mineIds.has(model.id) && '你配好的'].filter(Boolean).join(' · '))), pickButton(model)); };
-        body = !plans.length ? empty(null, c.empty) : rank.view === 'scatter' ? scatter(plans.map(plan => ({ key: plan.key, label: label(plan), cost: plan.cost, index: plan.index, frontier: plan.frontier, mine: mineIds.has(plan.modelId), model: byId.get(plan.modelId) })))
+        body = !plans.length ? null : rank.view === 'scatter' ? scatter(plans.map(plan => ({ key: plan.key, label: label(plan), cost: plan.cost, index: plan.index, frontier: plan.frontier, mine: mineIds.has(plan.modelId), model: byId.get(plan.modelId) })))
           : h(React.Fragment, null,
             h('div', { className: 'ww-mw-bands' }, ...bands.filter(band => band.best).map(band => h('article', { key: band.id, className: 'ww-mw-band' }, h('small', null, band.name), h('div', { className: 'ww-mw-cell-model' }, planRow(band.best)),
               h('p', null, h('strong', null, `${c.index} ${band.best.index}`), ` · ${c.cost} ${worldCostText(band.best.cost)}`), band.alternatives.length > 0 && h('small', null, `${c.alternatives}：${band.alternatives.map(plan => `${label(plan)} ${plan.index}`).join('；')}`)))),
@@ -307,17 +330,33 @@ export function createModelWorldPages(React, kit) {
         const metric = model => model.rating[rank.board], rated = list.filter(model => metric(model) !== null).sort((a, b) => (rank.direction === 'asc' ? 1 : -1) * (metric(a) - metric(b)) || (b.rating.overall ?? 0) - (a.rating.overall ?? 0) || a.id.localeCompare(b.id));
         const size = 20, pages = Math.max(1, Math.ceil(rated.length / size)), page = Math.min(rank.page, pages - 1), rows = rated.slice(page * size, page * size + size);
         const cost = model => model.efforts.find(item => item.effort === model.rating.effort)?.cost ?? model.efforts[0]?.cost ?? null;
-        body = !rated.length ? empty(null, c.empty) : rank.view === 'scatter' && rank.board === 'overall' ? scatter(rated.filter(model => cost(model) !== null).map(model => ({ key: model.id, label: model.name, cost: cost(model), index: model.rating.overall, mine: mineIds.has(model.id), model })))
+        body = !rated.length ? null : rank.view === 'scatter' && rank.board === 'overall' ? scatter(rated.filter(model => cost(model) !== null).map(model => ({ key: model.id, label: model.name, cost: cost(model), index: model.rating.overall, mine: mineIds.has(model.id), model })))
           : h(React.Fragment, null, h('div', { className: 'ww-mw-table-wrap' }, h('table', { className: 'ww-mw-table' },
             h('thead', null, h('tr', null, ...[c.rank, c.model, c.tier, c.overall, ...dims.map(([, dimension]) => dimension.name), '官网价（输入 / 输出）'].map((text, index) => h('th', { key: index, scope: 'col' }, text)))),
             h('tbody', null, ...rows.map((model, index) => { const place = page * size + index + 1; return h('tr', { key: model.id, 'data-mine': mineIds.has(model.id) },
               h('td', { className: 'ww-mw-rank', 'data-top': rank.direction !== 'asc' && place <= 3 }, place),
               h('td', { className: 'ww-mw-cell-model' }, h('div', null, mini(model), h('div', { className: 'ww-mw-model-name' }, nameButton(model), h('small', null, [vendorName(model), model.releaseDate, mineIds.has(model.id) && '你配好的'].filter(Boolean).join(' · '))), pickButton(model))),
-              h('td', null, tierBadge(model.rating.tier)), h('td', { className: 'ww-mw-score' }, model.rating.overall ?? c.noScore, model.rating.effort && h('small', { className: 'ww-mw-effort' }, worldEffortText(model.rating.effort, c))),
+              h('td', null, tierBadge(model.rating.tier)), h('td', { className: 'ww-mw-score' }, model.rating.overall ?? c.noScore, model.rating.effort && h('small', { className: 'ww-mw-effort' }, worldEffortText(model.rating.effort, c)), otherVersion && h('small', { className: 'ww-mw-effort' }, `AA v${otherVersion}：${otherScore(model) ?? '暂无评分'}`)),
               ...dims.map(([key]) => h('td', { key, className: 'ww-mw-barcell' }, bar(model.rating[key]))), h('td', { className: 'ww-mw-price' }, priceOf(model) ?? '—')); })))),
           pages > 1 && h('footer', { className: 'ww-mw-page' }, h('span', null, `${page * size + 1}–${page * size + rows.length} / ${rated.length}`), button(c.previous, () => setRank(previous => ({ ...previous, page: page - 1 })), { disabled: page === 0 }), button(c.next, () => setRank(previous => ({ ...previous, page: page + 1 })), { disabled: page >= pages - 1 })));
       }
-      return h(React.Fragment, null, boards, toolbar, body, h('p', { className: 'ww-mw-hint' }, '价格：国产模型是厂商官网的人民币标价，海外模型是公开目录里的美元价，都按每百万 tokens；转发站以账单为准。'));
+      // 只在另一版确有对应榜单的成绩时提供切换；没有成本的方案不能算性价比。
+      const otherMatches = canScatter && (rank.query.trim() || rank.vendorId) && otherVersion
+        ? list.filter(model => value
+          ? !model.efforts.some(item => item.cost !== null) && otherEfforts(model).some(item => item.cost !== null)
+          : model.rating.overall === null && otherScore(model) !== null) : [];
+      let hint = null;
+      if (otherMatches.length) {
+        const message = `AA v${otherVersion} 有 ${otherMatches.length} 个匹配成绩。`;
+        const switchButton = button(`查看 AA v${otherVersion}`, () => switchVersion(otherVersion));
+        if (body) hint = h('p', { className: 'ww-mw-hint' }, message, ' ', switchButton);
+        else {
+          const [model] = otherMatches;
+          const preview = !value && otherMatches.length === 1 ? ` ${model.name} · ${otherScore(model)} 分` : '';
+          body = empty(`AA v${selectedVersion} 暂无${value ? '对应的性价比方案' : '对应成绩'}`, message + preview, switchButton);
+        }
+      }
+      return h(React.Fragment, null, boards, toolbar, hint, body ?? empty(null, c.empty), h('p', { className: 'ww-mw-hint' }, '价格：国产模型是厂商官网的人民币标价，海外模型是公开目录里的美元价，都按每百万 tokens；转发站以账单为准。'));
     };
 
     // ---------- 新模型 ----------
@@ -471,12 +510,14 @@ export function createModelWorldPages(React, kit) {
     const close = () => setDialog(null);
     const dialogs = () => {
       if (!dialog) return null;
-      if (dialog.kind === 'detail') { const model = byId.get(dialog.id); if (!model) return null; const item = itemOf(model), vendorId = model.vendorId;
+      if (dialog.kind === 'detail') { const model = byId.get(dialog.id); if (!model) return null; const item = itemOf(model), vendorId = model.vendorId, original = originalById.get(model.id);
+        const scoreText = value => value === null ? '暂无评分' : `${value} 分`;
         return h(Modal, { title: model.name, onClose: close, className: 'ww-mw-modal' }, h('div', { className: 'ww-mw-modal-body' }, h('div', { className: 'ww-mw-detail' },
           h('aside', { className: 'ww-mw-detail-art' }, kit.detailArt(model, vendorName(model), loadLarge ? (role, element) => setViewer({ items: [role], index: 0, returnFocus: element, key: `${role.id}-${Date.now()}` }) : undefined, c), h('h3', null, vendorName(model))),
           h('div', { className: 'ww-mw-detail-main' },
             item ? h('div', { className: 'ww-mw-mine-row' }, h('span', { className: 'ww-mw-grow' }, h('strong', null, '你配好了这个模型'), `：${item.providerName}${item.isDefault ? '，是默认模型' : ''}`), mine.supported.selectModel && button([icon(icons.chat), '开个对话'], () => openChat(item)), mine.supported.probe && button('测一测它', () => toProbe([item.key])))
               : mine?.groups && h('div', { className: 'ww-mw-mine-row', 'data-none': true }, h('span', { className: 'ww-mw-grow' }, '你还没配这个模型。去厂商的开放平台申请 Key，在 DSH 里配上就能用。'), modelWorldPlatforms[vendorId] && outLink(modelWorldPlatforms[vendorId], '去开放平台')),
+            previousVersion && h('p', { className: 'ww-mw-hint' }, `AA v${latestVersion}：${scoreText(original.rating.overall)} · AA v${previousVersion}：${scoreText(worldOverall(original.previousEfforts).overall)}`),
             h(Rating, { model, copy: c }), h(Efforts, { model, copy: c }), h(Benchmarks, { model }), h(Metrics, { model, copy: c, known: true }), h('p', { className: 'ww-mw-duel-help' }, isDomesticVendor(vendorId) ? c.priceUnitCny : c.priceUnit)))),
           h('footer', { className: 'ww-dialog-actions' }, pickButton(model, false), h('span', { className: 'ww-mw-grow' }), homepages[vendorId] && outLink(homepages[vendorId], '官网'), modelWorldPlatforms[vendorId] && outLink(modelWorldPlatforms[vendorId], '开放平台'), button(c.close, close))); }
       if (dialog.kind === 'compare') { const list = dialog.ids.map(id => byId.get(id)).filter(Boolean); if (list.length < 2) return null;
@@ -488,7 +529,7 @@ export function createModelWorldPages(React, kit) {
           h('p', { className: 'ww-mw-hint' }, '加粗的是这一行最高的。分项是第三方评测的百分位，个别单项由综合分低的一方领先很正常。')),
           h('footer', { className: 'ww-dialog-actions' }, h('span', { className: 'ww-mw-grow' }), list.length === 2 && button([icon(icons.bolt), '动画对决'], () => setDialog({ kind: 'duel', ids: list.map(model => model.id) })), list.some(itemOf) && mine?.supported.probe && button('去测智', () => toProbe(list.map(itemOf).filter(Boolean).map(item => item.key))), button(c.close, close))); }
       if (dialog.kind === 'duel') { const list = dialog.ids.map(id => byId.get(id)); if (list.some(model => !model)) return null; const mineKeys = list.map(itemOf).filter(Boolean).map(item => item.key);
-        return h(DuelWindow, { key: dialog.ids.join('|'), models: list, vendorName, onClose: close, onBack: () => toDuel(dialog.ids), onProbe: mineKeys.length && mine?.supported.probe ? () => toProbe(mineKeys) : null }); }
+        return h(DuelWindow, { key: `${selectedVersion}:${dialog.ids.join('|')}`, models: list, vendorName, onClose: close, onBack: () => toDuel(dialog.ids), onProbe: mineKeys.length && mine?.supported.probe ? () => toProbe(mineKeys) : null }); }
       if (dialog.kind === 'profile') { const id = dialog.id, persona = worldPersonas[id], vendorId = roleVendor(id), state = metState(id), role = met[id], list = roleModels(id), best = list.filter(model => model.rating.overall !== null).sort((a, b) => b.rating.overall - a.rating.overall)[0], title = roleTitle(id);
         const history = list.filter(model => model.releaseDate && (model.rating.overall !== null || fresh.includes(model.id))).sort((a, b) => b.releaseDate.localeCompare(a.releaseDate)).slice(0, 7);
         return h(Modal, { title: `${title} · ${persona?.title ?? ''}`, onClose: close, className: 'ww-mw-modal' }, h('div', { className: 'ww-mw-modal-body' }, h('div', { className: 'ww-mw-detail' },
@@ -529,6 +570,7 @@ export function createModelWorldPages(React, kit) {
       h('header', { className: 'ww-mw-header' }, h('div', null, h('h2', null, c.title), h('p', { className: 'ww-mw-summary' }, summary)), h('div', { className: 'ww-mw-header-actions' },
         busy && world && h('span', { className: 'ww-mw-status ww-mw-status-late', role: 'status' }, c.updating, button(c.cancel, () => { request.current?.abort(); request.current = null; setBusy(false); notify(c.stopped, { kind: 'error', action: { label: c.readback, run: () => loadWorld(false) } }); })),
         !busy && persistedFailure && h('span', { className: 'ww-mw-status ww-mw-status-warn', title: persistedFailure.message }, c.refreshFail, button(c.readback, () => loadWorld(false))),
+        previousVersion && h('select', { className: 'ww-mw-version', 'aria-label': 'AA 评分版本', value: selectedVersion, onChange: event => switchVersion(event.target.value) }, h('option', { value: latestVersion }, `AA v${latestVersion}`), h('option', { value: previousVersion }, `AA v${previousVersion}`)),
         world?.index && button(c.indexButton, event => { trigger.current = event.currentTarget; setKeyWindow(true); }, { 'aria-haspopup': 'dialog' }),
         button(c.refresh, () => loadWorld(true), { disabled: busy }))),
       h('nav', { className: 'ww-mw-tabs', 'aria-label': c.title }, ...worldTabs.map(([id, label]) => button([label, id === 'new' && fresh.length > 0 && tab !== 'new' && h('i', { key: 'dot', className: 'ww-mw-dot-new', title: '有新模型' })], () => setTab(id), { key: id, 'aria-pressed': tab === id }))),
@@ -537,9 +579,9 @@ export function createModelWorldPages(React, kit) {
         button('并排比较', event => open({ kind: 'compare', ids: picks }, event.currentTarget), { disabled: pickedModels.length < 2, title: pickedModels.length < 2 ? '至少放两个' : undefined }),
         button(pickedModels.length === 2 ? '动画对决' : '去对决台', event => pickedModels.length === 2 ? open({ kind: 'duel', ids: picks }, event.currentTarget) : toDuel(picks), { disabled: pickedModels.length > 2, title: pickedModels.length > 2 ? '动画对决只能两位' : undefined }),
         button('去测智', () => toProbe(pickedMine.map(item => item.key)), { disabled: !pickedMine.length || !mine?.supported.probe, title: pickedMine.length ? undefined : '测智只能测你在 DSH 里配好的模型' }), button(c.clear, () => setPicks([]))),
-      world && h('details', { className: 'ww-mw-about' }, h('summary', null, c.about), h('p', null, c.method.replace('{asOf}', world.index?.asOf ?? worldIndexAsOf).replace('{tiers}', worldTierText())), h('p', null, c.valueMethod), world.available && h('p', null, `${c.generated} ${worldTime(world.generatedAt) ?? c.unknown} · ${c.accepted} ${worldTime(world.acceptedAt) ?? c.unknown}`), h('p', null, c.artCredit), ...world.attributions.map(item => h('p', { key: item.name }, link(item.url, item.name), ' · ', item.licenseUrl ? link(item.licenseUrl, item.license) : item.license))),
+      world && h('details', { className: 'ww-mw-about' }, h('summary', null, c.about), selectedVersion && h('p', null, `当前查看 Artificial Analysis 智能指数 v${selectedVersion}；不同版本的分数和评测成本不混合排名。`), h('p', null, c.method.replace('{asOf}', previousVersion && selectedVersion === previousVersion ? world.index.previous.asOf : world.index?.asOf ?? worldIndexAsOf).replace('{tiers}', worldTierText())), h('p', null, c.valueMethod), world.available && h('p', null, `${c.generated} ${worldTime(world.generatedAt) ?? c.unknown} · ${c.accepted} ${worldTime(world.acceptedAt) ?? c.unknown}`), h('p', null, c.artCredit), ...world.attributions.map(item => h('p', { key: item.name }, link(item.url, item.name), ' · ', item.licenseUrl ? link(item.licenseUrl, item.license) : item.license))),
       dialogs(),
       viewer && h(PortraitViewer, { key: viewer.key, items: viewer.items, start: viewer.index, returnFocus: viewer.returnFocus, onClose: () => setViewer(null), notify, copy: c }),
-      keyWindow && world?.index && h(KeyWindow, { index: world.index, api, notify, onClose: () => setKeyWindow(false), onChange: index => setWorld(previous => previous && { ...previous, index }), returnFocus: trigger.current, fallbackFocus: fallback, copy: c }));
+      keyWindow && world?.index && h(KeyWindow, { index: world.index, selectedVersion, api, notify, onClose: () => setKeyWindow(false), onChange: index => setWorld(previous => previous && { ...previous, index }), returnFocus: trigger.current, fallbackFocus: fallback, copy: c }));
   };
 }

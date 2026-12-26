@@ -1,8 +1,9 @@
+import { worldNameKey } from './model-world-index.js';
 import { modelWorldVendorIds } from './model-world-roster.js';
 
 /**
  * Artificial Analysis 免费接口：开发者脚本生成随包数据，员工填了自己的 Key 后「更新数据」也用它在线更新综合实力。
- * Key 只放在 x-api-key 请求头里发给 AA，不写进快照、日志或返回结果。免费版每天 100 次请求，一次更新约 4 次。
+ * Key 只放在 x-api-key 请求头里发给 AA，不写进快照、日志或返回结果。免费版每天 100 次请求，一次更新按实际页数计。
  */
 export const aaEndpoint = 'https://artificialanalysis.ai/api/v2/language/models/free';
 export const aaMaxPages = 20;
@@ -11,7 +12,7 @@ export const aaLinks = Object.freeze({ signup: 'https://artificialanalysis.ai/lo
 
 /** AA 的厂商名 → 模型世界的厂商 id；名单外的厂商不收录。 */
 export const aaCreators = Object.freeze({
-  Anthropic: 'anthropic', OpenAI: 'openai', Google: 'google', DeepSeek: 'deepseek', Alibaba: 'alibaba', Kimi: 'moonshotai', 'Z AI': 'zhipuai',
+  Anthropic: 'anthropic', OpenAI: 'openai', Google: 'google', DeepSeek: 'deepseek', Alibaba: 'alibaba', Kimi: 'moonshotai', 'Z AI': 'zhipuai', 'Z.ai': 'zhipuai',
   'ByteDance Seed': 'bytedance-seed', MiniMax: 'minimax', Tencent: 'tencent', Baidu: 'baidu', Xiaomi: 'xiaomi', LongCat: 'meituan', StepFun: 'stepfun',
   SpaceXAI: 'xai', xAI: 'xai', Meta: 'meta', Mistral: 'mistral', Perplexity: 'perplexity',
 });
@@ -37,7 +38,8 @@ export function groupAaModels(rows) {
     if (!vendorId || !roster.has(vendorId) || typeof index !== 'number' || !Number.isFinite(index) || typeof row.name !== 'string' || !row.name) continue;
     const { name, effort } = parseAaName(row.name);
     const released = typeof row.release_date === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(row.release_date) ? row.release_date : null;
-    const key = `${vendorId}|${name}`;
+    // 和目录匹配使用同一规则，避免同一型号的大小写、连字符差异导致两行相互覆盖。
+    const key = `${vendorId}|${worldNameKey(name)}`;
     if (!groups.has(key)) groups.set(key, { vendorId, name, released, levels: new Map() });
     const group = groups.get(key);
     const cost = row.artificial_analysis_intelligence_index_cost?.cost_per_task?.total_cost;
@@ -47,6 +49,23 @@ export function groupAaModels(rows) {
   }
   return [...groups.values()].map(group => ({ ...group, levels: [...group.levels.values()].sort((a, b) => order.indexOf(a[0]) - order.indexOf(b[0])) }))
     .sort((a, b) => Math.max(...b.levels.map(level => level[1])) - Math.max(...a.levels.map(level => level[1])) || a.name.localeCompare(b.name));
+}
+
+// 版本按数字段排序（5.10 晚于 5.2）。同版只保留最新的一份完整表，换代才淘汰最早的一版。
+const versionOrder = new Intl.Collator('en', { numeric: true });
+export function aaVersion(value) {
+  if (!['string', 'number'].includes(typeof value) || !/^\d{1,6}(?:\.\d{1,6}){0,3}$/.test(String(value))) return null;
+  const parts = String(value).split('.').map(Number);
+  while (parts.length > 1 && parts.at(-1) === 0) parts.pop();
+  return parts.join('.');
+}
+export function latestAaVersions(candidates) {
+  const versions = new Map();
+  for (const candidate of candidates) {
+    const previous = versions.get(candidate.version);
+    if (!previous || previous.asOf < candidate.asOf || (previous.asOf === candidate.asOf && (previous.fetchedAt ?? '') < (candidate.fetchedAt ?? ''))) versions.set(candidate.version, candidate);
+  }
+  return [...versions.values()].sort((a, b) => versionOrder.compare(b.version, a.version)).slice(0, 2);
 }
 
 const fail = (code, message) => { throw Object.assign(new Error(message), { code }); };
@@ -65,12 +84,16 @@ export async function fetchAaIndex(getPage) {
     if (statusCode !== 200) fail('AA_FETCH', `Artificial Analysis 返回 ${statusCode}，请稍后重试`);
     let body;
     try { body = JSON.parse(content); } catch { fail('AA_FETCH', 'Artificial Analysis 返回的数据不完整'); }
-    if (!body || !Array.isArray(body.data) || (body.intelligence_index_version !== undefined && !['string', 'number'].includes(typeof body.intelligence_index_version))) fail('AA_FETCH', 'Artificial Analysis 接口格式发生变化');
-    version = body.intelligence_index_version === undefined ? version : String(body.intelligence_index_version);
+    if (!body || !Array.isArray(body.data) || typeof body.pagination?.has_more !== 'boolean') fail('AA_FETCH', 'Artificial Analysis 返回的分页数据不完整');
+    const current = aaVersion(body.intelligence_index_version);
+    if (!current) fail('AA_FETCH', 'Artificial Analysis 返回的指数版本无效');
+    if (version !== null && current !== version) fail('AA_FETCH', 'Artificial Analysis 在读取期间切换了指数版本，请稍后重试');
+    version = current;
     rows.push(...body.data);
-    if (!body.pagination?.has_more) break;
+    if (!body.pagination.has_more) break;
+    if (page === aaMaxPages || !body.data.length) fail('AA_FETCH', 'Artificial Analysis 返回的数据未能全部读取，请稍后重试');
   }
   const groups = groupAaModels(rows);
   if (!groups.length) fail('AA_FETCH', 'Artificial Analysis 没有返回名单内厂商的智能指数');
-  return { version: version ?? '未知', count: rows.length, rows: groups.map(group => [group.vendorId, group.name, group.released, group.levels]) };
+  return { version, count: rows.length, rows: groups.map(group => [group.vendorId, group.name, group.released, group.levels]) };
 }

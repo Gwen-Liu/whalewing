@@ -31,21 +31,26 @@ export const worldIndexFrom = rows => Object.freeze(rows.map(([vendorId, name, r
 export const worldIndex = worldIndexFrom(worldIndexRows);
 
 /**
- * 把 AA 的模型对到模型目录：同厂商、名称归一后相同即为同一模型。
- * 返回目录模型 id → 指数条目，以及目录里没有、但一年内发布的模型（由调用方补一条基础记录，id 为“厂商/归一名称”）。
+ * 每一代都按同厂商同名对到目录。别名只能借用尚无正名成绩的条目；其余有分的型号
+ * 即使未给发布日期或已发布超过一年，也独立保留。两版共享同一套目录标识。
  */
-export function matchWorldIndex(models, entries = worldIndex, asOf = worldIndexAsOf) {
+export function matchWorldIndex(models, entries = worldIndex, otherEntries = []) {
+  const scored = new Set([...entries, ...otherEntries].map(item => `${item.vendorId}|${item.key}`));
   const byKey = new Map();
-  for (const model of models) { const key = `${model.vendorId}|${worldNameKey(model.id)}`; if (!byKey.has(key)) byKey.set(key, model.id); }
+  for (const model of models) {
+    const key = `${model.vendorId}|${worldNameKey(model.id)}`;
+    if (!byKey.has(key)) byKey.set(key, model.id);
+  }
   const matched = new Map(), missing = [];
-  const cutoff = new Date(Date.parse(`${asOf}T00:00:00Z`) - 365 * 864e5).toISOString().slice(0, 10);
   for (const entry of entries) {
     const key = `${entry.vendorId}|${entry.key}`;
-    const id = byKey.get(key) ?? byKey.get(`${entry.vendorId}|${aliases[key]}`);
-    if (id) { if (!matched.has(id)) matched.set(id, entry); }
-    else if (entry.released && entry.released >= cutoff) missing.push({ ...entry, id: `${entry.vendorId}/${entry.key}` });
+    const alias = aliases[key] && `${entry.vendorId}|${aliases[key]}`;
+    const id = byKey.get(key) ?? (alias && !scored.has(alias) ? byKey.get(alias) : undefined);
+    const target = id ?? `${entry.vendorId}/${entry.key}`;
+    if (matched.has(target)) throw new Error(`AA 型号匹配重复：${target}`);
+    matched.set(target, entry);
+    if (!id) missing.push({ ...entry, id: target });
   }
-  for (const entry of missing) matched.set(entry.id, entry);
   return { matched, missing };
 }
 
@@ -63,6 +68,13 @@ export const worldTierFloors = Object.freeze([['T0', 49.5], ['T1', 29.5], ['T2',
 /** 界面上写的门槛（显示的整数），从上面这组生成，换门槛只改一处。 */
 export const worldTierText = () => worldTierFloors.map(([tier, floor]) => `${tier} ≥ ${floor + 0.5}`).join('，');
 export const worldTierFor = index => index === null ? null : worldTierFloors.find(([, floor]) => index >= floor)?.[0] ?? 'T3';
+
+// 服务端默认榜和界面切换上代时，按同样的最强档规则算分，绝不拿另一代的指数补空。
+export function worldOverall(efforts) {
+  const best = strongestEffort(efforts);
+  const overall = best?.index ?? null;
+  return { overall, tier: worldTierFor(overall), effort: best?.effort ?? null };
+}
 
 /** 性价比按相对消耗分档；每档推荐能力最强的“模型 + 思考强度”，同分取更省者。 */
 export const worldCostBands = Object.freeze([

@@ -65,19 +65,20 @@ export function modelWorldContract(z) {
     capabilities: z.strictObject(Object.fromEntries(worldCapabilityKeys.map(key => [key, z.boolean().nullable()]))),
     pricing: z.strictObject({ ...Object.fromEntries(worldPriceKeys.map(key => [key, numeric])), unit: z.literal('USD / 1M tokens'), note: z.literal('models.dev 官方渠道价格，不代表员工转发站实际费用') }),
     modalities: z.strictObject({ input: z.array(text.max(80)).max(worldLimits.modalities), output: z.array(text.max(80)).max(worldLimits.modalities) }).nullable(),
-    scores: z.array(score).max(benchmarkIds.length), efforts: z.array(effort).max(worldLimits.efforts), rating,
+    scores: z.array(score).max(benchmarkIds.length), efforts: z.array(effort).max(worldLimits.efforts), previousEfforts: z.array(effort).max(worldLimits.efforts), rating,
   }).refine(value => value.releaseDate === null ? value.releaseDatePrecision === null : value.releaseDate.length === ({ year: 4, month: 7, day: 10 })[value.releaseDatePrecision], '发布日期与精度不一致');
   const snapshot = z.strictObject({ generatedAt: time, sources, vendors: z.array(vendor).max(worldLimits.vendors), models: z.array(model).max(worldLimits.models), leagues: z.array(league).max(boardIds.length), attributions: z.array(attribution).min(3).max(3) });
   const refresh = z.discriminatedUnion('status', [
     z.strictObject({ status: z.literal('ok'), at: time }),
     ...['error', 'cancelled'].map(status => z.strictObject({ status: z.literal(status), code: z.union([text, z.number().int()]), message: z.string().max(worldLimits.error) })),
   ]).nullable();
+  const indexEdition = z.strictObject({ source: z.enum(['bundled', 'online']), asOf: z.string().regex(/^\d{4}-\d{2}-\d{2}$/), version: z.string().min(1).max(40) });
   const status = {
     available: z.boolean(), refreshing: z.boolean(), acceptedAt: time.nullable(), generatedAt: time.nullable(), sources,
     modelCount: z.number().int().min(0).max(worldLimits.models), vendors: z.array(vendor).max(worldLimits.vendors), leagues: z.array(league).max(boardIds.length),
     lastRefresh: refresh, attributions: z.array(attribution).min(3).max(3),
     // 综合实力数据来自随包还是在线更新；key 只说明是否配置及来源，从不携带 Key 本身。
-    index: z.strictObject({ source: z.enum(['bundled', 'online']), asOf: z.string().regex(/^\d{4}-\d{2}-\d{2}$/), version: z.string().min(1).max(40), key: z.enum(['none', 'saved', 'env', 'unavailable']), error: z.string().max(worldLimits.error).nullable() }),
+    index: indexEdition.extend({ previous: indexEdition.optional(), key: z.enum(['none', 'saved', 'env', 'unavailable']), error: z.string().max(worldLimits.error).nullable() }),
   };
   const page = { models: z.array(model).max(worldLimits.page), total: z.number().int().min(0).max(worldLimits.models), offset: z.number().int().min(0).max(worldLimits.models), limit: z.number().int().min(1).max(worldLimits.page), unknownDates: z.number().int().min(0).max(worldLimits.models) };
   const filters = {

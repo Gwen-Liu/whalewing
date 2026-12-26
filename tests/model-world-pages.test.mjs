@@ -155,6 +155,76 @@ test('实力榜在界面里筛选和排序：只看我能用的、换榜、升�
   view.unmount();
 });
 
+test('AA 两代分别排名和算性价比；可查未获新版成绩的模型，详情明确显示两版', async () => {
+  const previous = score => [{ effort: 'high', index: score, cost: 7 }];
+  const dualModels = [
+    { ...models[0], previousEfforts: previous(41) },
+    { ...models[1], previousEfforts: previous(70) },
+    { ...models[2], efforts: [], rating: { ...models[2].rating, overall: null, tier: null, effort: null }, previousEfforts: previous(80) },
+  ];
+  const index = { ...status.index, version: '5.1', previous: { version: '5', asOf: '2026-12-16', source: 'bundled' } };
+  const view = page({ world: { ...status, index, models: dualModels } }); view.render(); await tick();
+  let tree = await view.tab('实力榜');
+  const names = () => nodes(view.render()).filter(node => node.props?.className === 'ww-mw-name').map(text);
+  const selector = () => nodes(view.render()).find(node => node.type === 'select' && node.props['aria-label'] === 'AA 评分版本');
+  assert.equal(selector().props.value, '5.1', '默认只排最新版本');
+  assert.deepEqual(names(), ['GPT A', 'Claude B']);
+  assert.ok(text(tree).includes('AA v5：41'), '最新榜单一行也标出上一版分数');
+  const search = nodes(tree).find(node => node.type === 'input' && node.props['aria-label'] === '搜索模型或厂商');
+  search.props.onChange({ target: { value: 'Gemini C' } });
+  tree = view.render();
+  assert.ok(text(tree).includes('AA v5 有 1 个匹配成绩'), '新版本没有分数时不隐藏旧版成绩入口');
+  assert.ok(text(tree).includes('AA v5.1 暂无对应成绩') && text(tree).includes('Gemini C · 80 分'));
+  assert.ok(!text(tree).includes('没有符合条件的模型'));
+  assert.deepEqual(names(), [], '另一版的成绩只作提示，不得占据当前版名次');
+  button(tree, '性价比').props.onClick();
+  assert.ok(text(view.render()).includes('AA v5 有 1 个匹配成绩'), '性价比也能找到只有旧版有成本的型号');
+  assert.ok(text(view.render()).includes('AA v5.1 暂无对应的性价比方案'));
+  assert.ok(!text(view.render()).includes('没有符合条件的模型'));
+  button(view.render(), '综合实力').props.onClick();
+  button(view.render(), '查看 AA v5').props.onClick();
+  assert.equal(selector().props.value, '5');
+  assert.deepEqual(names(), ['Gemini C']);
+  assert.ok(text(view.render()).includes('AA v5.1：暂无评分'));
+  button(view.render(), 'Gemini C').props.onClick({ currentTarget: null });
+  const detail = nodes(view.render()).find(node => node.props?.role === 'dialog' && node.props['aria-label'] === 'Gemini C');
+  assert.ok(text(detail).includes('AA v5.1：暂无评分 · AA v5：80 分'), text(detail));
+  button(detail, '关闭').props.onClick();
+  const searchAgain = nodes(view.render()).find(node => node.type === 'input' && node.props['aria-label'] === '搜索模型或厂商');
+  searchAgain.props.onChange({ target: { value: '' } });
+  assert.deepEqual(names(), ['Gemini C', 'Claude B', 'GPT A'], '旧榜使用旧分重新排序，不能混进新榜分数');
+  button(view.render(), '性价比').props.onClick();
+  assert.ok(text(view.render()).includes('Gemini C') && text(view.render()).includes('80'), '旧版方案使用旧分数和成本');
+  const minePage = await view.tab('我的模型');
+  const card = nodes(minePage).find(node => node.props?.className === 'ww-mw-mycard' && text(node).includes('GPT A'));
+  const overall = nodes(card).find(node => node.props?.className === 'ww-mw-dim' && text(node).startsWith('综合实力'));
+  assert.equal(text(overall.props.children[2]), '41', '切换后已缓存的我的模型卡片也使用旧版');
+  selector().props.onChange({ target: { value: '5.1' } });
+  const latest = nodes(view.render()).find(node => node.props?.className === 'ww-mw-mycard' && text(node).includes('GPT A'));
+  assert.equal(text(nodes(latest).find(node => node.props?.className === 'ww-mw-dim' && text(node).startsWith('综合实力')).props.children[2]), '60');
+  view.unmount();
+});
+
+test('更新后默认回到最新 AA 版本，比较和对决选择不跨版本保留', async () => {
+  const dualModels = models.map(item => ({ ...item, previousEfforts: item.efforts }));
+  const index = { ...status.index, version: '5.1', previous: { version: '5', asOf: '2026-12-16', source: 'bundled' } };
+  const view = page({ world: { ...status, index, models: dualModels } }); view.render(); await tick();
+  await view.tab('实力榜');
+  const selector = () => nodes(view.render()).find(node => node.type === 'select' && node.props['aria-label'] === 'AA 评分版本');
+  const picks = () => nodes(view.render()).filter(node => node.props?.className === 'ww-mw-iconbtn' && /比一比/.test(node.props['aria-label']));
+  picks()[0].props.onClick();
+  assert.ok(text(view.render()).includes('比一比 · 1/4'));
+  button(view.render(), '更新数据').props.onClick(); await tick();
+  assert.equal(text(view.render()).includes('比一比 · 1/4'), false, '最新版本刷新成功后也清空已有选择');
+  picks()[0].props.onClick();
+  selector().props.onChange({ target: { value: '5' } });
+  assert.equal(text(view.render()).includes('比一比 · 1/4'), false, '切版本清空已选模型');
+  assert.equal(selector().props.value, '5');
+  button(view.render(), '更新数据').props.onClick(); await tick();
+  assert.equal(selector().props.value, '5.1', '同版本在线刷新后也回到最新');
+  view.unmount();
+});
+
 test('比一比最多放 4 个：两个以上能并排比较并标出最高，正好两位才能直接动画对决', async () => {
   const view = page(); view.render(); await tick(); await view.tab('实力榜');
   const picks = () => nodes(view.render()).filter(node => node.props?.className === 'ww-mw-iconbtn' && /比一比/.test(node.props['aria-label']));

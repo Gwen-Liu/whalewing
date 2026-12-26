@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { channelOf, matchWorldModel, worldPriceOf, usageOf, usageCost, usageTokens, dayOf, dayShift, foldUsage, pruneLedger, usageWindow, mineItems, usedWorld, mineAdvice } from '../src/model-world-mine.js';
+import { worldCnyPrice, worldCnyPriceAsOf, worldPriceText } from '../src/model-world-cny-prices.js';
 
 const world = (id, name, extra = {}) => ({ id, name, vendorId: id.split('/')[0], releaseDate: extra.date ?? '2026-09-01', releaseDatePrecision: 'day', pricing: { inputPerMTok: extra.input ?? 2, cachedInputPerMTok: extra.cached ?? null, outputPerMTok: extra.output ?? 10 }, efforts: extra.efforts ?? [], rating: { overall: extra.overall ?? null }, modalities: null });
 const models = [
@@ -34,6 +35,35 @@ test('花费按官网价估：海外用目录美元价，缓存命中按缓存�
   assert.equal(worldPriceOf(world('deepseek/not-listed', '没收录')), null, '国产没收录官网价的不拿美元价冒充');
   assert.equal(usageCost(null, usageOf({})), null);
   assert.deepEqual(usageOf({ uncachedInputTokens: 7, outputTokens: -1, cacheReadTokens: 'x' }, 0), { inputTokens: 7, outputTokens: 0, cacheReadTokens: 0, cacheWriteTokens: 0, calls: 0 });
+});
+
+test('国产模型价格逐项采用官网按量价，未核实的型号不套用其他型号的报价', () => {
+  const rows = [
+    ['deepseek/deepseek-v4.1-flash-1214', 2, 0.04, 8],
+    ['moonshotai/kimi-k3.1-pro-highspeed', 26, 1.3, 136],
+    ['zhipuai/glm-5.4', 8, 2, 28], ['zhipuai/glm-5.3-flashx-legal', 2, 0.57, 7],
+    ['minimax/MiniMax-M4', 5, 0.3, 20], ['minimax/MiniMax-M4-Highspeed', 10, 0.6, 40],
+    ['stepfun/step-5', 7, 0.7, 20], ['stepfun/step-1o-turbo-vision', 2.5, 0.5, 8],
+    ['stepfun/stepaudio-3-chat', 2.7, 0.7, 22], ['stepfun/stepaudio-2.5-chat', 13, 3, 32],
+    ['alibaba/qwen-max', 2.4, null, 9.6], ['alibaba/qwen4-max', 10, null, 30], ['alibaba/qwen4-35b-a3b', 0.4, null, 2.4],
+    ['bytedance-seed/seed-evolving', 3, 0.15, 15], ['bytedance-seed/seed-2.2-turbo', 3, 0.15, 15],
+    ['bytedance-seed/coze-2.2-turbo', 3, 0.15, 15], ['bytedance-seed/seed-2.1-lite', 0.8, 0.16, 2.7],
+    ['baidu/ernie-light-dt-1.0', 8, 0.8, 28],
+  ];
+  for (const [id, input, cached, output] of rows) {
+    assert.deepEqual(worldPriceOf(world(id, id)), { currency: 'CNY', input, cached, output }, id);
+    assert.equal(worldPriceText(world(id, id), 'inputPerMTok'), `¥${input}`, id);
+  }
+  assert.equal(worldCnyPriceAsOf, '2026-11-05 至 2026-12-26 分批');
+  assert.equal(worldCnyPrice('alibaba/qwen4-max').cachedInputPerMTok, null, '官网未单列缓存金额不能自行估算');
+  assert.equal(worldPriceText(world('meituan/longcat-2.5', 'LongCat'), 'outputPerMTok'), '¥8（限时价）');
+  assert.equal(worldPriceText(world('zhipuai/glm-4.5-air', 'GLM'), 'outputPerMTok'), '¥2 起');
+  assert.equal(worldPriceText(world('zhipuai/glm-4.6v', 'GLM'), 'outputPerMTok'), '¥3 起');
+  for (const id of ['moonshotai/kimi-k3.2-flash', 'meituan/longcat-2.6-flash-preview', 'bytedance-seed/seed-2.0-code', 'deepseek/deepseek-v4.1-flash-1017', 'baidu/ernie-5.5-flash-preview']) {
+    assert.equal(worldPriceOf(world(id, id)), null, `${id} 不显示未核实、官网未列或界面不能说明的价格`);
+  }
+  const m4 = world('minimax/MiniMax-M4', 'MiniMax-M4');
+  assert.deepEqual(usageCost(m4, usageOf({ inputTokens: 1e6, cacheReadTokens: 1e6, outputTokens: 1e6 })), { currency: 'CNY', amount: 25.3 });
 });
 
 test('账本按北京时间的日期记，按时间段取出每天合计和每个渠道型号的合计，只留最近的天数', () => {

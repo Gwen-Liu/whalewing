@@ -114,6 +114,12 @@ test('把气泡拖到左下方松手后位置跟着变，刷新页面再进鲸�
     await page.mouse.move(700, 650, { steps: 8 });
     await page.mouse.move(200, 600, { steps: 8 });
     await page.mouse.up();
+    // 悬停动画会把气泡上移 2 像素；刷新前后都按鼠标移开后的静止位置比较。
+    await page.mouse.move(5, 5);
+    await page.waitForFunction(() => {
+      const element = document.querySelector('.ww-assistant-bubble');
+      return element && !element.matches(':hover') && getComputedStyle(element).transform === 'none';
+    });
     const moved = center(await bubble(page).boundingBox());
     assert.ok(Math.abs(moved.x - 200) <= 2 && Math.abs(moved.y - 600) <= 2, `气泡停在松手处（中心 ${JSON.stringify(moved)}）`);
     assert.equal(await panel(page).isVisible(), false, '拖动不会打开助手');

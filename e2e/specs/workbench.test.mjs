@@ -259,6 +259,8 @@ test('每个页签开头是标题，下面一句现状摘要；标题和摘要�
     const missing = [], looks = {};
     for (const name of [...featureTabs, '模型世界']) {
       await showTab(page, name);
+      // 每日阅读的加载占位和正式首页各有一个同名标题。等首页挂载，避免量到已移除的占位节点。
+      if (name === '每日阅读') await page.locator('.ww-read:visible .ww-pagehead h2').waitFor();
       const summary = pageSummary(page);
       if (!(await summary.count()) || !(await summary.innerText()).trim()) { missing.push(name); continue; }
       const [title, line] = await Promise.all([pageTitle(page), summary].map(locator => locator.evaluate(element => {

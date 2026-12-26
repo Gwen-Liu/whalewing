@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import { startDsh } from '../support/dsh.mjs';
+import { worldIndexAsOf, worldIndexVersion, previousWorldIndex } from '../../src/model-world-index-data.js';
 import { seedModelWorld } from '../support/world-fixture.mjs';
 import { evidenceDir, launchBrowser, withPage, openWhaleWing, openTab, titlebarProblems, windowsTitlebar, toast } from '../support/browser.mjs';
 
@@ -283,6 +284,39 @@ test('实力榜：五个榜单，默认综合实力从高到低；点箭头改�
   });
 });
 
+test('AA 两代成绩各自排名：切换后分数和成本随版本变化，只有旧成绩时能找到上一版', async t => {
+  await withPage(browser, t, async ({ page }) => {
+    await openWhaleWing(page, dsh.url);
+    await openWorld(page, '实力榜');
+    const edition = page.getByLabel('AA 评分版本');
+    await edition.waitFor();
+    assert.deepEqual(await edition.locator('option').allTextContents(), ['AA v5.1', 'AA v5']);
+    assert.equal(await edition.inputValue(), '5.1');
+    const search = page.getByRole('searchbox', { name: '搜索模型或厂商' });
+    await search.fill('GLM-5.4');
+    const score = rankingRows(page).filter({ hasText: 'GLM-5.4' }).locator('td').nth(3);
+    assert.match(await score.innerText(), /^37[\s\S]*AA v5：42/);
+    await edition.selectOption('5');
+    await score.getByText('AA v5.1：37', { exact: true }).waitFor();
+    assert.equal(Number.parseFloat(await score.innerText()), 42);
+    await edition.selectOption('5.1');
+    await search.fill('GPT-6.2 Astra');
+    const previous = page.getByRole('button', { name: '查看 AA v5', exact: true });
+    await previous.waitFor();
+    assert.equal(await rankingRows(page).count(), 0, '只有上代有成绩，不能挤进当代名次');
+    await previous.click();
+    await rankingRows(page).filter({ hasText: 'GPT-6.2 Astra' }).waitFor();
+    assert.equal((await readRows(page))[0].score, 62);
+    await search.fill('');
+    await page.getByRole('button', { name: '性价比', exact: true }).click();
+    const body = page.locator('.ww-mw-body[data-tab="rank"]');
+    await body.getByText('GPT-6.2 Astra', { exact: false }).first().waitFor();
+    await edition.selectOption('5.1');
+    await body.getByText('Claude Opus 5.6', { exact: false }).first().waitFor();
+    assert.equal(await body.getByText('GPT-6.2 Astra', { exact: false }).count(), 0);
+  });
+});
+
 // 需求§实力榜（按指数分梯队：T0 ≥ 50、T1 ≥ 30、T2 ≥ 20，其余 T3；按 AA 榜单显示的整数）
 test('实力榜每一行的梯队都和综合实力分对得上', async t => {
   await withPage(browser, t, async ({ page }) => {
@@ -402,7 +436,8 @@ test('综合实力数据窗口：说明用的是随插件发布的数据，给�
     await openWhaleWing(page, dsh.url);
     await openWorld(page);
     let { dialog, status } = await openAaWindow(page);
-    assert.match(status, /^当前使用：随插件发布的数据，截至 \d{4}-\d{2}-\d{2} · 还没有填写 Key$/);
+    assert.equal(status, `当前使用：AA v${worldIndexVersion} · 随插件发布的数据，截至 ${worldIndexAsOf} · 还没有填写 Key`);
+    assert.ok((await dialog.innerText()).includes(`上一版 AA v${previousWorldIndex.version} · 随插件发布的数据，截至 ${previousWorldIndex.asOf}`));
     const hrefs = await dialog.locator('a').evaluateAll(links => links.map(link => link.href));
     assert.ok(hrefs.includes('https://artificialanalysis.ai/login'), hrefs.join(' '));
     assert.ok(hrefs.includes('https://artificialanalysis.ai/api-reference#free-api'), hrefs.join(' '));

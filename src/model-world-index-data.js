@@ -1,8 +1,49 @@
 // 生成来源：scripts/update-model-index.mjs（Artificial Analysis 免费接口）；请重新运行脚本更新，不要手改。
-export const worldIndexAsOf = "2026-12-16";
-export const worldIndexVersion = "5";
+export const worldIndexAsOf = "2026-12-26";
+export const worldIndexVersion = "5.1";
+export const worldIndexFetchedAt = "2026-12-26T12:13:50.092Z";
 // [厂商 id, 名称, 发布日期, [[思考强度, 智能指数, 单次任务美元成本], ...]]
 export const worldIndexRows = [
+  ["anthropic", "Claude Opus 5.6", "2026-12-21", [["max",65,11.54],["xhigh",62,3.48],["high",61,2.2],["medium",59,1.62],["low",59,1.44]]],
+  ["anthropic", "Claude Fable 5.2", "2026-11-09", [["max",62,32.67],["xhigh",59,18.22],["high",58,11],["medium",54,4.57],["low",51,3.74]]],
+  ["openai", "GPT-6.3 Astra", "2026-12-11", [["max",61,8.71],["xhigh",59,3.38],["high",58,2.39],["medium",54,1.2],["low",39,0.41]]],
+  ["openai", "GPT-6.3 Astra (Persistent)", "2026-12-11", [[null,61,30.53]]],
+  ["anthropic", "Claude Sonnet 5.6", "2026-12-21", [["max",59,7.96],["xhigh",57,2.84],["high",54,1.42],["medium",49,0.74],["low",46,0.56]]],
+  ["google", "Gemini 4 Neon", "2026-11-18", [["xhigh",59,7.54],["high",57,4.36],["medium",51,2.18],["low",39,1.02]]],
+  ["anthropic", "Claude Opus 5.5", "2026-09-22", [["max",55,12.22],["xhigh",54,7.4],["high",48,4.17],["medium",45,2.91],["low",32,1.16]]],
+  ["google", "Gemini 4 Carbon", "2026-10-28", [["high",55,8.75],["medium",53,7.45],["low",50,8.05]]],
+  ["google", "Gemini Helium", "2026-12-18", [["xhigh",55,3.8],["high",50,2.25],["medium",40,0.91],["low",25,0.21],["minimal",21,0.15]]],
+  ["openai", "GPT-6.2 Sol", "2026-11-17", [["max",54,1.14],["xhigh",52,0.73],["high",51,0.65],["medium",48,0.47],["low",36,0.22]]],
+  ["anthropic", "Claude Sonnet 5.5", "2026-09-28", [["max",52,12.24],["xhigh",46,4.94],["high",38,1.98],["medium",28,0.94],["low",23,0.63]]],
+  ["google", "Gemini 4 Hydrogen", "2026-11-12", [["xhigh",51,3.74],["high",47,2.19],["medium",36,0.95],["low",22,0.41]]],
+  ["openai", "GPT-6.1 Terra", "2026-10-26", [["max",47,1.08],["xhigh",41,0.46],["high",38,0.31],["medium",34,0.2],["low",25,0.0783],["none",28,0.27]]],
+  ["meta", "Muse Wonder Full", "2026-10-12", [["max",46,null]]],
+  ["moonshotai", "Kimi K3.2 Flash", "2026-12-21", [["max",44,1.64]]],
+  ["moonshotai", "Kimi K3.1 Pro", "2026-10-23", [["max",43,4.55]]],
+  ["minimax", "MiniMax-M4", "2026-12-03", [["max",43,1.8],["low",38,1.19]]],
+  ["deepseek", "DeepSeek V4.1 Flash 1214", "2026-12-14", [["max",40,1.17],["high",37,1.14]]],
+  ["meta", "Muse Wonder", "2026-10-12", [["max",40,8.32],["high",37,5.64]]],
+  ["alibaba", "Qwen4 Max", "2026-11-16", [[null,39,3.65]]],
+  ["zhipuai", "GLM-5.4", "2026-12-02", [["max",37,6.57],["low",27,3.43]]],
+  ["mistral", "Mistral 5 Flash", "2026-12-17", [["max",37,0.97]]],
+  ["meta", "Muse Ember 1.1", "2026-12-08", [["max",37,0.0932],["xhigh",36,0.08],["high",34,0.066]]],
+  ["stepfun", "Step 5", "2026-11-30", [[null,37,1.9]]],
+  ["anthropic", "Claude Haiku 5.5", "2026-10-07", [["max",34,2.28],["xhigh",31,1.33],["high",26,0.84],["medium",22,0.46],["low",17,0.18]]],
+  ["xai", "Grok 4.7", "2026-09-21", [["xhigh",34,16.07],["high",34,13.13],["low",28,4.38]]],
+  ["mistral", "Mistral 5 Nano", "2026-12-17", [["max",34,0.57]]],
+  ["tencent", "Tencent Hy4", "2026-11-03", [[null,32,1.19]]],
+  ["deepseek", "DeepSeek V4.1 Flash 1017", "2026-10-17", [["max",31,0.69]]],
+  ["meta", "Muse Glimmer 1.5", "2026-12-18", [["xhigh",31,2.77]]],
+  ["baidu", "ERNIE 5.5 Flash Preview", "2026-11-23", [[null,29,1.15]]],
+  ["xiaomi", "MiMo-V2.6-Pro", "2026-09-21", [[null,27,0.32]]],
+  ["zhipuai", "GLM-5.3-Flash", "2026-08-26", [["max",26,0.81]]],
+  ["openai", "GPT-6 Luna", "2026-09-22", [["max",24,0.27],["xhigh",21,0.16],["high",19,0.11],["medium",16,0.0524],["low",9,0.0048],["none",9,0.16]]],
+  ["mistral", "Mistral Large 4", "2026-10-29", [["high",24,2.77]]],
+  ["alibaba", "Qwen4 35B A3B", "2026-12-04", [["xhigh",24,0.69],["none",14,0.93]]],
+  ["tencent", "Tencent Hy4 Flash", "2026-11-16", [[null,22,0.0675]]],
+  ["meta", "Muse Glimmer", "2026-08-10", [["high",6,0.17]]],
+];
+export const previousWorldIndex = { ...{"version":"5","asOf":"2026-12-16"}, rows: [
   ["anthropic", "Claude Fable 5.2", "2026-11-09", [["max",65,26.54],["xhigh",62,14.83],["high",62,9.08],["medium",56,3.8],["low",54,3.1]]],
   ["openai", "GPT-6.3 Astra", "2026-12-11", [["max",64,6.13],["xhigh",62,2.74],["high",61,1.95],["medium",57,1.01],["low",43,0.39]]],
   ["openai", "GPT-6.3 Astra (Persistent)", "2026-12-11", [[null,63,18.53]]],
@@ -69,4 +110,4 @@ export const worldIndexRows = [
   ["openai", "gpt-oss-120b", "2025-08-05", [["high",4,0.35]]],
   ["mistral", "Mistral Small 4", "2026-03-16", [[null,4,0.0399]]],
   ["google", "Gemma 4 12B", "2026-06-03", [[null,3,null]]],
-];
+] };

@@ -6,9 +6,10 @@ import path from 'node:path';
 import { z } from 'zod';
 import { acceptWorldSnapshot, buildWorldCatalog, curateWorldSnapshot, fetchWorldSnapshot, ModelWorld, worldCatalogUrl, worldLimits, worldPriceUrl } from '../features/model-world/model-world.js';
 import { rateWorldModels } from '../src/model-world-rating.js';
-import { worldIndex, worldValuePlans, worldTierFor, worldTierText, worldIndexVersion, matchWorldIndex, worldNameKey } from '../src/model-world-index.js';
+import { previousWorldIndex } from '../src/model-world-index-data.js';
+import { worldIndex, worldIndexFrom, worldOverall, worldValuePlans, worldTierFor, worldTierText, worldIndexVersion, matchWorldIndex, worldNameKey } from '../src/model-world-index.js';
 import { worldBenchScores } from '../src/model-world-bench.js';
-import { parseAaName, groupAaModels } from '../src/model-world-aa.js';
+import { aaMaxPages, fetchAaIndex, latestAaVersions, parseAaName, groupAaModels } from '../src/model-world-aa.js';
 import { collectEpochScores, epochModelName, parseCsv } from '../scripts/update-model-bench.mjs';
 import { modelWorldContract } from '../features/model-world/contract.js';
 import { teardown } from './teardown.mjs';
@@ -126,14 +127,15 @@ test('收录名单只保留名单厂商及其模型，按名单排序并给出�
 });
 
 test('综合实力取 AA 指数最强档，梯队按指数划分；分项按百分位跨单位合成，评测不足不给加权分', () => {
-  const mk = (id, value, extra = {}) => ({ id, vendorId: 'v', capabilities: { reasoning: false }, pricing: { inputPerMTok: 1, outputPerMTok: 4 }, scores: [
+  const mk = (id, value, extra = {}) => ({ id, vendorId: id.split('/')[0], capabilities: { reasoning: false }, pricing: { inputPerMTok: 1, outputPerMTok: 4 }, scores: [
     { league: 'eci', score: 100 + value, unit: 'index' }, { league: 'gpqa_diamond', score: value, unit: 'pct' }, { league: 'webdev_arena_elo', score: 1000 + value * 10, unit: 'elo' },
   ], ...extra });
-  const rated = rateWorldModels([mk('a', 10), mk('b', 20), mk('c', 30), mk('d', 40), mk('anthropic/claude-sonnet-5-5', 60), mk('anthropic/claude-opus-5-5', 50), mk('anthropic/claude-fable-5-1', 55), mk('lone', 0, { scores: [{ league: 'eci', score: 1, unit: 'index' }] })]);
+  const models = [mk('a', 10), mk('b', 20), mk('c', 30), mk('d', 40), mk('anthropic/claude-sonnet-5-5', 60), mk('anthropic/claude-opus-5-5', 50), mk('anthropic/claude-fable-5-1', 55), mk('lone', 0, { scores: [{ league: 'eci', score: 1, unit: 'index' }] })];
+  const rated = rateWorldModels(models, matchWorldIndex(models, worldIndexFrom(previousWorldIndex.rows)).matched);
   const by = Object.fromEntries(rated.map(model => [model.id, model]));
   const opus = by['anthropic/claude-opus-5-5'], sonnet = by['anthropic/claude-sonnet-5-5'], fable = by['anthropic/claude-fable-5-1'];
   assert.ok(sonnet.rating.composite > opus.rating.composite, '分项百分位 Sonnet 更高');
-  assert.deepEqual([opus.rating.overall, opus.rating.tier, opus.rating.effort], [59, 'T0', 'max'], '综合实力仍以 AA 最强档为准，Opus 5.5 第一');
+  assert.deepEqual([opus.rating.overall, opus.rating.tier, opus.rating.effort], [59, 'T0', 'max'], '切到 v5 时使用对应版本最强档，不混入新版的分数');
   assert.ok(sonnet.rating.overall < opus.rating.overall);
   assert.deepEqual([fable.rating.overall, fable.rating.tier, fable.rating.effort], [50, 'T0', 'xhigh'], 'v5 里 Fable 5.1 最强的是 xhigh 档（max 反而 49）；50 分算 T0');
   assert.equal(opus.efforts.length, 5); assert.deepEqual(opus.efforts[2], { effort: 'high', index: 52, cost: 173 }, '成本按 $0.02 = 1 折算（v5 起）');
@@ -143,11 +145,21 @@ test('综合实力取 AA 指数最强档，梯队按指数划分；分项按百�
   // 2026-11-18 换 v5 后的门槛：按 AA 显示的整数 T0 ≥ 50、T1 ≥ 30、T2 ≥ 20（49.5 显示为 50，算 T0）。
   assert.deepEqual([50, 49.5, 49.4, 30, 29.5, 29.4, 20, 19.5, 19.4].map(worldTierFor), ['T0', 'T0', 'T1', 'T1', 'T1', 'T2', 'T2', 'T2', 'T3']);
   assert.equal(worldTierText(), 'T0 ≥ 50，T1 ≥ 30，T2 ≥ 20', '界面上写的门槛从同一组数生成');
-  assert.deepEqual([worldIndexVersion, worldIndex.length], ['5', 66], '随包是 AA 智能指数 v5');
+  assert.deepEqual([worldIndexVersion, worldIndex.length, previousWorldIndex.version, previousWorldIndex.rows.length], ['5.1', 38, '5', 66]);
+  assert.deepEqual(worldOverall(worldIndex[0].efforts), { overall: 65, tier: 'T0', effort: 'max' });
+  assert.equal(worldIndex[0].name, 'Claude Opus 5.6');
 });
 
 test('性价比先按相对消耗分档，档内推荐能力最强的模型与思考强度；同价最强标记无被支配方案', () => {
-  const { bands, plans } = worldValuePlans(worldIndex.map(entry => ({ ...entry, id: `${entry.vendorId}/${entry.key}` })));
+  const plansFor = entries => worldValuePlans(entries.map(entry => ({ ...entry, id: `${entry.vendorId}/${entry.key}` })));
+  const { bands, plans } = plansFor(worldIndexFrom(previousWorldIndex.rows));
+  const latest = plansFor(worldIndex);
+  assert.deepEqual(latest.bands.map(({ best }) => [best.name, best.effort, best.index]), [
+    ['Muse Ember 1.1', 'max', 37], ['GPT-6.1 Terra', 'high', 38], ['GPT-6.2 Sol', 'xhigh', 52],
+    ['Claude Opus 5.6', 'low', 59], ['Claude Opus 5.6', 'xhigh', 62], ['Gemini 4 Neon', 'xhigh', 59], ['Claude Opus 5.6', 'max', 65],
+  ]);
+  assert.equal(latest.plans.length, 100);
+  assert.equal(latest.plans.some(plan => plan.name === 'GPT-6.2 Astra'), false, '新榜不借旧榜的成本或分数');
   const best = Object.fromEntries(bands.map(band => [band.id, band.best && `${band.best.name} ${band.best.effort} ${band.best.index}`]));
   assert.equal(best.c200, 'GPT-6.2 Astra xhigh 62', '100–200 消耗档：AA 自 2026-12 起给整数分，max 与 xhigh 同为 62，推荐更省的 xhigh');
   assert.equal(best.c100, 'GPT-6.3 Astra high 61');
@@ -175,9 +187,9 @@ test('AA 数据：括号里的思考强度与版本号分开，同名多档合�
   const entries = [{ vendorId: 'openai', name: 'GPT-6.1 Sol', key: worldNameKey('GPT-6.1 Sol'), released: '2026-09-29', efforts: [] }, { vendorId: 'google', name: 'Gemini 9', key: 'gemini-9', released: '2026-10-01', efforts: [] }, { vendorId: 'google', name: 'Gemini 1', key: 'gemini-1', released: '2024-01-01', efforts: [] }];
   const { matched, missing } = matchWorldIndex([{ id: 'openai/gpt-6.1-sol', vendorId: 'openai' }], entries);
   assert.equal(matched.get('openai/gpt-6.1-sol').name, 'GPT-6.1 Sol');
-  assert.deepEqual(missing.map(entry => entry.id), ['google/gemini-9'], '目录里没有的一年内新模型补记录，老模型不补');
+  assert.deepEqual(missing.map(entry => entry.id), ['google/gemini-9', 'google/gemini-1'], '18 家的有分模型不按发布年份截断');
   const accepted = acceptWorldSnapshot(JSON.stringify(fixture()), { index: entries, benchRows: [] });
-  assert.deepEqual(accepted.models.map(model => model.id), ['deepseek/synthetic-one', 'deepseek/synthetic-two', 'openai/gpt-6-1-sol', 'google/gemini-9'], '快照里补上 AA 新模型');
+  assert.deepEqual(accepted.models.map(model => model.id), ['deepseek/synthetic-one', 'deepseek/synthetic-two', 'openai/gpt-6-1-sol', 'google/gemini-9', 'google/gemini-1'], '快照保留两代榜单里的旧型号');
 });
 
 test('models.dev 结构变化与鲸翼目录契约漂移、重复标识、名单外厂商和异常规模都拒收', () => {
@@ -499,18 +511,122 @@ test('保存、替换、清除 Key 走宿主凭据服务；没有凭据服务时
 });
 
 test('AA 免费接口逐页读取并整理成随包数据同样的行；在线数据结构异常拒收', async () => {
-  const { fetchAaIndex } = await import('../src/model-world-aa.js');
   const { acceptWorldIndex } = await import('../features/model-world/model-world.js');
   const aa = aaPages([[aaRow('Claude Opus 5.5 (Max)', 'Anthropic', 57.6, 5.982), aaRow('Llama X', 'Unknown Lab', 60)], [aaRow('Claude Opus 5.5 (High)', 'Anthropic', 53.6, 1.8225)]]);
   const result = await fetchAaIndex(url => aa.indexFetch(url, secret));
   assert.deepEqual(result, { version: '9.9', count: 3, rows: [['anthropic', 'Claude Opus 5.5', '2026-10-01', [['max', 57.6, 5.982], ['high', 53.6, 1.8225]]]] });
   await assert.rejects(fetchAaIndex(async () => ({ statusCode: 200, content: '{"data":"x"}' })), { code: 'AA_FETCH' });
-  await assert.rejects(fetchAaIndex(async () => ({ statusCode: 200, content: JSON.stringify({ data: [aaRow('Llama X', 'Unknown Lab', 60)] }) })), /没有返回名单内厂商/);
+  await assert.rejects(fetchAaIndex(async () => ({ statusCode: 200, content: JSON.stringify({ intelligence_index_version: '5.1', pagination: { has_more: false }, data: [aaRow('Llama X', 'Unknown Lab', 60)] }) })), /没有返回名单内厂商/);
   const good = { asOf: '2026-10-21', version: '9.9', rows: result.rows };
   assert.equal(acceptWorldIndex(structuredClone(good)).rows.length, 1);
   for (const mutate of [value => { value.rows[0][0] = 'sdaia'; }, value => { value.rows[0][3][0][0] = 'turbo'; }, value => { value.rows[0][3][0][1] = 101; }, value => { value.asOf = '2026-10'; }, value => { value.extra = 1; }]) {
     const value = structuredClone(good); mutate(value); assert.throws(() => acceptWorldIndex(value), { code: 'WORLD_SCHEMA' });
   }
+});
+
+test('AA 翻页不把换版、缺页、残页或超页当完整新榜；智谱两个名字都能收录，名单外和未评分的行不进榜', async () => {
+  const all = [aaRow('GLM-test (Max)', 'Z.ai', 37), aaRow('glm.test (Low)', 'Z AI', 27), aaRow('Not rated', 'LongCat', null), aaRow('Other', 'Other vendor', 90)];
+  const page = (version, pagination, data = all) => ({ statusCode: 200, content: JSON.stringify({ intelligence_index_version: version, pagination, data }) });
+  const latest = await fetchAaIndex(async () => page('5.1', { has_more: false }));
+  assert.deepEqual(latest.rows, [['zhipuai', 'GLM-test', '2026-10-01', [['max', 37, 1], ['low', 27, 1]]]]);
+  for (const body of [page('5.1'), page(undefined, { has_more: false }), page('5.1', { has_more: 'false' }), page('5.1', { has_more: true }, [])]) {
+    await assert.rejects(fetchAaIndex(async () => body), { code: 'AA_FETCH' });
+  }
+  await assert.rejects(fetchAaIndex(async url => url.endsWith('=1') ? page('5.1', { has_more: true }) : page('5.2', { has_more: false })), /切换了指数版本/);
+  let calls = 0;
+  await assert.rejects(fetchAaIndex(async () => { calls++; return page(5, { has_more: true }); }), /未能全部读取/);
+  assert.equal(calls, aaMaxPages);
+});
+
+test('随包两代 AA 收齐同厂商的全部评分，不吞别名、无日期或旧型号，不跨版本补分', () => {
+  const snapshot = acceptWorldSnapshot(JSON.stringify(fixture()));
+  const rated = snapshot.models.filter(model => model.efforts.length || model.previousEfforts.length);
+  assert.equal(rated.filter(model => model.efforts.length).length, 38);
+  assert.equal(rated.filter(model => model.previousEfforts.length).length, 66);
+  assert.equal(rated.length, 73);
+  const old = rated.find(model => model.name === 'GPT-6.2 Astra');
+  assert.equal(old.rating.overall, null);
+  assert.deepEqual(worldOverall(old.previousEfforts), { overall: 62, tier: 'T0', effort: 'max' });
+  const glm = rated.find(model => model.name === 'GLM-5.4');
+  assert.deepEqual([glm.rating.overall, worldOverall(glm.previousEfforts).overall], [37, 42]);
+  const models = [{ id: 'mistral/mistral-large-4', vendorId: 'mistral' }];
+  const rows = worldIndexFrom([['mistral', 'Mistral Large 4 Preview', null, [[null, 9, null]]], ['mistral', 'Mistral Large 4', '2020-01-01', [[null, 21, 0.7]]]]);
+  const { matched } = matchWorldIndex(models, rows);
+  assert.equal(matched.get('mistral/mistral-large-4').name, 'Mistral Large 4');
+  assert.equal(matched.get('mistral/mistral-large-4-preview').name, 'Mistral Large 4 Preview');
+  assert.equal(matchWorldIndex(models, [rows[0]], [rows[1]]).matched.has('mistral/mistral-large-4-preview'), true);
+  assert.equal(matchWorldIndex(models, [rows[0]]).matched.get('mistral/mistral-large-4').name, rows[0].name);
+  assert.deepEqual(latestAaVersions(['5.2', '5.10', '5.1', '5.10'].map(version => ({ version, asOf: '2026-12-26' }))).map(t => t.version), ['5.10', '5.2']);
+});
+
+test('AA 同版刷新保留上版，跨版只留最近两代；锁内用另一窗口的新榜，离线、拒绝降版和清除后刷新各自正确', async t => {
+  const indexKey = memoryKey(secret);
+  const serve = (version, score) => async () => ({ statusCode: 200, content: JSON.stringify({
+    intelligence_index_version: version, pagination: { has_more: false }, data: [aaRow('Synthetic One (High)', 'DeepSeek', score)],
+  }) });
+  const { root, world } = await instance(t, { reference: {}, indexKey, indexFetch: serve('5.2', 42) });
+  const second = new ModelWorld({ root, fetcher: publicFixture().fetcher, indexKey, indexFetch: serve('5.3', 62) });
+  teardown(t)(() => second.dispose());
+  const refresh = w => w.execute({ action: 'refresh' });
+  const view = async (w, versions, points) => {
+    const result = await w.execute({ action: 'detail', id: 'deepseek/synthetic-one' });
+    assert.deepEqual([result.index.version, result.index.previous.version], versions);
+    assert.deepEqual([result.model.rating.overall, worldOverall(result.model.previousEfforts).overall], points);
+  };
+  await refresh(world);
+  await view(world, ['5.2', '5.1'], [42, null]);
+  world.indexFetch = serve('5.2', 44);
+  await refresh(world);
+  await view(world, ['5.2', '5.1'], [44, null]);
+  await refresh(second);
+  await view(second, ['5.3', '5.2'], [62, 44]);
+  world.indexFetch = aaPages(undefined, 429).indexFetch;
+  assert.match((await refresh(world)).index.error, /免费额度/);
+  await view(world, ['5.3', '5.2'], [62, 44]);
+  world.indexFetch = serve('5.1', 99);
+  assert.match((await refresh(world)).index.error, /较旧/);
+  await view(world, ['5.3', '5.2'], [62, 44]);
+  const disk = JSON.parse(await fs.readFile(world.file, 'utf8'));
+  assert.deepEqual([disk.index.version, disk.previousIndex.version], ['5.3', '5.2']);
+  const offline = new ModelWorld({ root }); teardown(t)(() => offline.dispose());
+  await view(offline, ['5.3', '5.2'], [62, 44]);
+  await world.execute({ action: 'clearIndexKey' });
+  assert.equal((await refresh(world)).index.source, 'bundled');
+  await view(world, ['5.1', '5'], [null, null]);
+  const cleared = JSON.parse(await fs.readFile(world.file, 'utf8'));
+  assert.equal('index' in cleared || 'previousIndex' in cleared, false);
+});
+
+test('有凭据时也能手动刷新修复损坏的快照，同日同代在线新分在重启后仍生效', async t => {
+  const { root, world } = await instance(t, { reference: {}, indexKey: memoryKey(secret), indexFetch: aaPages().indexFetch });
+  await fs.writeFile(world.file, '{');
+  assert.equal((await world.execute({ action: 'status' })).lastRefresh.code, 'WORLD_STORAGE');
+  const refreshed = await world.execute({ action: 'refresh' });
+  assert.equal(refreshed.index.source, 'online');
+  assert.equal(refreshed.index.previous.version, '5.1');
+  world.indexFetch = aaPages([[aaRow('Synthetic One', 'DeepSeek', 60)]]).indexFetch;
+  await world.execute({ action: 'refresh' });
+  const offline = new ModelWorld({ root }); teardown(t)(() => offline.dispose());
+  const detail = await offline.execute({ action: 'detail', id: 'deepseek/synthetic-one' });
+  assert.deepEqual([detail.index.source, detail.index.version, detail.index.previous.version, detail.model.rating.overall], ['online', '9.9', '5.1', 60]);
+});
+
+test('AA 旧快照不丢目录：只有一版时并入随包，同日按时间选新，v4 或未知版本不挤掉 v5', async t => {
+  const { root, world } = await instance(t, { reference: {} });
+  await world.execute({ action: 'refresh' });
+  const saved = JSON.parse(await fs.readFile(world.file, 'utf8'));
+  for (const [version, expected] of [['未知', 'bundled'], ['4.3', 'bundled'], ['5.0', 'online']]) {
+    const index = { version, asOf: '2026-12-18', rows: [['deepseek', 'Synthetic One', null, [[null, 41, null]]]] };
+    await fs.writeFile(world.file, JSON.stringify({ ...saved, index }));
+    const offline = new ModelWorld({ root }); teardown(t)(() => offline.dispose());
+    const data = await offline.execute({ action: 'all' });
+    assert.deepEqual([data.index.version, data.index.previous.version, data.index.previous.source], ['5.1', '5', expected]);
+    assert.equal(data.models.find(m => m.id === 'deepseek/synthetic-one').previousEfforts.length, expected === 'online' ? 1 : 0);
+  }
+  const early = { version: '5.1', asOf: '2026-12-26', fetchedAt: '2026-12-25T16:01:00.000Z' };
+  const late = { ...early, fetchedAt: '2026-12-26T01:00:00.000Z' };
+  assert.deepEqual(latestAaVersions([early, late]), [late]);
+  assert.deepEqual(latestAaVersions([late, early]), [late]);
 });
 
 test('宿主 Key 存取：有凭据服务时读写都走它，没有时只读环境变量', async () => {
