@@ -11,6 +11,7 @@ import { bookView, bookExcerpt, bookImageName } from './view.js';
  * 本地书架：存在 DSH 当前 profile 的 whalewing-library 目录里，不随插件分发，也不上传。
  *   library.json            书目、分组、阅读进度（原子替换，写时持文件锁）
  *   books/<id>/book.json    章节标题与字数
+ *   books/<id>/source-title.json 首次写批注时的书名，书架改名不改变笔记位置
  *   books/<id>/chapters/    每章一份 Markdown
  *   books/<id>/images/      书里的插图；cover.webp 是书架用的封面缩略图
  *   uploads/                浏览器分块上传的临时文件
@@ -298,6 +299,37 @@ export class Library {
       await fs.rm(renamed ? target : incoming, { recursive: true, force: true });
       throw error;
     }
+  }
+
+  // 文件名只用来定位，笔记归属另按书架编号核对。定位不依赖划线是否还在，也不改旧版书目格式。
+  async sourceTitle(id, fallback, remember, signal) {
+    const root = await this.root(signal);
+    // 和删书共用书目锁；否则原子写会在书刚移走时重建目录。删书释放此锁后才清理划线。
+    return this.locked(root, signal, async () => {
+      this.find(await this.load(root), id);
+      const books = path.join(root, 'books'), dir = path.join(books, id);
+      if (!(await fs.lstat(books)).isDirectory() || !(await fs.lstat(dir)).isDirectory()) {
+        throw libraryError('LIBRARY_PATH', '书籍目录不是实际目录，未读写笔记位置');
+      }
+      const valid = title => typeof title === 'string' && title.length > 0 && title.length <= 200 && !title.includes('\uFFFD') && title.isWellFormed();
+      const file = path.join(dir, 'source-title.json');
+      let stat;
+      try { stat = await fs.lstat(file); }
+      catch (error) {
+        if (error.code !== 'ENOENT') throw error;
+        if (!valid(fallback)) throw libraryError('LIBRARY_INPUT', '书名含有异常字符，请核对书名');
+        signal?.throwIfAborted();
+        if (remember) await writeFileAtomic(file, JSON.stringify(fallback), { mode: 0o600 });
+        return fallback;
+      }
+      const invalid = () => libraryError('LIBRARY_STORAGE', '来源笔记定位文件 source-title.json 异常，请先检查或从备份恢复');
+      if (!stat.isFile() || stat.nlink !== 1 || stat.size > 2048) throw invalid();
+      const text = await fs.readFile(file, 'utf8');
+      let title;
+      try { title = JSON.parse(text); } catch { throw invalid(); }
+      if (!valid(title)) throw invalid();
+      return title;
+    });
   }
 
   // —— 编辑 ——

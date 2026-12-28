@@ -79,7 +79,7 @@ export function createPackViews(kit) {
         return h('li', { key: item.server }, h('button', { type: 'button', disabled: busy || !server, onClick: () => onMcp(server) }, h('strong', null, server?.title ?? item.key), h('small', { 'data-tone': state.tone }, state.text)));
       })) : h('p', { className: 'ww-kit-note' }, '这个包没有装 MCP。'),
       pack.skippedMcp.length > 0 && h(React.Fragment, null, h('h3', { className: 'ww-kit-subhead' }, '没装的 MCP'), h('ul', { className: 'ww-kit-paths' }, ...pack.skippedMcp.map(item => h('li', { key: item.key }, `${item.key}：${item.reason}`)))),
-      h('p', { className: 'ww-kit-note' }, '包里的技能只读，和个人技能一起出现在“技能”里；MCP 的密钥在“MCP”里改。卸载会把这个包的技能和 MCP（连同凭据库里的密钥）一起删掉。'));
+      h('p', { className: 'ww-kit-note' }, '包里的技能只读，和个人技能一起出现在“技能”里；MCP 的密钥在“MCP”里改。卸载会把这个包的技能和 MCP 一起删掉；只清理鲸翼新建且没有其他 MCP 在用的密钥，旧版密钥保留。'));
   }
 
   /** 发现 · 插件：每个市场一栏，卡片两列；装不了的标原因。 */

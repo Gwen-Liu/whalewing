@@ -40,7 +40,7 @@ test('真实Host旧定时命令已退出写入，不初始化知识或发送原�
     const result = await run(action);
     assert.equal(result.kind, 'error');
     assert.equal(JSON.parse(result.text).code, 'SCHEDULE_RETIRED');
-    assert.match(JSON.parse(result.text).message, /定时任务.*面板/);
+    assert.match(JSON.parse(result.text).message, /知识积累.*自动整理.*自动化任务/);
   }
   assert.equal(await service.vault.initialized(), false);
   assert.equal(messages.length, 0);

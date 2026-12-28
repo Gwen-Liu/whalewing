@@ -12,7 +12,7 @@ export const usageTips = Object.freeze([
   { id: 'new-expert', feature: 'experts', where: '专家团队', title: '反复要做的事，让小鲸替你建一位专家', how: '跟小鲸说清这件事要长期做。它先找现成的专家，没有合适的就提议建一位，你同意后才建。' },
   { id: 'spend', feature: 'model-world', where: '模型世界', title: '想知道这个月模型花了多少，看“我的模型”', how: '模型世界的“我的模型”下面有近 7 天、本月的用量和大约花费，按渠道和型号分开。' },
   { id: 'compare', feature: 'model-world', where: '模型世界', title: '拿不准用哪个模型，放进“比一比”', how: '模型世界里任何一页都能把模型放进底部的“比一比”，并排看成绩和价格。' },
-  { id: 'expert-task', feature: 'automation', where: '定时任务', title: '想让专家按时做一件事，给它挂一个定时任务', how: '新建定时任务时选“交给哪位专家”。到点它带着自己的岗位说明和记忆去做，接着上次往下做。' },
+  { id: 'expert-task', feature: 'experts', where: '专家团队', title: '想让专家按时做一件事，给它挂一个定时任务', how: '点开专家详情的“定时任务”就能新建，或直接让小鲸帮你加；到点它带着岗位说明和记忆去做，改时间和启停在 DSH「自动化任务」。' },
   { id: 'about-me', feature: 'knowledge', where: '知识积累', title: '先写《关于我》，专家就不用你每次重新交代', how: '知识积累里有“关于我”等三篇，写上你是谁、怎样和你协作；专家开工前会先读。每日资讯也照它来挑。' },
   { id: 'find-skill', feature: 'skills', where: '技能中心', title: '想给专家加本事，到技能中心的“发现”里找', how: '“发现”能搜 skills.sh 上的技能，装之前先预览，只装预览过的那一份。' },
 ]);

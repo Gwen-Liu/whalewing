@@ -48,6 +48,7 @@ export function createView(kit, navigation) {
     const [sortDown, setSortDown] = useState(false);
     const [confirm, setConfirm] = useState(null);
     const [skills, setSkills] = useState([]);
+    const [skippedSkills, setSkippedSkills] = useState([]);
     const [skill, setSkill] = useState(null);
     const [skillEditor, setSkillEditor] = useState(undefined);
     const mineSeq = useRef(0);
@@ -185,15 +186,17 @@ export function createView(kit, navigation) {
     const [scopes, setScopes] = useState([]);
     const readExtensions = async () => extensionKey ? (await skillCommand('extensions')).extensions : [];
     // “我的”一次读完所有页：员工技能通常一两百项，列表里搜索、筛选、排序都在本页做。
-    const readAll = async () => {
+    const readAll = async (refresh = false) => {
       let offset = 0, entries = [];
+      const skipped = new Map();
       for (let page = 0; page < 100; page++) {
-        const value = await skillCommand('list', { offset });
+        const value = await skillCommand('list', { offset, ...(refresh && offset === 0 ? { refresh: true } : {}) });
         entries = entries.concat(value.entries);
+        for (const item of value.skipped ?? []) skipped.set(item.path, item);
         if (!value.truncated || !value.entries.length) break;
         offset = value.offset + value.entries.length;
       }
-      return entries;
+      return { entries, skipped: [...skipped.values()] };
     };
     // 单项 read/写回执不含 DSH 发现与目录级诊断；同版本时继承列表发现状态与列表诊断（单项自身新错误优先），版本已变时不继承旧判断。
     const mergeListStatus = (entry, item) => {
@@ -203,15 +206,15 @@ export function createView(kit, navigation) {
       return discovery === entry.discovery && issue === entry.issue ? entry : { ...entry, discovery, ...(issue ? { issue } : {}) };
     };
     // 包里的技能也列在“技能”里，重读技能时一起重读装了哪些包；用递增代次挡住迟到的旧列表响应，避免覆盖后续恢复或删除的结果。
-    const reloadMine = async () => {
+    const reloadMine = async (refresh = false) => {
       const seq = ++mineSeq.current;
-      const entries = await readAll();
+      const { entries, skipped } = await readAll(refresh);
       const extra = await readExtensions();
       const packList = (await packCommand('list')).packs;
       const scoped = await skillCommand('scopes').then(reply => reply.scopes, () => []);
       const apply = () => {
         if (!alive.current || mineSeq.current !== seq) return;
-        setSkills(entries); setExtensions(extra); setPacks(packList); setScopes(scoped);
+        setSkills(entries); setSkippedSkills(skipped); setExtensions(extra); setPacks(packList); setScopes(scoped);
       };
       apply.entries = entries;
       return apply;
@@ -235,7 +238,7 @@ export function createView(kit, navigation) {
         const markets = view === 'discover' ? (await packCommand('market', { refresh: true })).markets : null;
         return () => { setPacks(list); if (markets) adoptMarkets(markets, true); };
       }
-      const apply = await reloadMine();
+      const apply = await reloadMine(true);
       const home = view === 'discover' ? (await skillCommand('market_home', { refresh: true })).market : null;
       return () => { apply(); if (home) { setMarketFailed(false); setMarket(home); } };
     });
@@ -267,7 +270,7 @@ export function createView(kit, navigation) {
     const installedNames = new Set(rows.map(item => item.name));
     const mcpSummary = mcp ? [`MCP ${mcpView.rows.length} 个`, `已连上 ${mcp.servers.filter(server => server.status === 'connected' && !server.packOff).length}`, mcpView.count('todo') > 0 && `要处理 ${mcpView.count('todo')}`].filter(Boolean).join(' · ') : mcpFailed ? 'MCP 读取失败，请点右上角重试' : '正在读 MCP…';
     const projectCount = rows.filter(item => item.origin === 'project').length;
-    const skillSummary = [`技能 ${rows.length} 项`, `个人 ${count('mine')}`, count('agents') > 0 && `共用 ${count('agents')}`, ...extensions.map(extension => `${labelText(extension)} ${count(`ext:${extension.id}`)}`), count('pack') > 0 && `插件包 ${count('pack')}`, `内置 ${count('builtin')}`, projectCount > 0 && `项目里 ${projectCount}`, count('updated') > 0 && `${count('updated')} 项原件有更新`, count('review') > 0 && `${count('review')} 项待复核`, count('issue') > 0 && `${count('issue')} 项需要修复`].filter(Boolean).join(' · ');
+    const skillSummary = [`技能 ${rows.length} 项`, `个人 ${count('mine')}`, count('agents') > 0 && `共用 ${count('agents')}`, ...extensions.map(extension => `${labelText(extension)} ${count(`ext:${extension.id}`)}`), count('pack') > 0 && `插件包 ${count('pack')}`, `内置 ${count('builtin')}`, projectCount > 0 && `项目里 ${projectCount}`, count('updated') > 0 && `${count('updated')} 项原件有更新`, count('review') > 0 && `${count('review')} 项待复核`, count('issue') > 0 && `${count('issue')} 项需要修复`, skippedSkills.length > 0 && `已跳过 ${skippedSkills.length} 个链接`].filter(Boolean).join(' · ');
     const pluginSummary = packs ? [`插件包 ${packs.length} 个`, `开着 ${packView.count('on')}`, packView.count('off') > 0 && `停用 ${packView.count('off')}`, `技能 ${packs.reduce((sum, pack) => sum + pack.skills.length, 0)} 项`, `MCP ${packs.reduce((sum, pack) => sum + pack.mcp.length, 0)} 个`].filter(Boolean).join(' · ') : packsFailed ? '插件包读取失败，请点右上角重试' : '正在读插件包…';
     const summary = kind === 'plugins' ? pluginSummary : kind === 'mcp' ? mcpSummary : skillSummary;
 
@@ -293,7 +296,7 @@ export function createView(kit, navigation) {
     const editSkill = () => skill.origin === 'extension' ? (setTeamEditor(skill), setSkill(null)) : run(async () => { const current = await api.resolveSkillEdit(skill, operation.current.controller.signal); if (!current) throw new Error(t('skillMissing')); return () => { setSkill(null); setSkillEditor(current); }; });
     const toggleSkill = () => run(async () => { mineSeq.current += 1; await skillCommand(skill.state === 'active' ? 'disable' : 'restore', { name: skill.name, expectedHash: skill.hash }); const apply = await reloadMine(); return () => { apply(); setSkill(null); }; }, 'skillToggled');
     const readEvolution = async (name, state) => {
-      const entries = await readAll();
+      const { entries } = await readAll();
       const entry = entries.find(item => item.origin === 'evolution' && item.name === name && item.state === state);
       if (!entry) throw new Error(t('skillMissing'));
       return (await skillCommand('read', { id: entry.id })).entry;
@@ -409,7 +412,7 @@ export function createView(kit, navigation) {
         ? h(MineMcp, { data: mcp, packTitle, filter: currentFilter, query, sortDown, busy, onOpen: openMcpServer, onDiscover: () => switchView('discover'), onDismiss: dismissMcp })
         : h(DiscoverMcp, { query, filter: currentFilter, sortDown, added: new Set((mcp?.servers ?? []).map(server => server.catalogId).filter(Boolean)), busy, expertName, onOpen: item => setMcpEditor({ item }), onCustom: mcp ? () => setMcpEditor({}) : null }))
       : view === 'mine'
-      ? h(MineSkills, { rows, filter: currentFilter, query, sortDown, t, busy, onOpen: openSkill, empty: help('emptySkills') })
+      ? h(MineSkills, { rows, skipped: skippedSkills, filter: currentFilter, query, sortDown, t, busy, onOpen: openSkill, empty: help('emptySkills') })
       : h(DiscoverSkills, { market, results, searching, query, filter: currentFilter, sortDown, installedNames, busy, onOpen: openMarket, onRefresh: () => loadMarket(true) });
 
     const confirmText = { remove: ['skillRemoveTitle', 'skillConfirmRemove', 'removeSkill', true], reset: ['skillResetTitle', 'skillConfirmReset', 'resetSkill', false], rollback: ['skillRollbackTitle', 'confirmRollback', 'confirmRollbackAction', false] };
@@ -422,11 +425,11 @@ export function createView(kit, navigation) {
       marketItem && h(MarketDrawer, { item: marketItem.item, preview: marketItem.preview, installed: installedNames.has(marketItem.item.name), busy, onClose: () => setMarketItem(null), onInstall: installMarket }),
       packShown && h(PackDrawer, { pack: packShown, servers: mcp?.servers, busy, onClose: () => setPackOpen(null), onToggle: () => togglePack(packShown), onRemove: () => setPackRemove(packShown), onSkill: item => openPackSkill(packShown, item), onMcp: server => { setPackOpen(null); setKind('mcp'); setView('mine'); setFilter('all'); setQuery(''); setMcpOpen(server.name); } }),
       packPreview && h(PackPreview, { key: packPreview.preview?.stage ?? `loading:${packPreview.entry?.id}`, entry: packPreview.entry, preview: packPreview.preview, busy: installing, onClose: () => setPackPreview(null), onInstall: installPack }),
-      packRemove && h(ConfirmDialog, { title: '卸载插件包', message: `卸载「${packRemove.title}」？里面的 ${packRemove.skills.length} 项技能和 ${packRemove.mcp.length} 个 MCP 一起删掉，凭据库里这些 MCP 的密钥也删掉。要用可以再从“发现”里装。`, confirmLabel: '卸载', cancelLabel: t('cancel'), danger: true, busy, onCancel: () => setPackRemove(null), onConfirm: removePack }),
+      packRemove && h(ConfirmDialog, { title: '卸载插件包', message: `卸载「${packRemove.title}」？里面的 ${packRemove.skills.length} 项技能和 ${packRemove.mcp.length} 个 MCP 一起删掉。只清理鲸翼新建且没有其他 MCP 在用的密钥，旧版密钥保留。要用可以再从“发现”里装。`, confirmLabel: '卸载', cancelLabel: t('cancel'), danger: true, busy, onCancel: () => setPackRemove(null), onConfirm: removePack }),
       marketEditor && h(MarketEditor, { busy: marketBusy, onClose: () => setMarketEditor(false), onAdd: addMarket }),
       mcpShown && !mcpEditor && h(McpDrawer, { server: mcpShown, packTitle, busy, onClose: () => setMcpOpen(null), onEdit: () => setMcpEditor({ server: mcpShown }), onToggle: () => toggleMcp(mcpShown), onReconnect: () => reconnectMcp(mcpShown), onRemove: () => setMcpRemove(mcpShown), onSecret: (field, value) => secretMcp(mcpShown, field, value), recommend: recommendFor(mcpShown) }),
       mcpEditor && h(McpEditor, { key: mcpEditor.server?.name ?? mcpEditor.item?.id ?? 'custom', spec: mcpEditor, taken: mcpTaken, t, onClose: () => setMcpEditor(null), onSave: saveMcp, onProbe: probeMcp }),
-      mcpRemove && h(ConfirmDialog, { title: '删除 MCP', message: `删除「${mcpRemove.title}」？会从 DSH 配置里删掉，凭据库里它的密钥也一起删掉；专家以后就用不了它的工具。`, confirmLabel: '删除', cancelLabel: t('cancel'), danger: true, busy, onCancel: () => setMcpRemove(null), onConfirm: removeMcp }),
+      mcpRemove && h(ConfirmDialog, { title: '删除 MCP', message: `删除「${mcpRemove.title}」？会从 DSH 配置里删掉，专家以后就用不了它的工具。只清理鲸翼新建且没有其他 MCP 在用的密钥，旧版密钥保留。`, confirmLabel: '删除', cancelLabel: t('cancel'), danger: true, busy, onCancel: () => setMcpRemove(null), onConfirm: removeMcp }),
       teamEditor && h(TeamSkillEditor, { key: teamEditor.id, skill: teamEditor, t, onClose: () => setTeamEditor(null), onSave: content => saveTeamSkill(content).catch(reason => notify(reason.message || t('requestFailed'), { kind: 'error' })) }),
       skillEditor !== undefined && h(SkillEditor, { key: skillEditor?.id || 'new-skill', api, entry: skillEditor, t, notify, onClose: () => setSkillEditor(undefined), onSaved: async entry => {
         const seq = ++mineSeq.current;
@@ -436,9 +439,10 @@ export function createView(kit, navigation) {
         setSkills(current => [...current.filter(item => item.id !== entry.id), entry]);
         notify(t('skillSaved'));
         try {
-          const entries = await readAll();
+          const { entries, skipped } = await readAll();
           if (alive.current && mineSeq.current === seq) {
             setSkills(entries);
+            setSkippedSkills(skipped);
             const matched = entries.find(item => item.id === entry.id);
             if (matched) setSkill(current => current && current.id === entry.id && current.hash === entry.hash ? mergeListStatus(current, matched) : current);
           }

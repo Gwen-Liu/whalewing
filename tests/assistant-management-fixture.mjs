@@ -94,5 +94,5 @@ export async function managementHarness(t) {
   const agent = await create('parent');
   const run = (input, subject = agent) => ctx.commands.execute(subject, `/whalewing-expert ${typeof input === 'string' ? input : JSON.stringify(input)}`, [], new AbortController().signal);
   const state = (subject = agent) => ctx.sessionProjections.stateOf(subject.session, 'whalewingExpert');
-  return { mounted, ctx, agent, create, run, state, expertPlugin, directory };
+  return { mounted, ctx, agent, create, run, state, expertPlugin, directory, adapter };
 }

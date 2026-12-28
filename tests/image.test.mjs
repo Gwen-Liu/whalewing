@@ -80,7 +80,7 @@ test('参数先校验，不合规的不发请求', () => {
   assert.throws(() => imageRequest({ action: 'generate', prompt: 'x', path: '封面.gif' }), /扩展名只能是/);
   assert.throws(() => imageRequest({ action: 'generate', prompt: 'x', path: '封面.jpg', format: 'png' }), /format 要写 jpeg/);
   assert.throws(() => imageRequest({ action: 'generate', prompt: 'x', apiKey: 'sk' }), /不接受这些字段/);
-  assert.equal(imageRequest({ action: 'generate', prompt: 'x', path: '封面.jpg' }).format, 'jpeg', '文件名写了扩展名就按它存');
+  assert.equal(imageRequest({ action: 'generate', prompt: 'x', path: '封面.jpg' }).format, 'jpeg', '文件名写了扩展名就请求相应格式');
   assert.deepEqual(imageRequest({ action: 'models' }), { action: 'models' });
 });
 
@@ -114,13 +114,38 @@ test('指定模型、存放位置和格式；带参考图走改图接口，参�
   assert.equal(calls[0].body.output_format, 'webp');
   assert.match(calls[0].body.images[0].image_url, /^data:image\/png;base64,/);
   assert.equal(reads[0].file, path.join(cwd, '参考.png'));
-  assert.equal(result.relative, '海报/夜景.webp');
+  assert.equal(result.relative, '海报/夜景.png', '接口未遵从 WebP 时按真实格式命名');
+  assert.deepEqual(await fs.readFile(path.join(cwd, result.relative)), Buffer.from(pixel, 'base64'));
+  assert.match(result.next, /要求.*webp.*实际.*png/i, '向员工说明接口返回的格式与请求不同');
+  await assert.rejects(fs.access(path.join(cwd, '海报/夜景.webp')), { code: 'ENOENT' });
   // 只写型号也认；写明渠道时型号不在列表里也照发，由接口回答行不行。
   assert.equal((await run({ action: 'generate', prompt: 'x', model: 'gpt-image-2' })).model, 'relay/gpt-image-2');
   assert.equal((await run({ action: 'generate', prompt: 'x', model: 'relay/gpt-image-9' })).model, 'relay/gpt-image-9');
   await assert.rejects(run({ action: 'generate', prompt: 'x', model: 'gpt-image-9' }), /没有 gpt-image-9 这个生图模型。能用的有：relay\/gpt-image-2.6/);
   await assert.rejects(run({ action: 'generate', prompt: 'x', model: 'claude/claude-image-test' }), /不是 OpenAI 兼容的接口/);
   assert.equal(calls.length, 3, '认不出的模型不发请求');
+});
+
+test('指定输出格式时始终以返回内容为准，不伪装转换', async t => {
+  const { cwd, run, setReply } = await setup(t);
+  const jpeg = Buffer.from([0xff, 0xd8, 0xff, 0xdb, 0x00, 0x04, 0xff, 0xd9]);
+  setReply(() => new Response(JSON.stringify({ data: [{ b64_json: jpeg.toString('base64') }] }), { status: 200 }));
+  const mismatch = await run({ action: 'generate', prompt: 'x', format: 'webp', path: '图片/封面.webp' });
+  assert.equal(mismatch.relative, '图片/封面.jpg');
+  assert.deepEqual(await fs.readFile(path.join(cwd, mismatch.relative)), jpeg);
+  assert.match(mismatch.next, /要求.*webp.*实际.*jpeg/i);
+  const same = await run({ action: 'generate', prompt: 'x', format: 'jpeg', path: '图片/匹配.jpg' });
+  assert.equal(same.relative, '图片/匹配.jpg');
+  assert.doesNotMatch(same.next, /实际.*格式/i);
+});
+
+test('不完整的 PNG 和 JPEG 图片签名拒收', async t => {
+  const { cwd, run, setReply } = await setup(t);
+  for (const [name, bytes] of [['损坏.png', [0x89, 0x50, 0, 0]], ['损坏.jpg', [0xff, 0xd8, 0, 0]]]) {
+    setReply(() => new Response(JSON.stringify({ data: [{ b64_json: Buffer.from(bytes).toString('base64') }] }), { status: 200 }));
+    await assert.rejects(run({ action: 'generate', prompt: 'x', path: `图片/${name}` }), { code: 'IMAGE_FAILED', message: /不是 PNG、JPG 或 WebP/ });
+    await assert.rejects(fs.access(path.join(cwd, '图片', name)), { code: 'ENOENT' });
+  }
 });
 
 test('存放位置出了工作目录就拒绝，而且在发请求之前', async t => {
@@ -191,6 +216,10 @@ test('对话接口出图：Gemini 出图模型走 /chat/completions，参考图�
   assert.match(calls[0].body.messages[0].content[1].image_url.url, /^data:image\/png;base64,/);
   assert.equal(result.relative, '图片/20261117-163005.jpg', '回的是 JPEG 就存成 .jpg');
   assert.deepEqual(await fs.readFile(path.join(cwd, result.relative)), jpeg);
+  const mismatch = await run({ action: 'generate', prompt: 'x', path: '图片/聊天.png' });
+  assert.equal(mismatch.relative, '图片/聊天.jpg');
+  assert.match(mismatch.next, /要求.*png.*实际.*jpeg/i);
+  assert.deepEqual(await fs.readFile(path.join(cwd, mismatch.relative)), jpeg);
   // 中转站常把图写成 Markdown 链接。
   setReply(url => url.startsWith('https://cdn.example/') ? new Response(Buffer.from(pixel, 'base64'), { status: 200 })
     : new Response(JSON.stringify({ choices: [{ message: { content: '好的 ![图](https://cdn.example/x.png)' } }] }), { status: 200 }));
@@ -222,6 +251,10 @@ test('百炼的万相、通义千问生图走原生异步任务：提交、查�
   assert.equal(calls.length, 4, '提交、查两次、下载');
   assert.equal(result.relative, '图片/20261117-163005.png'); assert.equal(result.revisedPrompt, '一只小蓝鲸，水彩');
   assert.deepEqual(await fs.readFile(path.join(cwd, result.relative)), Buffer.from(pixel, 'base64'));
+  const mismatch = await run({ action: 'generate', prompt: 'x', model: 'wanx2.1-t2i-turbo', path: '图片/百炼.webp' });
+  assert.equal(mismatch.relative, '图片/百炼.png');
+  assert.match(mismatch.next, /要求.*webp.*实际.*png/i);
+  assert.deepEqual(await fs.readFile(path.join(cwd, mismatch.relative)), Buffer.from(pixel, 'base64'));
   polls = 1; finalStatus = 'FAILED';
   await assert.rejects(run({ action: 'generate', prompt: 'x', model: 'qwen-image' }), /拒绝了这个提示词/);
   await fs.writeFile(path.join(cwd, '参考.png'), Buffer.from(pixel, 'base64'));

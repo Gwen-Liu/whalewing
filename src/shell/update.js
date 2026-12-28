@@ -8,22 +8,22 @@
  */
 export const UPDATE_LOCALE = {
   zh: {
-    check: '检查更新', checking: '正在检查更新…', title: '更新', dialogTitle: '更新鲸翼',
-    latest: '已是最新版本 {current}', available: '有新版本 {version}', updateTo: '更新到 {version}', updated: '已装好 {version}，重启 DSH 后生效',
-    needsDsh: '新版本 {version} 需要 DSH {requires}，当前 DSH 是 {runtime}，请先升级 DSH', local: '这份鲸翼是从本机目录装的（开发用），请在开发目录里更新',
+    configuredRegistry: '配置的安装源', check: '检查更新', checking: '正在检查更新…', title: '更新', dialogTitle: '更新鲸翼',
+    latest: '本次从 {registry} 未发现可更新的兼容版本（当前 {current}，DSH {runtime}）', available: '本次从 {registry} 找到兼容版本 {version}', updateTo: '更新到 {version}', updated: '已装好 {version}，重启 DSH 后生效',
+    needsDsh: '本次从 {registry} 找到的新版本 {version} 需要 DSH {requires}，当前 DSH 是 {runtime}，请先升级 DSH', local: '这份鲸翼是从本机目录装的，本机开发版 {current} 未查询安装源，请在开发目录里更新',
     failed: '检查更新没有问到安装源：{reason}', unreachable: '检查更新暂未完成：{reason}', retry: '重试',
-    summary: '当前版本 {current}，新版本 {version}（适配 DSH {requires}）。', keep: '不用卸载，专家、知识库、资讯和各项设置都保留；装好后重启 DSH 生效。',
+    summary: '当前版本 {current}，新版本 {version}（适配 DSH {requires}）。本次查询来源：{registry}。', keep: '不用卸载，专家、知识库、资讯和各项设置都保留；装好后重启 DSH 生效。',
     notes: '查看更新内容', cancel: '取消', update: '更新', installing: '正在下载并安装新版本…', stop: '停止',
     stopped: '已停止更新，鲸翼仍是 {current}', done: '已更新到 {version}，重启 DSH 后生效', installFailed: '更新没有完成，鲸翼仍是 {current}：{reason}',
     unknown: '没有收到 DSH 的安装结果，请到「插件」页看鲸翼的版本',
     nativeNote: '上面 DSH 的「版本」只把正式版当作可更新，鲸翼的版本都算预发布，它不会提示鲸翼有新版本。请在这里检查更新：不卸载鲸翼，专家、知识库和各项设置都保留。',
   },
   en: {
-    check: 'Check for updates', checking: 'Checking for updates…', title: 'Updates', dialogTitle: 'Update WhaleWing',
-    latest: 'Up to date ({current})', available: 'Version {version} is available', updateTo: 'Update to {version}', updated: '{version} installed; restart DSH to use it',
-    needsDsh: 'Version {version} needs DSH {requires}; this DSH is {runtime}. Update DSH first', local: 'This WhaleWing was installed from a local folder (development); update it in that folder',
+    configuredRegistry: 'the configured install source', check: 'Check for updates', checking: 'Checking for updates…', title: 'Updates', dialogTitle: 'Update WhaleWing',
+    latest: 'No compatible update found at {registry} in this check (current {current}, DSH {runtime})', available: 'Compatible version {version} found at {registry} in this check', updateTo: 'Update to {version}', updated: '{version} installed; restart DSH to use it',
+    needsDsh: 'Version {version} found at {registry} in this check needs DSH {requires}; this DSH is {runtime}. Update DSH first', local: 'This is local development version {current}; no install source was queried. Update it in its local folder',
     failed: 'No install source answered: {reason}', unreachable: 'Update check did not finish: {reason}', retry: 'Retry',
-    summary: 'Current version {current}; new version {version} (for DSH {requires}).', keep: 'No uninstall needed. Experts, knowledge, news and settings are kept. Restart DSH after the update.',
+    summary: 'Current version {current}; new version {version} (for DSH {requires}). Source queried: {registry}.', keep: 'No uninstall needed. Experts, knowledge, news and settings are kept. Restart DSH after the update.',
     notes: 'What\'s new', cancel: 'Cancel', update: 'Update', installing: 'Downloading and installing…', stop: 'Stop',
     stopped: 'Update stopped; WhaleWing is still {current}', done: 'Updated to {version}; restart DSH to use it', installFailed: 'Update did not finish; WhaleWing is still {current}: {reason}',
     unknown: 'DSH did not report the install result. Check the WhaleWing version on the Plugins page',
@@ -45,7 +45,19 @@ export function installReason(value) {
 }
 
 export function createUpdater(ctx, { notify, deadline = 30_000 }) {
-  const t = (key, values = {}) => fill(ctx.locale.bind('whalewingUpdate')(key), values);
+  const t = (key, values = {}) => {
+    const translate = ctx.locale.bind('whalewingUpdate');
+    if (Object.hasOwn(values, 'registry')) {
+      // 只在展示时取 origin，避免泄漏源地址里的路径或凭据；检查和安装仍用原始地址。
+      let registry = translate('configuredRegistry');
+      try {
+        const url = new URL(values.registry);
+        if (url.protocol === 'https:' || url.protocol === 'http:') registry = url.origin;
+      } catch { /* 缺少或无效的来源用说明性文字，不展示原值。 */ }
+      values = { ...values, registry };
+    }
+    return fill(translate(key), values);
+  };
   let workbench, manager, disposed = false, request;
   // nativeVersions：DSH 详情页会不会显示它自己的“版本”区块（按包名装的才有），只读插件列表、不联网。
   let state = { phase: 'idle', owner: null, result: null, dialog: false, error: null, updated: null, nativeVersions: false };
@@ -78,9 +90,10 @@ export function createUpdater(ctx, { notify, deadline = 30_000 }) {
     }
     const result = reply.value;
     publish({ phase: 'idle', result, dialog: result.status === 'available' });
-    if (result.status === 'latest') notify(t('latest', { current: result.current }), { kind: 'success' });
-    else if (result.status === 'needs-dsh') notify(t('needsDsh', { version: result.version, requires: result.requires, runtime: result.runtimeVersion }), { kind: 'info', duration: 8000 });
-    else if (result.status === 'local') notify(t('local'), { kind: 'info', duration: 8000 });
+    // 首个可用安装源的结果只说明本次查询，不代表其他源或开发目录也没有新版。
+    if (result.status === 'latest') notify(t('latest', { current: result.current, registry: result.registry, runtime: result.runtimeVersion }), { kind: 'success' });
+    else if (result.status === 'needs-dsh') notify(t('needsDsh', { version: result.version, requires: result.requires, runtime: result.runtimeVersion, registry: result.registry }), { kind: 'info', duration: 8000 });
+    else if (result.status === 'local') notify(t('local', { current: result.current }), { kind: 'info', duration: 8000 });
     else if (result.status === 'failed') notify(t('failed', { reason: result.reason }), { kind: 'error', action: { label: t('retry'), run: () => check(owner) } });
   }
 
@@ -159,7 +172,7 @@ export function createUpdateDialog({ React, Modal }) {
     const { t } = updater, result = state.result, installing = state.phase === 'installing';
     return h(Modal, { title: t('dialogTitle'), busy: installing, onClose: updater.close, className: 'ww-confirm ww-update-dialog' },
       h('div', { className: 'ww-confirm-body' },
-        h('p', null, t('summary', { current: result.current, version: result.version, requires: result.requires || result.runtimeVersion })),
+        h('p', null, t('summary', { current: result.current, version: result.version, requires: result.requires || result.runtimeVersion, registry: result.registry })),
         h('p', null, t('keep')),
         result.releaseUrl && h('p', null, h('a', { href: result.releaseUrl, target: '_blank', rel: 'noreferrer' }, t('notes'))),
         installing && h('p', { role: 'status' }, h('span', { className: 'ww-spinner', 'aria-hidden': true }), ' ', t('installing')),

@@ -1110,8 +1110,8 @@ test('反例：删除自定义专家时点“取消”，专家还在、没有�
 
 // ======================= 专家详情 =======================
 
-// EXP-25 需求§专家团队·专家详情（中间一栏标题行的“详情”打开右侧抽屉，分概况、记忆、定时任务三页；“＋ 加定时任务”切到定时任务页并打开新建抽屉，专家已选好；右上角“编辑专家”打开原来的编辑抽屉）；需求§专家团队·记忆
-test('中间标题行的“详情”打开专家详情：概况 / 记忆 / 定时任务；记忆页写两条规矩“保存修改”后右上角说明、没写日期的补上今天、个人知识里有这篇；改了没保存就关先确认；“＋ 加定时任务”切到定时任务页、专家已选好；“编辑专家”打开编辑抽屉', async t => {
+// EXP-25 需求§专家团队·专家详情（中间一栏标题行的“详情”打开右侧抽屉，分概况、记忆、定时任务三页；“＋ 加定时任务”在抽屉内直接展开新建表单；右上角“编辑专家”打开原来的编辑抽屉）；需求§专家团队·记忆
+test('中间标题行的“详情”打开专家详情：概况 / 记忆 / 定时任务；记忆页写两条规矩“保存修改”后右上角说明、没写日期的补上今天、个人知识里有这篇；改了没保存就关先确认；“＋ 加定时任务”在抽屉内展开表单；“编辑专家”打开编辑抽屉', async t => {
   await withPage(browser, t, async ({ page, errors }) => {
     await openExperts(page);
     const role = roles.find(item => item.id === 'development');
@@ -1158,23 +1158,24 @@ test('中间标题行的“详情”打开专家详情：概况 / 记忆 / 定�
       await editor.waitFor();
       assert.equal(await nameField(editor).inputValue(), role.name, '打开原来的编辑抽屉');
       await discardDrawer(page, editor, '取消编辑');
-      // 定时任务
+      // 定时任务：直接在专家详情内展开新建表单，不离开专家团队页
       await pane(page, role.name).getByRole('button', { name: '详情', exact: true }).click();
       await detail.waitFor();
       await detail.getByRole('tab', { name: '定时任务' }).click();
       assert.match(await textOf(detail.locator('.ww-expert-detail-body')), /还没有定时任务/);
       await detail.getByRole('button', { name: '加定时任务' }).click();
-      const taskEditor = page.locator('.ww-task-editor');
-      await taskEditor.waitFor();
-      assert.equal(await page.locator('.ww-workbench-header button[data-tab][aria-pressed=true]').innerText().then(value => value.trim()), '定时任务', '切到定时任务页');
-      assert.equal(await taskEditor.getByRole('combobox', { name: /交给哪位专家/ }).inputValue(), role.id, '交给哪位专家已选好');
-      await taskEditor.getByRole('button', { name: '放弃任务草稿' }).click();
-      const drop = modal(page, '放弃任务草稿');
-      await Promise.race([drop.waitFor(), taskEditor.waitFor({ state: 'detached' })]);
-      if (await drop.isVisible()) await dialogButton(drop, '放弃任务草稿').click();
-      await taskEditor.waitFor({ state: 'detached' });
+      const taskForm = detail.locator('.ww-kn-task-form');
+      await taskForm.waitFor();
+      assert.equal(await page.locator('.ww-workbench-header button[data-tab][aria-pressed=true]').innerText().then(value => value.trim()), '专家团队', '停在专家团队页内新建');
+      await taskForm.getByRole('textbox', { name: '任务名称' }).fill('临时草稿');
+      await taskForm.getByRole('button', { name: '取消', exact: true }).click();
+      const drop = modal(page, '放弃修改');
+      await drop.waitFor();
+      await dialogButton(drop, '放弃修改').click();
+      await taskForm.waitFor({ state: 'detached' });
+      await detail.locator('header').getByRole('button', { name: '关闭专家编辑' }).click();
+      await detail.waitFor({ state: 'detached' });
       // 回到专家团队：标题行写记忆条数
-      await openTab(page, '专家团队');
       await pane(page, role.name).getByRole('button', { name: '记忆 2 条', exact: true }).waitFor();
       assert.deepEqual(errors, []);
     } finally {

@@ -1,10 +1,10 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { dispatchProjection, foldDispatch, latestReply, DispatchBook, replyLimit } from '../features/assistant/dispatch.js';
+import { dispatchProjection, dispatchRecord, foldDispatch, latestReply, DispatchBook, replyLimit } from '../features/assistant/dispatch.js';
 import { registerHandoffView } from '../features/assistant/handoff-view.js';
 
-const mark = (commandId = 'c1', title = '整理需求文档') => [
-  { type: 'command/run', data: { name: 'whalewing-dispatch', commandId, args: JSON.stringify({ title, from: 'assistant-1' }) } },
+const mark = (commandId = 'c1', title = '整理需求文档', from = 'assistant-1') => [
+  { type: 'command/run', data: { name: 'whalewing-dispatch', commandId, args: JSON.stringify({ title, from }) } },
   { type: 'command/done', data: { commandId, kind: 'success', text: '{}' } },
 ];
 const reply = text => ({ type: 'assistant/message', data: { message: { role: 'assistant', content: [{ type: 'text', text }] } } });
@@ -30,29 +30,52 @@ test('派工进度从任务会话自己的记录算：开工、等审批、做�
   assert.equal(dispatchProjection.wire.view(dispatchProjection.init()), null);
 });
 
+test('派工记录与专家任务登记来源不一致时，不把回复交给任一方，也不确认上一轮的摘要', async () => {
+  const item = { sessionId: 'task', expertId: 'development', expertName: '研发专家', title: '任务', from: 'a', createdAt: 1, reported: null };
+  const rows = new Map([['task', item]]);
+  let events = [...mark('c', '任务', 'a'), { type: 'turn/start' }, reply('甲的交付'), end('completed')];
+  const book = new DispatchBook({ get: id => rows.get(id), keys: () => rows.keys(), put: async (id, row) => rows.set(id, row) }, async () => ({ events }), () => 2);
+  const { receipt } = await book.digest('a');
+  assert.equal(receipt.length, 1);
+  events = [...mark('c', '任务', 'b'), { type: 'turn/start' }, reply('乙的交付'), end('completed')];
+  await book.confirm(receipt, new AbortController().signal);
+  assert.equal(rows.get('task').reported, null);
+  for (const from of ['a', 'b']) {
+    assert.equal(await book.result('task', from), null);
+    assert.equal((await book.digest(from)).text, '');
+  }
+  events = [{ type: 'turn/start' }, reply('未登记任务的回复'), end('completed')];
+  assert.equal(await book.result('task', 'a'), null);
+});
+
 test('完整回复只取最近一轮；记录本每轮列还在做的，做完的只列一次，七天前的不列', async () => {
   const events = [...mark(), { type: 'turn/start' }, reply('旧的一轮'), end('completed'), { type: 'turn/start' }, reply('新的一轮'), reply('补充'), end('completed')];
   assert.equal(latestReply(events), '新的一轮\n\n补充');
   const rows = new Map();
   const table = { get: id => rows.get(id), keys: () => rows.keys(), put: async (id, value) => { rows.set(id, value); } };
-  const logs = { a: [...mark('1', '甲'), { type: 'turn/start' }], b: [...mark('2', '乙'), { type: 'turn/start' }, reply('乙做完了'), end('completed')], old: [...mark('3', '丙'), { type: 'turn/start' }] };
+  const logs = { a: [...mark('1', '甲', 'x'), { type: 'turn/start' }], b: [...mark('2', '乙', 'x'), { type: 'turn/start' }, reply('乙做完了'), end('completed')], old: [...mark('3', '丙', 'x'), { type: 'turn/start' }] };
   let now = 1_000_000_000_000;
   const book = new DispatchBook(table, async id => ({ events: logs[id] }), () => now);
   await book.record({ sessionId: 'old', expertId: 'data', expertName: '数据专家', title: '丙', from: 'x' });
   now += 8 * 24 * 3600 * 1000;
   await book.record({ sessionId: 'a', expertId: 'development', expertName: '研发专家', title: '甲', from: 'x' });
   await book.record({ sessionId: 'b', expertId: 'writing', expertName: '写作专家', title: '乙', from: 'x' });
-  const first = await book.digest();
-  assert.match(first, /- 研发专家 · 甲（标识 a）：正在做。/);
-  assert.match(first, /- 写作专家 · 乙（标识 b）：做完了。交付开头：乙做完了/);
-  assert.doesNotMatch(first, /丙/);
-  const second = await book.digest();
-  assert.match(second, /研发专家 · 甲/);
-  assert.doesNotMatch(second, /写作专家/);
+  const first = await book.digest('x');
+  assert.match(first.text, /- 研发专家 · 甲（标识 a）：正在做。/);
+  assert.match(first.text, /- 写作专家 · 乙（标识 b）：做完了。交付开头：乙做完了/);
+  assert.doesNotMatch(first.text, /丙/);
+  assert.equal(rows.get('b').reported, null);
+  assert.match((await book.digest('x')).text, /写作专家/, '未确认前仍会列出');
+  await book.confirm(first.receipt, new AbortController().signal);
+  const second = await book.digest('x');
+  assert.match(second.text, /研发专家 · 甲/);
+  assert.doesNotMatch(second.text, /写作专家/);
   logs.a.push({ type: 'approval/asked' });
-  assert.match(await book.digest(), /甲（标识 a）：在等员工审批/);
-  assert.deepEqual((await book.result('b')).reply, '乙做完了');
-  assert.equal(await book.result('不存在'), null);
+  assert.match((await book.digest('x')).text, /甲（标识 a）：在等员工审批/);
+  assert.deepEqual((await book.result('b', 'x')).reply, '乙做完了');
+  assert.equal(await book.result('不存在', 'x'), null);
+  assert.equal(await book.result('b', 'other'), null);
+  assert.equal(await book.result('old', 'x'), null);
 });
 
 test('派出去的卡片只占一行，按任务的实时进度显示，按钮到专家团队页中间那栏打开任务', () => {
@@ -113,7 +136,7 @@ test('员工在审批里点了拒绝：三张卡片都说“你没有批准”�
   assert.equal(textOf(other), '专家没有保存：名字和已有专家重复');
 });
 
-test('回归 B10：digest 只标记展示出来的末尾 12 条，临时读取失败不锁死 unknown，过期记录会被清理', async () => {
+test('digest 优先带未确认的结束结果：最多 12 条、保留遗漏数量，临时读取失败不锁死 unknown，过期记录会被清理', async () => {
   const rows = new Map();
   const table = {
     get: id => rows.get(id),
@@ -130,30 +153,71 @@ test('回归 B10：digest 只标记展示出来的末尾 12 条，临时读取�
   }, () => now);
   // 过期条目
   await book.record({ sessionId: 'expired', expertId: 'writing', expertName: '写作专家', title: '过期任务', from: 'x' });
-  logs.expired = [...mark('e', '过期任务'), { type: 'turn/start' }, end('completed')];
+  logs.expired = [...mark('e', '过期任务', 'x'), { type: 'turn/start' }, end('completed')];
   now += 8 * 24 * 3600 * 1000;
   // 临时读取失败条目
   await book.record({ sessionId: 'transient', expertId: 'research', expertName: '研究专家', title: '临时抖动', from: 'x' });
-  logs.transient = [...mark('t', '临时抖动'), { type: 'turn/start' }, reply('恢复后可读'), end('completed')];
+  logs.transient = [...mark('t', '临时抖动', 'x'), { type: 'turn/start' }, reply('恢复后可读'), end('completed')];
   // 超过 12 条已完成任务（共 14 条）
   for (let i = 1; i <= 14; i++) {
     now += 1000;
     const id = `done-${i}`;
     await book.record({ sessionId: id, expertId: 'development', expertName: '研发专家', title: `任务${i}`, from: 'x' });
-    logs[id] = [...mark(`c-${i}`, `任务${i}`), { type: 'turn/start' }, reply(`交付${i}`), end('completed')];
+    logs[id] = [...mark(`c-${i}`, `任务${i}`, 'x'), { type: 'turn/start' }, reply(`交付${i}`), end('completed')];
   }
-  const first = await book.digest();
+  const first = await book.digest('x');
   assert.equal(rows.has('expired'), false, '超过 7 天的过期记录应自动清理');
   assert.equal(rows.get('transient').reported, null, '临时读取失败不能永久标成 unknown');
-  assert.equal(rows.get('done-1').reported, null, '未展示的旧条目不应提前标为已播报');
-  assert.equal(rows.get('done-2').reported, null, '未展示的第 2 条也不应提前标为已播报');
-  assert.equal(rows.get('done-14').reported, 'completed', '已展示的条目才标为已播报');
-  assert.match(first, /任务14/);
-  assert.doesNotMatch(first, /任务1（/);
-  // 第二次 digest：未展示的 done-1/done-2 以及恢复可读的 transient 都应补报
+  assert.equal(rows.get('done-1').reported, null, '只准备摘要不确认');
+  assert.equal(rows.get('done-14').reported, null, '未展示的条目不提前确认');
+  assert.match(first.text, /任务1（/);
+  assert.doesNotMatch(first.text, /任务14/);
+  assert.match(first.text, /另有 3 件未列出/);
+  await book.confirm(first.receipt, new AbortController().signal);
+  assert.equal(rows.get('done-1').reported, 'completed');
+  assert.equal(rows.get('done-14').reported, null);
+  // 下一次补上未展示的结果及恢复可读的记录。
   failTransient = false;
-  const second = await book.digest();
-  assert.match(second, /临时抖动.*恢复后可读/);
-  assert.match(second, /任务1（/);
-  assert.match(second, /任务2（/);
+  const second = await book.digest('x');
+  assert.match(second.text, /临时抖动.*恢复后可读/);
+  assert.match(second.text, /任务13（/);
+  assert.match(second.text, /任务14（/);
+});
+
+test('旧 reported 记录保持原格式和状态，别的来源与过期结果不会被读取', async () => {
+  const legacy = { sessionId: 'legacy', expertId: 'development', expertName: '研发专家', title: '已汇报', from: 'a', createdAt: 10, reported: 'completed' };
+  assert.deepEqual(dispatchRecord.parse(legacy), legacy);
+  const rows = new Map([['legacy', legacy], ['other', { ...legacy, sessionId: 'other', from: 'b', reported: null }], ['expired', { ...legacy, sessionId: 'expired', createdAt: -8 * 24 * 3600 * 1000 }]]);
+  const read = [];
+  const book = new DispatchBook({ get: id => rows.get(id), keys: () => rows.keys(), put: async (id, row) => rows.set(id, row), delete: async id => rows.delete(id) }, async id => {
+    read.push(id);
+    return { events: [...mark('c', '已汇报', 'a'), { type: 'turn/start' }, reply('已完成'), end('completed')] };
+  }, () => 10);
+  assert.equal(await book.result('other', 'a'), null);
+  assert.equal(await book.result('expired', 'a'), null);
+  assert.deepEqual(read, []);
+  assert.equal((await book.digest('a')).text, '');
+  assert.deepEqual(read, ['legacy']);
+  assert.deepEqual(rows.get('legacy'), legacy);
+  await assert.rejects(book.digest(), /派工摘要需要来源会话/);
+});
+
+test('摘要准备后才完成的任务下轮带入，多个未知记录不挤掉结束结果', async () => {
+  const rows = new Map(), logs = {};
+  const book = new DispatchBook({ get: id => rows.get(id), keys: () => rows.keys(), put: async (id, row) => rows.set(id, row) }, async id => ({ events: logs[id] }), () => 1);
+  for (let i = 0; i < 15; i++) await book.record({ sessionId: `unknown-${i}`, expertId: 'development', expertName: '研发专家', title: `未知${i}`, from: 'a' });
+  await book.record({ sessionId: 'late', expertId: 'development', expertName: '研发专家', title: '稍后完成', from: 'a' });
+  logs.late = [...mark('c', '稍后完成', 'a'), { type: 'turn/start' }];
+  const first = await book.digest('a');
+  assert.match(first.text, /稍后完成.*正在做/);
+  assert.equal(first.receipt.length, 0, '进行中和未读到的都不进入完成确认');
+  logs.late.push(reply('迟到交付'), end('completed'));
+  await book.confirm(first.receipt, new AbortController().signal);
+  const second = await book.digest('a');
+  assert.match(second.text, /稍后完成.*迟到交付/);
+  assert.match(second.text, /另有 4 件未列出/);
+  assert.equal(second.receipt.length, 1);
+  await book.confirm(second.receipt, new AbortController().signal);
+  assert.equal(rows.get('late').reported, 'completed');
+  assert.ok([...rows.values()].filter(item => item.sessionId !== 'late').every(item => item.reported === null));
 });

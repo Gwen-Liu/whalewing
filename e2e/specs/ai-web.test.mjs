@@ -617,6 +617,35 @@ async function composeAsk(page, question, names) {
   return desk;
 }
 
+test('常用问法：相同开头不覆盖，满 30 条明确提示，重开后全部保留', async t => {
+  await withPage(browser, t, async ({ page, errors, external }) => {
+    await page.addInitScript(() => {
+      const key = `whalewing:aiweb-asks:${location.origin}`;
+      if (localStorage.getItem(key) === null) localStorage.setItem(key, JSON.stringify(Array.from({ length: 28 }, (_, i) => ({ name: `旧问法${i}`, question: `旧问题${i}`, entries: ['kimi'], background: false, notes: [] }))));
+    });
+    await openAiWeb(page);
+    const desk = aiView(page).locator('.ww-ai-desk'), saved = desk.locator('.ww-ai-saved');
+    const question = desk.getByRole('textbox', { name: '想问什么' });
+    const save = desk.getByRole('button', { name: '+ 把这一问存成常用', exact: true });
+    await aiView(page).getByRole('button', { name: '加进提问台 Kimi', exact: true }).click();
+    await question.fill('相同开头一二三四五六七八九第一种'); await save.click();
+    await settled(() => saved.count(), 29, '第一条保存');
+    await question.fill('相同开头一二三四五六七八九第二种'); await save.click();
+    await settled(() => saved.count(), 30, '同名前缀保存为另一条');
+    const before = await page.evaluate(() => JSON.parse(localStorage.getItem(`whalewing:aiweb-asks:${location.origin}`)));
+    assert.notEqual(before[28].name, before[29].name);
+    assert.match(before[28].question, /第一种$/); assert.match(before[29].question, /第二种$/);
+    await question.fill('第三十一条需要保留的草稿'); await save.click();
+    await toast(page, '常用问法最多保存 30 条，请先删除不需要的', 'error').waitFor();
+    assert.equal(await question.inputValue(), '第三十一条需要保留的草稿');
+    assert.deepEqual(await page.evaluate(() => JSON.parse(localStorage.getItem(`whalewing:aiweb-asks:${location.origin}`))), before);
+    await openAiWeb(page);
+    await settled(() => aiView(page).locator('.ww-ai-saved').count(), 30, '重新打开后 30 条仍在');
+    assert.deepEqual(await page.evaluate(() => JSON.parse(localStorage.getItem(`whalewing:aiweb-asks:${location.origin}`))), before);
+    assert.deepEqual(errors, []); assert.deepEqual(external, []);
+  });
+});
+
 // AIW-13 需求§AI 网页·提问台（问题写一次，点卡片“+”选几家；发之前能看一眼；发出去全部内容进剪贴板、依次打开，前两家并排）；决策 2026-11-13
 test('提问台：写问题、点“+”选两家，看一眼后发出去；问题在剪贴板里，两家在「AI 网页」会话右侧并排打开', async t => {
   await withPage(browser, t, { width: 1600 }, async ({ page, errors, external }) => {

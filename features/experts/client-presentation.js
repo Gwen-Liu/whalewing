@@ -107,7 +107,7 @@ export const zh = {
   "expertMemoryPlaceholder": "一行一条",
   "expertMemoryOver": "记忆超过 4000 字，开工时只带前面一部分；把旧条目合并精简一下",
   "expertMemorySaved": "已保存{name}的记忆",
-  "expertScheduleHelp": "到点时专家照自己的岗位说明和记忆去做，跑完把进度记进记忆。改时间、暂停、删除在定时任务页。",
+  "expertScheduleHelp": "到点时专家照自己的岗位说明和记忆去做，跑完把进度记进记忆。改时间、暂停、删除在 DSH「自动化任务」。",
   "expertScheduleAdd": "加定时任务",
   "expertNewResult": "有新结果",
   "expertSearchPlaceholder": "名字、介绍或技能",

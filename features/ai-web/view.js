@@ -156,8 +156,16 @@ export function createAiWebView(React, { useDiscard = ({ onClose }) => [onClose,
     const [lineup, setLineup] = useState(last.current?.entries ?? []);
     const [withBackground, setWithBackground] = useState(Boolean(last.current?.background));
     const [notes, setNotes] = useState(last.current?.notes ?? []);
-    const [saved, setSaved] = useState(() => ask?.savedAsks() ?? []);
+    const savedIssue = useRef(null);
+    const [saved, setSaved] = useState(() => {
+      try { return ask?.savedAsks() ?? []; }
+      catch (error) { savedIssue.current = error.message; return []; }
+    });
+    useEffect(() => {
+      if (savedIssue.current) { notify?.(savedIssue.current, { kind: 'error' }); savedIssue.current = null; }
+    }, [notify]);
     const [sending, setSending] = useState(false), [dialog, setDialog] = useState(null);
+    const [savingAsk, setSavingAsk] = useState(false), savingAskRef = useRef(false);
     const [failure, setFailureValue] = useState(null);
     const setFailure = value => {
       const next = typeof value === 'function' ? value(failure) : value;
@@ -321,18 +329,34 @@ export function createAiWebView(React, { useDiscard = ({ onClose }) => [onClose,
       finally { if (live.current) setSending(false); }
     };
     // 常用问法：把现在的问题、带上什么、发给谁存成一条，下次一点套用。只记在本机。
+    const saveAskList = async (next, onSuccess) => {
+      if (savingAskRef.current) return;
+      savingAskRef.current = true; setSavingAsk(true);
+      try {
+        if (!await ask.saveAsks(next, saved)) { notify?.('没存上：这台电脑的本机存储写不进去', { kind: 'error' }); return; }
+        setSaved(next); onSuccess();
+      } catch (error) {
+        if (error.code === 'asks_changed') {
+          try { setSaved(ask.savedAsks()); setDialog(null); }
+          catch (readError) { notify?.(readError.message, { kind: 'error' }); return; }
+        }
+        notify?.(error.message, { kind: 'error' });
+      } finally { savingAskRef.current = false; setSavingAsk(false); }
+    };
     const keepAsk = () => {
-      if (!ready()) return;
-      const name = (question.split(/\r?\n/).map(line => line.trim()).find(Boolean) || '').slice(0, 12);
-      const next = [...saved.filter(item => item.name !== name), { name, question: question.trim(), entries: lineupEntries.map(entry => entry.id), background: withBackground, notes }];
-      if (!ask.saveAsks(next)) return notify?.('没存上：这台电脑的本机存储写不进去', { kind: 'error' });
-      setSaved(next); notify?.(`已存成常用问法“${name}”`);
+      if (savingAskRef.current || !ready()) return;
+      if (saved.length >= askLimits.saved) return notify?.(`常用问法最多保存 ${askLimits.saved} 条，请先删除不需要的`, { kind: 'error' });
+      const base = [...(question.split(/\r?\n/).map(line => line.trim()).find(Boolean) || '')].slice(0, 12).join('');
+      let name = base, suffix = 2;
+      while (saved.some(item => item.name === name)) name = `${base} ${suffix++}`;
+      const next = [...saved, { name, question: question.trim(), entries: lineupEntries.map(entry => entry.id), background: withBackground, notes }];
+      return saveAskList(next, () => notify?.(`已存成常用问法“${name}”`));
     };
     const useAsk = item => {
       setQuestion(item.question || ''); setLineup((item.entries ?? []).filter(id => catalog.some(entry => entry.id === id)));
       setWithBackground(Boolean(item.background)); setNotes(item.notes ?? []); notify?.(`已套用“${item.name}”`);
     };
-    const dropAsk = name => { const next = saved.filter(item => item.name !== name); ask.saveAsks(next); setSaved(next); setDialog(null); notify?.(`已删除常用问法“${name}”`); };
+    const dropAsk = name => { const next = saved.filter(item => item.name !== name); return saveAskList(next, () => { setDialog(null); notify?.(`已删除常用问法“${name}”`); }); };
     const carried = withBackground || notes.length > 0, idle = sending || !active;
     const desk = ask && h('section', { className: 'ww-ai-desk', 'aria-label': '提问台' },
       h('div', { className: 'ww-ai-desk-top' }, h('h3', null, '提问台'), h('span', null, '问题写一次，带着你的背景，发给几家'), h('i', { className: 'ww-cloud', 'aria-hidden': true })),
@@ -349,9 +373,9 @@ export function createAiWebView(React, { useDiscard = ({ onClose }) => [onClose,
         h('button', { type: 'button', className: 'ww-primary', disabled: idle || busy || !lineupEntries.length, onClick: () => send() }, sending ? '正在准备…' : lineupEntries.length ? `发给 ${lineupEntries.length} 家` : '发给…')),
       h('div', { className: 'ww-ai-desk-foot' }, h('span', { className: 'ww-ai-label' }, '常用问法'),
         ...saved.map(item => h('span', { key: item.name, className: 'ww-ai-saved' },
-          h('button', { type: 'button', disabled: idle, onClick: () => useAsk(item), title: item.question }, item.name),
-          h('button', { type: 'button', disabled: idle, onClick: () => setDialog({ kind: 'drop', name: item.name }), 'aria-label': `删除常用问法 ${item.name}` }, '×'))),
-        h('button', { type: 'button', className: 'ww-chip ww-ai-keep', disabled: idle, onClick: keepAsk }, '+ 把这一问存成常用')),
+          h('button', { type: 'button', disabled: idle || savingAsk, onClick: () => useAsk(item), title: item.question }, item.name),
+          h('button', { type: 'button', disabled: idle || savingAsk, onClick: () => setDialog({ kind: 'drop', name: item.name }), 'aria-label': `删除常用问法 ${item.name}` }, '×'))),
+        h('button', { type: 'button', className: 'ww-chip ww-ai-keep', disabled: idle || savingAsk, onClick: keepAsk }, '+ 把这一问存成常用')),
       h('p', { className: 'ww-ai-desk-safe' }, carried ? '带了背景或笔记：内容只放进剪贴板，不放进网址。发之前可以先看一眼。' : '问题放进剪贴板，进去按 Ctrl V，再按发送。'));
     const dialogs = active && ask && dialog && (dialog.kind === 'notes' ? h(NotePicker, { ask, picked: notes, notify, onClose: () => setDialog(null), onDone: value => { setNotes(value); setDialog(null); } })
       : dialog.kind === 'preview' ? h(Modal, { title: '发之前看一眼', busy: sending, onClose: () => setDialog(null), className: 'ww-ai-preview' }, h('div', { className: 'ww-ai-preview-body' },
@@ -360,7 +384,7 @@ export function createAiWebView(React, { useDiscard = ({ onClose }) => [onClose,
         h('p', { className: 'ww-muted' }, `发给：${lineupEntries.map(entry => entry.name).join('、')}。放进剪贴板后依次打开，进去按 Ctrl V，再按发送。`),
         h('footer', { className: 'ww-dialog-actions' }, h('button', { type: 'button', disabled: sending, onClick: () => setDialog(null) }, '取消'),
           h('button', { type: 'button', className: 'ww-primary', disabled: sending, onClick: () => send(dialog.text) }, sending ? '正在准备…' : `复制并打开 ${lineupEntries.length} 家`))))
-        : h(ConfirmDialog, { title: '删除常用问法', message: `确认删除“${dialog.name}”？只删这条常用问法，已经存的笔记不动。`, confirmLabel: '确认删除', cancelLabel: '取消', danger: true, onCancel: () => setDialog(null), onConfirm: () => dropAsk(dialog.name) }));
+        : h(ConfirmDialog, { title: '删除常用问法', message: `确认删除“${dialog.name}”？只删这条常用问法，已经存的笔记不动。`, confirmLabel: '确认删除', cancelLabel: '取消', danger: true, busy: savingAsk, onCancel: () => setDialog(null), onConfirm: () => dropAsk(dialog.name) }));
     return h('section', { hidden: !active, 'aria-label': 'AI 网页', className: 'ww-ai-web' },
       h('header', { className: 'ww-pagehead' }, h('div', null, h('h2', null, 'AI 网页'), h('p', null, current ? `正在用 ${current.name} · 登录和额度由各家决定，鲸翼不读 Cookie` : `${catalog.length} 个入口 · 登录和额度由各家决定，鲸翼不读 Cookie`)),
         h('div', { className: 'ww-pagehead-actions' }, status,

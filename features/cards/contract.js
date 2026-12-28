@@ -173,6 +173,7 @@ export function readingContract(z) {
     z.strictObject({ action: z.literal('home') }),
     z.strictObject({ action: z.literal('settings'), settings }),
     z.strictObject({ action: z.literal('highlights'), book: id }),
+    z.strictObject({ action: z.literal('source'), ...fresh.pick({ book: true, bookTitle: true }).shape }),
     z.strictObject({ action: z.literal('highlight'), ...fresh.shape }),
     z.strictObject({ action: z.literal('note'), id, note: text.trim().max(readingLimits.note) }),
     z.strictObject({ action: z.literal('unhighlight'), id }),
@@ -182,6 +183,7 @@ export function readingContract(z) {
     z.strictObject({ action: z.literal('more') }),
     z.strictObject({ action: z.literal('capture'), key: captureKey, title: text.trim().min(1).max(240), brief: text.max(1200), url: text.url().max(2048), why: text.trim().max(readingLimits.why) }),
   ]);
+  const source = z.strictObject({ path: text.min(1).max(400), legacy: z.literal(true).optional() });
   // home：开关、今天到期要回顾的几条、每本书划了几条、总数、上周存了几条划了几条、最近存过的。
   const home = z.strictObject({ date: day, settings, review: z.array(highlight).max(3), byBook: z.record(id, count), counts: z.strictObject({ highlights: count, captures: count }), lastWeek: z.strictObject({ highlights: count, captures: count }), captures: z.array(capture).max(400) });
   const result = z.union([
@@ -189,7 +191,8 @@ export function readingContract(z) {
     z.strictObject({ settings }),
     z.strictObject({ highlights: z.array(highlight).max(readingLimits.highlights) }),
     // note：员工写了那句话时，记进了知识库哪一篇来源笔记；created 表示这一篇是这次新建的。
-    z.strictObject({ highlight, note: z.strictObject({ path: text.min(1).max(400), created: z.boolean() }).optional() }),
+    z.strictObject({ source: source.nullable() }),
+    z.strictObject({ highlight, note: source.extend({ created: z.boolean() }).optional() }),
     z.strictObject({ removed: highlight }),
     z.strictObject({ review: z.array(highlight).max(3) }),
     z.strictObject({ capture }),

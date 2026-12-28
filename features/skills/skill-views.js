@@ -144,13 +144,20 @@ ${item.hash}`))), ...extensions.flatMap(extension => extension.skills.map(item =
    * 我的 · 技能（2026-11-09 用户定，照 Codex）：上面“已安装”是全部技能，一行两个、能展开收起；
    * 下面一排横向滚动的分类（个人、共用、各团队来源、插件包、内置、各项目），点一个看那一类。
    */
-  function MineSkills({ rows, filter, query, sortDown, t, busy, onOpen, empty }) {
+  function MineSkills({ rows, skipped, filter, query, sortDown, t, busy, onOpen, empty }) {
     const [picked, setPicked] = useState(null);
+    const [skippedExpanded, setSkippedExpanded] = useState(false);
     const keyword = query.trim().toLowerCase();
+    const skippedLimit = 5;
+    const skippedShown = skipped?.length > skippedLimit && !skippedExpanded ? skipped.slice(0, skippedLimit) : (skipped ?? []);
+    const skippedNotice = skipped?.length > 0 && h('div', { className: 'ww-notice ww-warn', role: 'status', 'aria-label': '已跳过的链接项' },
+      h('p', { className: 'ww-kit-lead' }, `扫描技能目录时已跳过 ${skipped.length} 个链接项，正常技能照常显示（不跟随链接读写，未自动删除联接或移动原文件）：`),
+      h('ul', { className: 'ww-kit-paths' }, ...skippedShown.map(item => h('li', { key: item.path }, h('code', null, item.path), '：', item.reason))),
+      skipped.length > skippedLimit && h('button', { type: 'button', className: 'ww-kit-inline', 'aria-expanded': skippedExpanded, onClick: () => setSkippedExpanded(value => !value) }, skippedExpanded ? '收起' : `展开其余 ${skipped.length - skippedLimit} 项`));
     const shown = rows.filter(item => matches(item, filter) && (!keyword || `${item.name} ${titleOf(item)} ${item.description}`.toLowerCase().includes(keyword)))
       .sort((a, b) => rank(a) - rank(b) || (sortDown ? -1 : 1) * titleOf(a).localeCompare(titleOf(b), 'zh'));
-    if (!rows.length) return empty;
-    if (!shown.length) return h('p', { className: 'ww-kit-empty', role: 'status' }, '没有匹配的技能，换个词或筛选试试');
+    if (!rows.length) return skippedNotice ? h('div', { className: 'ww-kit-mine' }, skippedNotice, empty) : empty;
+    if (!shown.length) return h('div', { className: 'ww-kit-mine' }, skippedNotice, h('p', { className: 'ww-kit-empty', role: 'status' }, '没有匹配的技能，换个词或筛选试试'));
     const tile = item => {
       const status = statusOf(item, t);
       return h('li', { key: item.id }, h('button', { type: 'button', className: 'ww-kit-row', disabled: busy, onClick: () => onOpen(item) },
@@ -166,6 +173,7 @@ ${item.hash}`))), ...extensions.flatMap(extension => extension.skills.map(item =
     const inGroup = shown.filter(item => groupOf(item) === current);
     const label = groups.find(([id]) => id === current)?.[1];
     return h('div', { className: 'ww-kit-mine' },
+      skippedNotice,
       h('section', { className: 'ww-kit-group', 'aria-label': '已安装' },
         h('h3', null, '已安装', h('small', null, String(shown.length))),
         h(Tiles, { key: `${filter}|${keyword}|${sortDown}`, items: shown, all: Boolean(keyword), render: tile })),

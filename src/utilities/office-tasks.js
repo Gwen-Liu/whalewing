@@ -3,6 +3,8 @@ import ExcelJS from 'exceljs';
 import { Document, Packer, Paragraph, TextRun } from 'docx';
 import { zipSync } from 'fflate';
 import { LIMITS, readWorkbook, excelText, inspectOffice, comparable } from './core.js';
+import { rowRange } from './read-gate.js';
+import { sheetByOrder } from './result-outline.js';
 
 export const safeBase = name => String(name).replace(/\.[^.]+$/, '').replace(/[<>:"/\\|?*\x00-\x1f]/g, '_').slice(0, 100) || '结果';
 export function resultFile(name, mime, bytes, summary) {
@@ -49,13 +51,13 @@ export async function makeWord(paragraphs, name, summary) {
   return resultFile(name, 'application/vnd.openxmlformats-officedocument.wordprocessingml.document', await Packer.toArrayBuffer(document), summary);
 }
 /** ExcelJS 的 columnCount 每次都遍历全部行，必须先取一次再用，否则耗时随行数平方增长。 */
-function tableValues(sheet) {
+function tableValues(sheet, from = 0, to = sheet.rowCount) {
   if (sheet.hasMerges) throw new Error(`工作表 ${sheet.name} 含合并单元格`);
   const rowCount = sheet.rowCount, columnCount = sheet.columnCount;
   if (!rowCount || !columnCount || rowCount * columnCount > LIMITS.cells) throw new Error('工作表为空或超过 100,000 个单元格');
   let total = 0;
-  return Array.from({ length: rowCount }, (_, r) => Array.from({ length: columnCount }, (_, c) => {
-    const value = excelText(sheet.getCell(r + 1, c + 1).value); total += value.length * 4 + 16;
+  return Array.from({ length: to - from }, (_, r) => Array.from({ length: columnCount }, (_, c) => {
+    const value = excelText(sheet.getCell(from + r + 1, c + 1).value); total += value.length * 4 + 16;
     if (total > LIMITS.output) throw new Error('工作表展开超过 100 MiB');
     return value;
   }));
@@ -110,7 +112,17 @@ async function joinTables(books, options) {
   const normalize = value => {
     let key = value.trim();
     if (options.ignoreCase) key = key.toLowerCase();
-    if (options.numericKey && /^[-+]?\d[\d,]*(\.\d+)?$/.test(key)) key = String(Number(key.replace(/,/g, '')));
+    if (options.numericKey) {
+      const numeric = /^([+-]?)(\d+|\d{1,3}(?:,\d{3})+)(?:\.(\d+))?$/.exec(key);
+      if (numeric) {
+        // 编号可能超过 Number 的精度；只按十进制文字去掉前导零和小数末尾的零。
+        const integer = numeric[2].replaceAll(',', '').replace(/^0+(?=\d)/, ''), decimal = numeric[3] ?? '';
+        let end = decimal.length;
+        while (end > 0 && decimal[end - 1] === '0') end--;
+        const fraction = decimal.slice(0, end);
+        key = `${numeric[1] === '-' && (integer !== '0' || fraction) ? '-' : ''}${integer}${fraction ? `.${fraction}` : ''}`;
+      }
+    }
     return key;
   };
   const lookup = new Map(), duplicates = [];
@@ -172,6 +184,17 @@ export async function officeTask(tool, files, options = {}, text = '') {
   }
   const multiple = ['excel-merge', 'excel-compare'].includes(tool), pair = ['excel-headers', 'excel-join'].includes(tool);
   const inputs = await selectedBytes(files, ['xlsx'], multiple ? 20 : pair ? 2 : 1);
+  if (tool === 'excel-read') {
+    // 按原表坐标选取，不能用去掉表头、按字段名重排的 JSON 导出结果。
+    const book = await readWorkbook(inputs[0].bytes);
+    const names = book.worksheets.map(sheet => sheet.name);
+    const sheet = book.getWorksheet(options.sheet ? sheetByOrder(options.sheet, names) : names[0]);
+    if (!sheet) throw new Error('找不到这张工作表');
+    if (sheet.hasMerges) throw new Error('所选工作表存在合并单元格，请先取消合并');
+    const total = sheet.rowCount, [from, to] = rowRange(options.rows, total);
+    const lines = tableValues(sheet, from, to).map(row => row.join('\t'));
+    return { total, from, to, lines };
+  }
   const books = []; let inputCells = 0, expanded = 0;
   for (const input of inputs) {
     const book = await readWorkbook(input.bytes);
@@ -193,13 +216,13 @@ export async function officeTask(tool, files, options = {}, text = '') {
     return resultFile('拆分工作表.zip', 'application/zip', zipSync(entries, { level: 0 }), `已拆分 ${all.length} 张表；保存值导出，不迁移公式、格式或图表`);
   }
   if (tool === 'excel-merge') {
-    const tables = all.map(tableValues), header = headerCheck(tables[0]);
+    const tables = all.map(sheet => tableValues(sheet)), header = headerCheck(tables[0]);
     if (tables.some(rows => JSON.stringify(headerCheck(rows)) !== JSON.stringify(header))) throw new Error('合并要求所有工作表表头与顺序完全相同');
     return workbookOutput([{ name: '合并数据', rows: [header, ...tables.flatMap(rows => rows.slice(1))] }], '合并数据.xlsx', `已合并 ${all.length} 张工作表`);
   }
   if (tool === 'excel-compare') {
     if (all.length !== 2) throw new Error('请选择总共恰好包含两张工作表的文件');
-    const [left, right] = all.map(tableValues), header = headerCheck(left);
+    const [left, right] = all.map(sheet => tableValues(sheet)), header = headerCheck(left);
     if (JSON.stringify(header) !== JSON.stringify(headerCheck(right))) throw new Error('两表表头与列顺序须完全一致');
     const l = new Set(left.slice(1).map(JSON.stringify)), r = new Set(right.slice(1).map(JSON.stringify));
     return workbookOutput([{ name: '仅原表', rows: [header, ...left.slice(1).filter(row => !r.has(JSON.stringify(row)))] }, { name: '仅新表', rows: [header, ...right.slice(1).filter(row => !l.has(JSON.stringify(row)))] }, { name: '两表共有', rows: [header, ...left.slice(1).filter(row => r.has(JSON.stringify(row)))] }], '数据核对.xlsx', '按整行保存值核对，不把重复次数变化当作新增或删除');

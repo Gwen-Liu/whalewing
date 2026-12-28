@@ -14,8 +14,6 @@ export function taskRun(task, record) {
 }
 /** 领域状态与读回只在本模块持有，宿主机制通过显式桥接消费。 */
 export function createAutomationClient(bridge, t, z, directory) {
-    let newTaskRequest = null;
-    const requestListeners = new Set();
     const { featureRemote, unwrap, failure } = bridge;
     const { hostFailure, request, attachExistingSession, readProjection, assertActiveSession } = bridge;
     const NS = 'whalewing', automationSchema = automationContract(z);
@@ -37,10 +35,15 @@ export function createAutomationClient(bridge, t, z, directory) {
     };
     // 只缓存未核实创建的身份，不保存员工指令、目录或原生计划镜像。
     const automationKey = `${NS}:automation-pending:${typeof window === 'undefined' ? '' : window.location.origin}`;
+    const pendingSchema = z.strictObject({
+      sessionId: z.string().regex(/^[\w-]{1,100}$/),
+      purpose: z.enum(automationPurposes),
+      expertId: z.string().regex(/^[\w-]{1,100}$/).optional(),
+    });
     let pendingAutomation = null, automationCacheIssue = '', automationWriting = false;
     try {
       const saved = window.localStorage.getItem(automationKey);
-      if (saved) pendingAutomation = z.strictObject({ sessionId: z.string().regex(/^[\w-]{1,100}$/), purpose: z.enum(automationPurposes) }).parse(JSON.parse(saved));
+      if (saved) pendingAutomation = pendingSchema.parse(JSON.parse(saved));
     } catch { automationCacheIssue = t('taskCacheError'); }
     const cacheAutomation = value => {
       try {
@@ -49,6 +52,7 @@ export function createAutomationClient(bridge, t, z, directory) {
       } catch { throw failure(t('taskCacheError'), 'automation_cache'); }
       pendingAutomation = value;
     };
+    const expertNameOf = id => directory?.experts?.().experts?.find(item => item.id === id)?.name || id;
     async function recoverAutomation(signal) {
       if (automationCacheIssue) throw failure(automationCacheIssue, 'automation_cache');
       const catalog = await automationCatalog(signal);
@@ -62,7 +66,8 @@ export function createAutomationClient(bridge, t, z, directory) {
       requireExactProjection(projection, pending.sessionId, ['whalewingAutomation']);
       assertActiveSession(pending.sessionId);
       if (projection.values.whalewingAutomation !== null && projection.values.whalewingAutomation !== pending.purpose) throw failure(t('taskPendingConflict'), 'automation_identity');
-      return { catalog, pending, exists: projection !== null };
+      const boundExpertId = projection.values.whalewingExpert?.expertId ?? null;
+      return { catalog, pending, exists: projection !== null, boundExpertId, expertId: boundExpertId ?? pending.expertId ?? null };
     }
     async function createAutomation({ purpose, spec, workspaceScope, expertId }, resume, signal) {
       if (automationWriting) throw failure(t('taskPendingConflict'), 'automation_busy');
@@ -80,10 +85,31 @@ export function createAutomationClient(bridge, t, z, directory) {
         if (resume && (!pendingAutomation || pendingAutomation.purpose !== purpose)) throw failure(t('taskPendingConflict'), 'automation_pending');
         const recovered = await recoverAutomation(signal);
         if (recovered.recovered) return recovered.catalog;
+        if (resume && purpose === 'custom') {
+          const ownerExpert = recovered.boundExpertId ?? pendingAutomation?.expertId ?? null;
+          if (ownerExpert && ownerExpert !== expertId) {
+            throw failure(t('taskPendingOtherExpert', { name: expertNameOf(ownerExpert) }), 'automation_identity');
+          }
+        }
         if (!recovered.catalog.available) throw failure(t('scheduleUnavailable'), 'SCHEDULE_DISABLED');
         signal?.throwIfAborted();
         const fresh = !pendingAutomation;
-        if (fresh) cacheAutomation({ sessionId: `whalewing-auto-${globalThis.crypto.randomUUID()}`, purpose });
+        const assertCanCreate = catalog => {
+          if (purpose === 'custom') return;
+          if (catalog.issues.length > 0) throw failure(t('newsScheduleIssuesHelp'), 'AUTOMATION_IDENTITY');
+          if (purpose === 'knowledge' && catalog.legacyTasks.length > 0) throw failure(t('taskLegacyBlock'), 'LEGACY_SCHEDULE');
+          const existing = catalog.tasks.find(task =>
+            task.purpose === purpose
+            && (!pendingAutomation || task.sessionId !== pendingAutomation.sessionId)
+            && (purpose === 'news' || task.status === 'active' || task.status === 'paused'),
+          );
+          if (existing) {
+            throw failure(purpose === 'news' && existing.status === 'inactive' ? t('newsTaskEndedHelp') : t('taskAlreadyExists'), 'SCHEDULE_EXISTS');
+          }
+        };
+        // 分配或认领会话前（含恢复未完成创建时），均用最新目录拦截原计划身份异常或已有同类内置任务（含已结束资讯任务），避免产生多余孤儿会话或错误认领。
+        assertCanCreate(recovered.catalog);
+        if (fresh) cacheAutomation({ sessionId: `whalewing-auto-${globalThis.crypto.randomUUID()}`, purpose, ...(purpose === 'custom' && expertId ? { expertId } : {}) });
         const { sessionId } = pendingAutomation;
         if (fresh) {
           const created = unwrap(await bridge.session.create({ sessionId, cwd: directory, agentPreset: 'standard' }), sessionId);
@@ -92,6 +118,15 @@ export function createAutomationClient(bridge, t, z, directory) {
         }
         signal?.throwIfAborted();
         await attachExistingSession(sessionId, directory, signal);
+        signal?.throwIfAborted();
+        // 工作区关联完成后、真正写入会话认领前再核对一次最新目录：所有用途（含专家自建 custom）遇到服务不可用均停止认领与提交；内置用途同时拦截身份异常与同类任务。
+        const latest = await automationCatalog(signal);
+        signal?.throwIfAborted();
+        if (!latest.available) throw failure(t('scheduleUnavailable'), 'SCHEDULE_DISABLED');
+        const ownNow = latest.tasks.filter(task => task.sessionId === sessionId);
+        if (ownNow.length > 1 || ownNow.some(task => task.purpose !== purpose)) throw failure(t('taskPendingConflict'), 'automation_identity');
+        if (ownNow.length === 1) { cacheAutomation(null); return latest; }
+        if (purpose !== 'custom') assertCanCreate(latest);
         // Cards退出后保留已分配身份，停止尚未提交的领域动作。
         if (adapter && adapter !== requireNewsAdapter()) throw failure('每日阅读连接已更换，请检查原任务后重试', 'FEATURE_DISABLED');
         const claim = await request(sessionId, { action: 'automation_claim', purpose });
@@ -141,14 +176,12 @@ export function createAutomationClient(bridge, t, z, directory) {
       await attachExistingSession(id); bridge.open(id);
       return 'opened';
     },
-    // 专家详情里点“加定时任务”：先记下要给哪位专家建，定时任务页打开时接着开新建抽屉。
-    requestNewTask: preset => { newTaskRequest = preset; for (const listener of requestListeners) listener(); },
-    takeNewTaskRequest: () => { const value = newTaskRequest; newTaskRequest = null; return value; },
-    subscribeNewTaskRequest: listener => { requestListeners.add(listener); return () => requestListeners.delete(listener); },
-    // 专家的定时任务：新建时选专家；任务属于哪位专家看任务会话上的专家选择（会话列表里的投影值）。
+    // 去 DSH 原生「自动化任务」管理某条任务或列表。
+    openNativeSchedules: task => bridge.openSchedules?.(task),
+    // 专家的定时任务：任务属于哪位专家看任务会话上的专家选择（会话列表里的投影值）。
     experts: () => directory?.experts() ?? { experts: [], deleted: [] }, subscribeExperts: listener => directory?.subscribeExperts(listener) ?? (() => {}), loadExperts: signal => directory?.loadExperts(signal),
-    // 内置定时任务按自己的说明跑，以前选上过专家也不算（同专家功能宿主侧的 expertState）。
-    taskExpertId: task => task.purpose && task.purpose !== 'custom' ? null : bridge.sessionSnapshot().byId?.[task.sessionId]?.projectionValues?.whalewingExpert?.expertId ?? null,
+    // 内置定时任务按自己的说明跑，以前选上过专家也不算（同专家功能宿主侧的 expertState）；优先用服务端权威投影的 expertId，回退会话列表投影。
+    taskExpertId: (task, snapshot = bridge.sessionSnapshot()) => task.purpose && task.purpose !== 'custom' ? null : task.expertId ?? snapshot?.byId?.[task.sessionId]?.projectionValues?.whalewingExpert?.expertId ?? null,
     subscribeSessions: listener => bridge.subscribeSessions(listener), sessionsSnapshot: () => bridge.sessionSnapshot(),
     openPlugins: bridge.openPlugins, workspaces: bridge.workspaces, subscribeWorkspaces: bridge.subscribeWorkspaces,
   };

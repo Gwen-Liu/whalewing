@@ -11,9 +11,9 @@ Whalewing adds a personal workbench to DSH: hand work to the assistant and its e
 
 - **Expert team (专家团队)**: 10 built-in experts (assistant, product, design, development, testing, operations, data, research, writing, marketing) and 10 templates. You can create your own, or let the assistant create one. Each expert keeps its own memory.
 - **Assistant (小鲸助手)**: the chief of staff. It triages each request, dispatches specialist work to an expert and follows it to completion, and proposes a new expert when none fits.
-- **Knowledge (知识积累)**: your second brain, a local Markdown knowledge base with files and search on the left, tabs for reading and editing, a right panel for outline, backlinks, outgoing links, tags, properties and the local graph, plus a graph of the whole base.
+- **Knowledge (知识积累)**: your second brain, a local Markdown knowledge base with files and search on the left, tabs for reading and editing, a right panel for outline, backlinks, outgoing links, tags, properties and the local graph, plus a graph of the whole base. Daily memory and weekly thinking are enabled by default and managed under Auto-organize.
 - **Skill Center (技能中心)**: manage the skills, MCP servers and plugin packs your experts can use. Install skills from skills.sh, add MCP servers from 22 verified picks, and install plugin packs. 42 skills are bundled.
-- **Scheduled tasks (定时任务)**: a daily memory task turns the day's conversations into a journal and task records, and a weekly review writes the week's notes and open decisions. Both are on by default. You can add your own tasks and assign them to an expert.
+- **Scheduled tasks (via DSH Schedules)**: general schedule editing, pause/resume and deletion live in DSH Schedules (自动化任务); Whalewing keeps built-in, daily news and expert task controls in Knowledge, Daily Reading and Expert Detail.
 
 ## Optional features
 

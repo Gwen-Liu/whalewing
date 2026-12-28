@@ -7,7 +7,7 @@ import { applyManagerTool } from './handoff.js';
 
 /**
  * 小鲸给专家加定时任务（2026-11-08 用户定，见 docs/专家团改版方案.md 第五节第 5 项）。
- * 和定时任务页“新建任务”同一条路：在“鲸翼定时任务”工作区建任务会话、认领自建任务用途，再挂到这位专家名下，
+ * 和专家详情“加定时任务”同一条路：在“鲸翼定时任务”工作区建任务会话、认领自建任务用途，再挂到这位专家名下，
  * 最后交给 DSH 定时服务。每次运行都带上这位专家的岗位说明、技能、记忆和模型。
  */
 export const expertScheduleToolName = 'whalewing_expert_schedule';
@@ -55,7 +55,7 @@ export function scheduleTiming(when, { now = null } = {}) {
 function definition(scope) {
   return defineTool({
     name: expertScheduleToolName,
-    description: '给一位鲸翼专家加一个定时任务，需要员工批准。到点时 DSH 把 prompt 发进这个任务的会话，专家照自己的岗位说明、技能和记忆去做，跑完把进度记进它的记忆，下一次接着往下做。适合要一直跟着的事（比如每天看一次某个项目的新版本）。多久跑一次要员工说过或同意过；员工没说、或问了被跳过，就不要调用这个工具替员工挑一个默认时间。prompt 写清每次要做什么、结果怎么交；时间一律按北京时间（UTC+8）填，不按电脑系统的时区换算。员工能在定时任务页改时间、暂停、删除。',
+    description: '给一位鲸翼专家加一个定时任务，需要员工批准。到点时 DSH 把 prompt 发进这个任务的会话，专家照自己的岗位说明、技能和记忆去做，跑完把进度记进它的记忆，下一次接着往下做。适合要一直跟着的事（比如每天看一次某个项目的新版本）。多久跑一次要员工说过或同意过；员工没说、或问了被跳过，就不要调用这个工具替员工挑一个默认时间。prompt 写清每次要做什么、结果怎么交；时间一律按北京时间（UTC+8）填，不按电脑系统的时区换算。员工能在 DSH「自动化任务」里改时间、暂停、删除。',
     parameters: {
       expertId: { type: 'string', required: true, description: '专家标识，来自 whalewing_experts 的 list。' },
       title: { type: 'string', required: true, description: '任务名，一行，最多 60 字。' },
@@ -73,8 +73,8 @@ function definition(scope) {
         expertId: { type: 'string', required: true }, expertName: { type: 'string', required: true }, title: { type: 'string', required: true },
         sessionId: { type: 'string', required: true }, taskId: { type: 'string', required: true }, scheduledAt: { type: 'string', required: true },
       } },
-      render: (_args, value) => [{ type: 'text', text: `已给「${value.expertName}」加了定时任务「${value.title}」，下一次 ${value.scheduledAt}。员工能在定时任务页改时间、暂停、删除；每次的结果在那个任务的会话里。` }],
-      presentationMeta: (_args, value) => ({ expertId: value.expertId, expertName: value.expertName, title: value.title, sessionId: value.sessionId, scheduledAt: value.scheduledAt }),
+      render: (_args, value) => [{ type: 'text', text: `已给「${value.expertName}」加了定时任务「${value.title}」，下一次 ${value.scheduledAt}。员工能在 DSH「自动化任务」里改时间、暂停、删除；每次的结果在那个任务的会话里。` }],
+      presentationMeta: (_args, value) => ({ expertId: value.expertId, expertName: value.expertName, title: value.title, sessionId: value.sessionId, taskId: value.taskId, scheduledAt: value.scheduledAt }),
     },
     async execute(args, exec) {
       exec.signal.throwIfAborted();
@@ -92,10 +92,10 @@ function definition(scope) {
       const expert = scope.whalewingExperts.get(String(args.expertId ?? '').trim());
       if (expert.id === 'manager') fail(`定时任务请交给负责这件事的专家，不挂在${names.short}自己名下`);
       const automation = scope.get('whalewingAutomation');
-      if (!automation) fail('定时任务功能没有加载，请员工在定时任务页新建');
+      if (!automation) fail('定时任务功能没有加载，请员工稍后在专家详情的「定时任务」里新建');
       await approveEscalation({
         requestedMode: 'danger-full-access', effectiveMode: scope.sandboxPolicy.resolve({ session: agent.session }).mode, subject: '鲸翼定时任务',
-        justification: `给「${expert.name}」加定时任务「${title}」。每次运行都会用员工的模型、产生费用；员工能在定时任务页改时间、暂停、删除。不改变会话权限模式。`,
+        justification: `给「${expert.name}」加定时任务「${title}」。每次运行都会用员工的模型、产生费用；员工能在 DSH「自动化任务」里改时间、暂停、删除。不改变会话权限模式。`,
       }, { approver: scope.get('approval'), agent, callId: exec.callId, toolName: expertScheduleToolName, signal: exec.signal });
       exec.signal.throwIfAborted();
       const sessionId = `whalewing-auto-${randomUUID()}`;

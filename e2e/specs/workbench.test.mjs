@@ -3,18 +3,19 @@ import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { startDsh } from '../support/dsh.mjs';
 import { launchBrowser, withPage, openWhaleWing, openTab, resizeAndSettle, toast, titlebarProblems } from '../support/browser.mjs';
+import manifest from '../../package.json' with { type: 'json' };
 import { bundledSkills } from '../support/skills-fixture.mjs';
 
 let dsh, browser;
 before(async () => { dsh = await startDsh(); browser = await launchBrowser(); });
 after(async () => { await browser?.close(); await dsh?.stop(); });
 
-// 页头只放钉住的常用页签（2026-11-13，默认这五个），模型世界固定在最右；AI 网页、每日阅读在“全部功能”里。
-const pinnedTabs = ['专家团队', '知识积累', '技能中心', '定时任务', '办公工坊'];
-const featureTabs = ['专家团队', 'AI 网页', '知识积累', '技能中心', '定时任务', '办公工坊', '每日阅读'];
-const baseTabs = ['专家团队', '知识积累', '技能中心', '定时任务'];
+// 页头只放钉住的常用页签（2026-12-27 撤独立定时任务页签后默认这四个），模型世界固定在最右；AI 网页、每日阅读在“全部功能”里。
+const pinnedTabs = ['专家团队', '知识积累', '技能中心', '办公工坊'];
+const featureTabs = ['专家团队', 'AI 网页', '知识积累', '技能中心', '办公工坊', '每日阅读'];
+const baseTabs = ['专家团队', '知识积累', '技能中心'];
 const optional = ['AI 网页', '办公工坊', '每日阅读', '模型世界'];
-const launcherGroups = [['做事', ['专家团队', 'AI 网页', '定时任务']], ['积累', ['知识积累', '技能中心']], ['办公', ['办公工坊']], ['资讯', ['每日阅读', '模型世界']]];
+const launcherGroups = [['做事', ['专家团队', 'AI 网页']], ['积累', ['知识积累', '技能中心']], ['办公', ['办公工坊']], ['资讯', ['每日阅读', '模型世界']]];
 
 const header = page => page.locator('.ww-workbench-header');
 /** 钉在页头的常用页签（不含没钉住、临时放着的那一个，也不含最右的模型世界）。 */
@@ -68,12 +69,14 @@ async function restoreAll(page) {
   for (const name of optional) assert.equal(await featureSwitch(page, name).getAttribute('aria-checked'), 'true');
 }
 
-// 需求§界面通用约定·页头；决策 2026-10-27（模型世界单独放最右）、2026-11-13（页头只放钉住的常用页签）
-test('页头：鲸翼标志、“全部功能”、五个常用页签按顺序、默认在专家团队；模型世界单独一组在最右，紧挨“…”；八个功能都打得开', async t => {
+// 需求§界面通用约定·页头；决策 2026-10-27（模型世界单独放最右）、2026-11-13（页头只放钉住的常用页签）、2026-12-27（取消独立定时任务页签，放回 DSH 原生自动化任务）
+test('页头：鲸翼标志、“全部功能”、四个常用页签按顺序、默认在专家团队；模型世界单独一组在最右，紧挨“…”；七个功能都打得开；DSH 左侧原生“自动化任务”可见', async t => {
   await withPage(browser, t, async ({ page, errors }) => {
     await openWhaleWing(page, dsh.url, { assistant: 'float' });
+    assert.equal(await page.getByRole('button', { name: '自动化任务' }).first().isVisible(), true, 'DSH 左侧原生“自动化任务”入口可见，不再被鲸翼隐藏');
     assert.equal((await header(page).locator('h1').innerText()).trim(), '鲸翼');
     assert.deepEqual(await texts(groupTabs(page)), pinnedTabs);
+    assert.equal(await header(page).locator('button[data-tab]', { hasText: '定时任务' }).count(), 0, '页头不再有独立的定时任务页签');
     assert.deepEqual(await texts(endTabs(page)), ['模型世界']);
     assert.equal(await tempTab(page).count(), 0, '一开始没有临时页签');
     assert.equal(await moreTabs(page).isVisible(), false, '放得下时没有“更多”');
@@ -155,7 +158,7 @@ test('Ctrl K 搜功能，上下键选、回车打开；没钉住的功能在页�
     assert.equal(await options.count(), 0);
     assert.ok((await launcher(page).innerText()).includes('没找到“报销”。'));
     await field.fill('每');
-    assert.deepEqual(await options.locator('strong').allInnerTexts(), ['每日阅读', '定时任务'], '名字以“每”开头的排前面');
+    assert.deepEqual(await options.locator('strong').allInnerTexts(), ['每日阅读', '知识积累'], '名字以“每”开头的排前面');
     await page.keyboard.press('ArrowDown');
     assert.equal(await options.nth(1).getAttribute('aria-selected'), 'true');
     await page.keyboard.press('ArrowUp');
@@ -205,7 +208,7 @@ test('钉到页头、按住小点拖到哪放到哪、取下，刷新页面后�
     const grip = name => chip(name).locator('.ww-grip');
     const center = async locator => { const box = await locator.boundingBox(); return { x: box.x + box.width / 2, y: box.y + box.height / 2, box }; };
     assert.equal(await row.getByRole('button', { name: /往前挪|往后挪/ }).count(), 0, '没有一格一格挪的箭头');
-    assert.equal(await row.locator('.ww-grip').count(), 6, '每个小块前面一个小点');
+    assert.equal(await row.locator('.ww-grip').count(), 5, '每个小块前面一个小点');
     // 按住小块本身（不是小点）拖：拖不动。
     const name = await center(chip('AI 网页').locator('span:not([class])'));
     await page.mouse.move(name.x, name.y); await page.mouse.down();
@@ -216,24 +219,24 @@ test('钉到页头、按住小点拖到哪放到哪、取下，刷新页面后�
     await page.mouse.move(from.x, from.y); await page.mouse.down();
     await page.mouse.move(target.box.x + target.box.width * 0.25, target.y, { steps: 16 });
     assert.equal(await chip('AI 网页').getAttribute('data-dragging'), '', '拖着的时候这一块浮起来');
-    assert.deepEqual(await texts(groupTabs(page)), ['专家团队', 'AI 网页', '知识积累', '技能中心', '定时任务', '办公工坊'], '没松手时页头已经跟着换好');
+    assert.deepEqual(await texts(groupTabs(page)), ['专家团队', 'AI 网页', '知识积累', '技能中心', '办公工坊'], '没松手时页头已经跟着换好');
     await page.mouse.up();
-    assert.deepEqual(await pinnedRow(page), ['专家团队', 'AI 网页', '知识积累', '技能中心', '定时任务', '办公工坊']);
+    assert.deepEqual(await pinnedRow(page), ['专家团队', 'AI 网页', '知识积累', '技能中心', '办公工坊']);
     assert.equal(await chip('AI 网页').evaluate(element => element.style.transform + '|' + element.hasAttribute('data-dragging')), '|false', '放下后回到格子里');
     assert.equal(await launcherShown(page), true, '拖完面板还开着');
     // 再往右拖过两个放下。
     const second = await center(grip('AI 网页')), past = await center(chip('技能中心'));
     await page.mouse.move(second.x, second.y); await page.mouse.down();
     await page.mouse.move(past.box.x + past.box.width * 0.8, past.y, { steps: 16 }); await page.mouse.up();
-    assert.deepEqual(await pinnedRow(page), ['专家团队', '知识积累', '技能中心', 'AI 网页', '定时任务', '办公工坊']);
+    assert.deepEqual(await pinnedRow(page), ['专家团队', '知识积累', '技能中心', 'AI 网页', '办公工坊']);
     // 不用鼠标：焦点在小点上按左右方向键，一次挪一位，焦点跟着走。
     await grip('AI 网页').focus();
     await page.keyboard.press('ArrowLeft'); await page.keyboard.press('ArrowLeft');
-    assert.deepEqual(await pinnedRow(page), ['专家团队', 'AI 网页', '知识积累', '技能中心', '定时任务', '办公工坊']);
+    assert.deepEqual(await pinnedRow(page), ['专家团队', 'AI 网页', '知识积累', '技能中心', '办公工坊']);
     assert.equal(await page.evaluate(() => document.activeElement?.getAttribute('aria-label')), '拖动AI 网页调整位置，也可以按左右方向键');
     await row.getByRole('button', { name: '从页头取下办公工坊' }).click();
     await toast(page, '“办公工坊”从页头取下了，还在全部功能里').waitFor();
-    const order = ['专家团队', 'AI 网页', '知识积累', '技能中心', '定时任务'];
+    const order = ['专家团队', 'AI 网页', '知识积累', '技能中心'];
     assert.deepEqual(await texts(groupTabs(page)), order);
     assert.deepEqual(await pinnedRow(page), order);
     assert.equal(await launcherTile(page, '办公工坊').count(), 1, '取下的还在全部功能里');
@@ -292,16 +295,18 @@ test('“…”菜单有“调整常用页签”“管理功能”“刷新”�
 
 // 需求§安装与更新（检查更新只在员工点时联网；从本机目录装的鲸翼不在这里更新）
 test('反例：从开发目录装的鲸翼点“检查更新”，页头和插件详情页都说明请在开发目录里更新，不弹确认框', async t => {
-  await withPage(browser, t, async ({ page, errors }) => {
+  await withPage(browser, t, async ({ page, errors, shot }) => {
     await openWhaleWing(page, dsh.url);
     await moreButton(page).click();
     await page.getByRole('dialog', { name: '更多操作' }).getByRole('button', { name: '检查更新' }).click();
-    await toast(page, '本机目录装的（开发用），请在开发目录里更新').waitFor();
+    const local = `本机目录装的，本机开发版 ${manifest.version} 未查询安装源，请在开发目录里更新`;
+    await toast(page, local, 'info').waitFor();
     assert.equal(await page.locator('.ww-update-dialog').count(), 0);
     await openManage(page);
     const block = page.locator('[data-whalewing-update]');
     await block.getByRole('button', { name: '检查更新' }).click();
-    await block.getByRole('status').filter({ hasText: '本机目录装的' }).waitFor();
+    await block.getByRole('status').filter({ hasText: local }).waitFor();
+    t.diagnostic(`截图：${await shot('开发目录检查更新')}`);
     assert.equal(await block.getByRole('button', { name: /^更新到/ }).count(), 0);
     assert.deepEqual(errors, []);
   });
@@ -430,9 +435,9 @@ test('反例：从“管理功能”关掉没在看的办公工坊，回到鲸�
   });
 });
 
-// 需求§基础功能与可选功能（四项全关时，五项底座仍可用）；需求§小鲸助手第 1 条（进专家团队页时小鲸停靠在右侧，上次停靠着的照旧）
+// 需求§基础功能与可选功能（四项全关时，底座仍可用）；需求§小鲸助手第 1 条
 // 1680 宽：小鲸停靠后专家团队页左栏仍写字、标题看得见。
-test('四个可选功能全关：只剩四个底座页签，都能打开；回到专家团队页小鲸只留气泡', async t => {
+test('四个可选功能全关：只剩三个底座页签，都能打开；回到专家团队页小鲸只留气泡', async t => {
   await withPage(browser, t, { width: 1680, height: 1000 }, async ({ page, errors }) => {
     await openWhaleWing(page, dsh.url);
     try {
@@ -507,13 +512,13 @@ test('反例：办公工坊资源一直下载不完时可以“停止等待”�
 });
 
 // 需求§界面通用约定·页头（放不下时先收起图标、再收紧间距）
-test('窄窗口（1024 宽）：“全部功能”、五个常用页签、模型世界和“…”都在一行里看得见、点得到，页面不横向滚动', async t => {
+test('窄窗口（1024 宽）：“全部功能”、四个常用页签、模型世界和“…”都在一行里看得见、点得到，页面不横向滚动', async t => {
   await withPage(browser, t, { width: 1024, height: 700 }, async ({ page }) => {
     await openWhaleWing(page, dsh.url);
     const buttons = header(page).locator('button.ww-launch, button[data-tab], button[aria-label="更多操作"]');
     const boxes = await buttons.evaluateAll(nodes => nodes.map(node => { const box = node.getBoundingClientRect(); return { text: node.textContent.trim() || node.getAttribute('aria-label'), middle: box.top + box.height / 2, right: box.right, width: box.width, hit: document.elementFromPoint(box.left + box.width / 2, box.top + box.height / 2)?.closest('button') === node }; }));
     assert.equal(boxes.length, pinnedTabs.length + 3);
-    assert.equal(await moreTabs(page).isVisible(), false, '五个常用页签都放得下，没有“更多”');
+    assert.equal(await moreTabs(page).isVisible(), false, '四个常用页签都放得下，没有“更多”');
     const middles = boxes.map(box => box.middle);
     assert.ok(Math.max(...middles) - Math.min(...middles) <= 4, `都在同一行：${JSON.stringify(boxes.map(box => [box.text, Math.round(box.middle)]))}`);
     for (const box of boxes) { assert.ok(box.right <= 1024, `“${box.text}”没出窗口`); assert.ok(box.hit, `“${box.text}”中心点得到`); }
@@ -525,12 +530,13 @@ test('窄窗口（1024 宽）：“全部功能”、五个常用页签、模型
 // DSH 在窄窗口里默认收起左侧栏，所以先用 1280 宽进鲸翼，再把窗口改窄。
 test('窄窗口：钉的页签放不下时收进页签条末尾的“更多”，正在看的留在外面，页面不横向滚动；拉宽后都回来', async t => {
   await withPage(browser, t, { width: 1280, height: 900 }, async ({ page, errors }) => {
+    // 旧版 localStorage 残留的 automation 会被忽略，其余六个功能页签照常排开。
     const ids = ['experts', 'ai-web', 'knowledge', 'skills', 'automation', 'toolbox', 'cards'];
     await page.addInitScript(pins => { try { if (!window.localStorage.getItem('whalewing.header.pins.v1')) window.localStorage.setItem('whalewing.header.pins.v1', JSON.stringify({ pins })); } catch { /* 存储用不了时照默认 */ } }, ids);
     await openWhaleWing(page, dsh.url, { assistant: 'float' });
     await groupTabs(page).filter({ hasText: '每日阅读' }).waitFor({ state: 'attached' });
-    assert.deepEqual(await header(page).locator('nav.ww-tabs:not(.ww-tabs-end) > button').evaluateAll(list => list.map(button => button.textContent.trim())), featureTabs, '七个都钉着');
-    await resizeAndSettle(page, { width: 760, height: 900 });
+    assert.deepEqual(await header(page).locator('nav.ww-tabs:not(.ww-tabs-end) > button').evaluateAll(list => list.map(button => button.textContent.trim())), featureTabs, '六个都钉着，旧 automation 已过滤');
+    await resizeAndSettle(page, { width: 700, height: 900 });
     await moreTabs(page).waitFor();
     const state = async () => {
       const all = await header(page).locator('nav.ww-tabs:not(.ww-tabs-end) > button').evaluateAll(list => list.map(button => ({ name: button.textContent.trim(), shown: button.offsetParent !== null, pressed: button.getAttribute('aria-pressed') === 'true' })));
@@ -574,11 +580,11 @@ test('窄窗口：钉的页签放不下时收进页签条末尾的“更多”�
 });
 
 // COM-23 需求§界面通用约定·两栏之间的分界线能拖（2026-11-17 用户定，共用的 src/split.js）
-test('分界线能拖：专家团队、定时任务、知识积累（目录和右栏）按住线拖宽，刷新后还是这个宽度，换窗口大小按比例跟着变；双击还原；窄了线藏起来', async t => {
+test('分界线能拖：专家团队、知识积累（目录和右栏）按住线拖宽，刷新后还是这个宽度，换窗口大小按比例跟着变；双击还原；窄了线藏起来', async t => {
   await withPage(browser, t, { width: 1536, height: 864 }, async ({ page, errors }) => {
     await openWhaleWing(page, dsh.url);
     // [页签, 整块, 线的读屏名字, 调的是线右边那一栏]
-    const lines = [['专家团队', '.ww-team', '调整专家列表宽度', false], ['定时任务', '.ww-task-split', '调整任务列表宽度', false],
+    const lines = [['专家团队', '.ww-team', '调整专家列表宽度', false],
       ['知识积累', '.ww-knowledge-split', '调整目录宽度', false], ['知识积累', '.ww-knowledge-split', '调整右栏宽度', true]];
     const paneOf = (line, end) => line.locator(end ? 'xpath=following-sibling::*[1]' : 'xpath=preceding-sibling::*[1]');
     const widthOf = async locator => Math.round((await locator.boundingBox()).width);

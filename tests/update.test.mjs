@@ -128,14 +128,14 @@ test('安装包地址或本机目录装的鲸翼：DSH 没有“版本”区块�
 });
 
 
-test('详情页检查更新：已是最新只说一句，不弹窗；不在别的插件页出现', async () => {
-  const { f, calls } = await updateFixture({ result: { status: 'latest', current: '0.2.1-rc.5.4', runtimeVersion: '0.2.1-rc.5' } });
+test('详情页检查更新：只说明本次来源没有可更新兼容版，不弹窗；不在别的插件页出现', async () => {
+  const { f, calls } = await updateFixture({ result: { status: 'latest', current: '0.2.1-rc.5.4', runtimeVersion: '0.2.1-rc.5', registry: 'https://mirror.example/' } });
   assert.equal(f.render('plugins.detail.section', { subject: { kind: 'bundle', pkg: { name: 'other' } }, only: 'whalewing-update' }), null);
   assert.equal(calls.check, 0, '打开详情页不自动联网');
   await button(section(f), '检查更新').props.onClick(); await tick();
   assert.equal(calls.check, 1);
-  assert.ok(text(section(f)).includes('已是最新版本 0.2.1-rc.5.4'));
-  assert.match(toast(f), /已是最新版本 0\.2\.1-rc\.5\.4/);
+  assert.ok(text(section(f)).includes('本次从 https://mirror.example 未发现可更新的兼容版本（当前 0.2.1-rc.5.4，DSH 0.2.1-rc.5）'));
+  assert.match(toast(f), /本次从 https:\/\/mirror\.example 未发现可更新的兼容版本/);
   assert.equal(button(section(f), '更新'), undefined); assert.equal(calls.install.length, 0);
   f.unmount();
 });
@@ -197,3 +197,79 @@ test('鲸翼页头“…”里检查更新，确认框开在工作台里，不�
   assert.ok(button(section(f), '更新到 0.2.1-rc.5.5'));
   f.unmount();
 });
+
+for (const entry of ['workbench', 'plugin-page']) {
+  for (const current of ['0.2.1-rc.5.4', '0.2.1-rc.5.9']) {
+    test(`更新结果不把首源无更新或领先的开发版本说成绝对最新：${entry} ${current}`, async () => {
+      const requests = [];
+      const result = await checkUpdate({ current, source: `dsh-whalewing@${current}`,
+        registries: { registry: 'https://mirror.example/', fallbackRegistries: ['https://official.example/'] }, compatible: compatibleWith('0.2.1-rc.5'),
+        fetch: async url => {
+          requests.push(url);
+          return new Response(JSON.stringify(doc([[url.startsWith('https://mirror.example/') ? '0.2.1-rc.5.4' : '0.2.1-rc.5.10', '0.2.1-rc.5']])));
+        } });
+      assert.equal(result.status, 'latest');
+      assert.deepEqual(requests, ['https://mirror.example/dsh-whalewing'], '首个源正常回复就停止，不为改文案增加查询');
+      assert.deepEqual(result.asked, ['https://mirror.example/']);
+      const { f, calls } = await updateFixture({ result: { ...result, runtimeVersion: '0.2.1-rc.5' } });
+      try {
+        const view = () => entry === 'workbench' ? f.render() : section(f);
+        assert.equal(calls.check, 0);
+        await button(view(), '检查更新').props.onClick(); await tick();
+        const expected = `本次从 https://mirror.example 未发现可更新的兼容版本（当前 ${current}，DSH 0.2.1-rc.5）`;
+        assert.ok(toast(f).includes(expected));
+        assert.ok(text(section(f)).includes(expected), '详情页常驻结果与页头提示一致');
+        assert.doesNotMatch(toast(f), /已是最新|绝对最新/);
+        assert.equal(button(view(), '更新'), undefined);
+        assert.equal(calls.check, 1); assert.equal(calls.install.length, 0);
+      } finally { f.unmount(); }
+    });
+  }
+  test(`更新结果区分兼容版和本机开发版：${entry}`, async () => {
+    for (const result of [available, { ...available, status: 'needs-dsh', version: '0.2.1-rc.6.1', requires: '0.2.1-rc.6' }, { status: 'local', current: '0.2.1-rc.5.9', runtimeVersion: '0.2.1-rc.5' }]) {
+      const { f, calls } = await updateFixture({ result });
+      try {
+        const view = () => entry === 'workbench' ? f.render() : section(f);
+        await button(view(), '检查更新').props.onClick(); await tick();
+        const words = text(section(f)).join(' ');
+        if (result.status === 'available') {
+          assert.match(words, /本次从 https:\/\/registry\.npmmirror\.com 找到兼容版本 0\.2\.1-rc\.5\.5/);
+          assert.match(text(view()).join(' '), /本次查询来源：https:\/\/registry\.npmmirror\.com。/);
+          assert.ok(button(view(), '更新'));
+        } else if (result.status === 'needs-dsh') {
+          assert.match(words, /本次从 https:\/\/registry\.npmmirror\.com 找到的新版本/);
+          assert.match(toast(f), /请先升级 DSH/);
+          assert.equal(button(view(), '更新'), undefined);
+        } else {
+          assert.match(words, /本机开发版 0\.2\.1-rc\.5\.9/);
+          assert.match(toast(f), /未查询安装源，请在开发目录里更新/);
+          assert.equal(button(view(), '更新'), undefined);
+        }
+        assert.equal(calls.check, 1); assert.equal(calls.install.length, 0);
+      } finally { f.unmount(); }
+    }
+  });
+}
+
+for (const entry of ['workbench', 'plugin-page']) {
+  test(`更新来源只显示规范化 origin，不泄漏合成路径、参数、片段或凭据：${entry}`, async () => {
+    for (const status of ['latest', 'available', 'needs-dsh']) {
+      for (const registry of ['HTTPS://SYNTHETIC_USER:SYNTHETIC_PASSWORD@Registry.Example:8443/private-path/?private-query=value#private-fragment', 'not-a-url', 'file:///private-path/', undefined]) {
+        const result = { ...available, status, registry };
+        const { f, calls } = await updateFixture({ result });
+        try {
+          const view = () => entry === 'workbench' ? f.render() : section(f);
+          await button(view(), '检查更新').props.onClick(); await tick();
+          const expected = registry?.startsWith('HTTPS:') ? 'https://registry.example:8443' : '配置的安装源';
+          const words = text(section(f)).join(' ');
+          assert.ok(words.includes(`本次从 ${expected} `), '详情页只显示 origin 或说明性文字');
+          const shown = status === 'available' ? text(view()).join(' ') : toast(f);
+          assert.ok(shown.includes(status === 'available' ? `本次查询来源：${expected}。` : `本次从 ${expected} `), '页头提示和两个入口的确认框使用同一来源展示');
+          assert.doesNotMatch(words + shown, /SYNTHETIC_USER|SYNTHETIC_PASSWORD|private-path|private-query|private-fragment|not-a-url|file:\/\//);
+          assert.equal(result.registry, registry, '显示用的转换不改检查结果和安装所用来源');
+          assert.equal(calls.check, 1); assert.equal(calls.install.length, 0);
+        } finally { f.unmount(); }
+      }
+    }
+  });
+}

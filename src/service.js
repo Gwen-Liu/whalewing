@@ -86,7 +86,7 @@ export class WhalewingCore {
     if (!input || typeof input !== 'object' || Array.isArray(input) || typeof input.action !== 'string') fail('INPUT', '提供带 action 的 JSON 对象');
     if (input.domain !== undefined && input.domain !== 'skill') fail('DOMAIN', '未知动作域');
     // 旧入口仅返回恢复导航；不得在统一自动任务 owner 外创建、取消或投递。
-    if (!input.domain && retiredSchedules.has(input.action)) fail('SCHEDULE_RETIRED', '旧知识定时入口已停用；请打开鲸翼「定时任务」面板管理原计划与新任务');
+    if (!input.domain && retiredSchedules.has(input.action)) fail('SCHEDULE_RETIRED', '旧知识定时入口已停用；请到鲸翼「知识积累」的“自动整理”或 DSH「自动化任务」管理原计划与新任务');
     if (caller.kind !== 'human' && humanOnly.has(input.action) && input.domain !== 'skill') fail('USER_ONLY', '此动作由员工在鲸翼面板明确操作');
     const signal = AbortSignal.any([this.closing.signal, ...(caller.signal ? [caller.signal] : []), AbortSignal.timeout(this.vault.limits.operationMs)]);
     abort(signal);
@@ -275,8 +275,9 @@ export class WhalewingCore {
     return { owner, self: id, record: progress.record };
   }
 
-  /** 能读的日子：登记那天到昨天（北京时间）；今天还没过完。 */
+  /** 能读的日子：登记那天（且晚于已标完的日期）到昨天（北京时间）；标完的和今天还没过完的都不读。 */
   taskDayInRange(record, date) {
+    if (record.doneThrough && date <= record.doneThrough) fail('TASK_DAY', `${date} 已经标记处理完成，不再读取`);
     if (date < beijingDate(record.since)) fail('TASK_DAY', `这个任务 ${beijingDate(record.since)} 才登记，更早的会话不读`);
     if (date >= beijingDate(Date.now())) fail('TASK_DAY', '今天还没过完，明天再读今天的会话');
     return date;

@@ -10,10 +10,10 @@ import { worldPagesCss } from './model-world-style.js';
 
 /** 角色只表达厂商身份；评测、日期与价格始终消费模型数据服务的已接纳事实。 */
 export const worldViewCopy = Object.freeze({
-  title: '模型世界', summaryLoading: '正在读取模型数据…', summaryEmpty: '还没有模型数据', summary: '{vendors} 家厂商 · {models} 个模型', summaryDate: '{date} 更新', gallery: '角色图鉴', timeline: '发布时间线', ranking: '实力榜',
+  title: '模型世界', summaryLoading: '正在读取模型数据…', summaryEmpty: '还没有评测和价格数据', summary: '{vendors} 家厂商 · {models} 个模型', summaryDate: '{date} 更新', gallery: '角色图鉴', timeline: '发布时间线', ranking: '实力榜',
   refresh: '更新数据', refreshOk: '模型数据已更新', refreshFail: '更新未完成', search: '搜索模型或厂商', searchGo: '查找', all: '全部厂商', capability: '全部能力',
   reasoning: '推理', toolCall: '工具调用', structuredOutput: '结构化输出', promptCaching: '提示词缓存', back: '返回角色图鉴', empty: '没有符合条件的模型',
-  noSnapshot: '还没有模型数据，点击“更新数据”获取', retry: '重试', retryRefresh: '重试更新', readback: '重新读取', refreshReadback: '数据已更新，列表读取失败', storageUnknown: '本地数据写入结果未确认，请重启 DSH 后重新读取', stopped: '已停止等待，更新可能已完成，可重新读取核对', cancel: '取消', close: '关闭', detail: '详情', duel: '对决',
+  noSnapshot: '还没有评测和价格数据，点击“更新数据”获取', retry: '重试', retryRefresh: '重试更新', readback: '重新读取', refreshReadback: '数据已更新，列表读取失败', storageUnknown: '本地数据写入结果未确认，请重启 DSH 后重新读取', stopped: '已停止等待，更新可能已完成，可重新读取核对', cancel: '取消', close: '关闭', detail: '详情', duel: '对决',
   pick: '加入对决', picked: '已选', selectTwo: '两位模型已就位', clear: '清空', start: '开始对决', replay: '再来一次', cancelBattle: '停止', cancelled: '已停止',
   battling: '交锋中', tie: '平局', unknown: '—', noScore: '—', round: '回合', damage: '伤害', hp: '体力', ko: '倒下',
   incomparable: '双方缺少可比的评测成绩，无法判定胜负', reduced: '已按系统设置减少动画', missingStat: '缺少成绩，未能出手',

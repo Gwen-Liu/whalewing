@@ -4,8 +4,10 @@ import { createTipsView } from './tips.js';
 import { registerFeature } from '../../src/shell/feature.js';
 import { createMarkdown } from '../../src/shell/markdown.js';
 import { useFeature } from '../../src/shell/feature.js';
-import { createHomeBoard, newsKey } from './home.js';
+import { createHomeBoard, newsKey, newsIssueDate } from './home.js';
 import { flowOf, locateAll, selectionIn, paint, unpaint, hitAt, canPaint } from './highlights.js';
+import { describeSchedule } from '../automation/schedule-rule.js';
+import { createTaskWidgets, formatShortBeijing, openTaskSession } from '../automation/task-widgets.js';
 
 const monoColors = ['#2563eb', '#0d9488', '#d97706', '#db2777', '#7c3aed', '#0284c7', '#65a30d', '#e11d48'];
 const monoColor = name => monoColors[[...(name || '')].reduce((sum, char) => (sum * 31 + char.codePointAt(0)) >>> 0, 7) % monoColors.length];
@@ -312,6 +314,7 @@ export function createView(kit) {
   }
 
   const HomeBoard = createHomeBoard(kit, { BookCover });
+  const { statusDot, runLine, TaskFailureNotice, TaskHistoryModal, TaskPendingNotice } = createTaskWidgets({ React, Modal });
 
   return function CardsView({ active, workbench }) {
     const { api, t, notify, busy, run, operation, setError: reportError, button, field, row, help, bind, dirty, openAssistant } = useFeature(React, workbench, 'cards');
@@ -320,6 +323,10 @@ export function createView(kit) {
     const [newsSettings, setNewsSettings] = useState(false);
     const [newsData, setNewsData] = useState(null);
     const [newsHome, setNewsHome] = useState(null), [newsTask, setNewsTask] = useState(null);
+    const [newsTaskError, setNewsTaskError] = useState('');
+    const newsTaskSeq = useRef(0);
+    const [newsTaskHistory, setNewsTaskHistory] = useState(null);
+    const [newsTaskRecovery, setNewsTaskRecovery] = useState(null);
     const [newsItem, setNewsItem] = useState(null);
     const [newsExpanded, setNewsExpanded] = useState({});
     const [newsRun, setNewsRun] = useState(null);
@@ -381,11 +388,40 @@ export function createView(kit) {
       const current = newsData?.fields.find(field => field.id === input.id);
       return current?.enabled && (input.action === 'remove' || !input.field.enabled) && !newsData.fields.some(field => field.id !== input.id && field.enabled) && newsData.schedules.some(task => task.status === 'active');
     };
+    const fetchNewsTask = async signal => {
+      const seq = ++newsTaskSeq.current;
+      try {
+        const value = await api.newsTask(signal);
+        if (newsTaskSeq.current !== seq || signal?.aborted) return value;
+        setNewsTask(value);
+        setNewsTaskError('');
+        return value;
+      } catch (reason) {
+        if (signal?.aborted) throw reason;
+        if (newsTaskSeq.current === seq) {
+          setNewsTask(null);
+          setNewsTaskError(reason?.message || t('requestFailed'));
+        }
+        return null;
+      }
+    };
+    const refreshSettingsPair = async signal => {
+      const taskPromise = fetchNewsTask(signal);
+      try {
+        const value = await api.newsRequest({ action: 'list' }, signal);
+        await taskPromise;
+        return value;
+      } catch (error) {
+        // 即使 news.list 与目录同时失败，也等 fetchNewsTask 清空旧状态并记下错误，绝不把旧的“已启用”继续冒充当前状态。
+        await taskPromise.catch(() => {});
+        throw error;
+      }
+    };
     const persistNews = input => run(async () => {
       const signal = operation.current?.controller.signal;
       try {
         const saved = await api.newsRequest(input, signal);
-        const current = await api.newsRequest({ action: 'list' }, signal);
+        const current = await refreshSettingsPair(signal);
         const field = current.fields.find(item => item.id === input.id);
         if (input.action === 'remove' ? !saved.field.deleted || Boolean(field) : !field || JSON.stringify(field) !== JSON.stringify(saved.field)) throw new Error(t('newsReadback'));
         return () => { setNewsData(current); setNewsEditor(null); setConfirm(null); notify(t(input.action === 'remove' ? 'newsRemoved' : 'newsSaved')); };
@@ -393,7 +429,7 @@ export function createView(kit) {
         if (reason.code === 'NEWS_CANCEL_CONFIRM') return () => setConfirm({ kind: 'newsChange', input, last: true });
         // 计划可能已经取消但配置尚未保存；按 owner 回读事实，不补建计划或丢弃草稿。
         let current;
-        try { current = await api.newsRequest({ action: 'list' }, signal); } catch { /* 原错误与上次画面保留，等待员工明确回读。 */ }
+        try { current = await refreshSettingsPair(signal); } catch { /* 原错误与上次画面保留，等待员工明确回读。 */ }
         return () => { if (current) setNewsData(current); setError(`${t('newsWriteUnknown')}：${reason.message}`); };
       }
     });
@@ -417,8 +453,54 @@ export function createView(kit) {
       return () => setNewsHistory({ field, reports: before ? [...newsHistory.reports, ...value.reports] : value.reports, nextBefore: value.nextBefore });
     });
     const openNewsSettings = () => run(async () => {
-      const value = await api.newsRequest({ action: 'list' }, operation.current?.controller.signal);
+      const value = await refreshSettingsPair(operation.current?.controller.signal);
       return () => { setNewsData(value); setNewsSettings(true); };
+    });
+    const showNewsTaskHistory = (task, before) => run(async () => {
+      const value = await api.newsRuns(task, { before }, operation.current?.controller.signal);
+      return () => setNewsTaskHistory(prev => ({ task, ...value, runs: before && prev ? [...prev.runs, ...value.runs] : value.runs }));
+    });
+    const refreshAfterNewsError = async signal => {
+      if (signal?.aborted) return;
+      const list = await refreshSettingsPair(signal).catch(() => null);
+      if (list && !signal?.aborted) setNewsData(list);
+    };
+    const enableNewsSchedule = resume => run(async () => {
+      const signal = operation.current?.controller.signal;
+      try {
+        if (!resume) {
+          const init = await api.initializeNews(signal);
+          if (init?.issues?.length > 0) {
+            const list = await refreshSettingsPair(signal);
+            return () => { setNewsData(list); notify(t('newsScheduleIssuesHelp'), { kind: 'info' }); };
+          }
+          const existing = init?.tasks?.find(item => item.purpose === 'news');
+          if (existing?.status === 'inactive') {
+            const list = await refreshSettingsPair(signal);
+            return () => { setNewsData(list); notify(t('newsTaskEndedHelp'), { kind: 'info' }); };
+          }
+          if (!existing) await api.createNewsSchedule(false, signal);
+        } else {
+          await api.createNewsSchedule(true, signal);
+        }
+      } catch (error) {
+        // 初始化、恢复或创建被拦截/失败时，立即刷新阅读设置中的计划状态（保留原始错误与待恢复记录），避免页面停在过期状态。
+        await refreshAfterNewsError(signal);
+        throw error;
+      }
+      const list = await refreshSettingsPair(signal);
+      return () => { setNewsData(list); setNewsTaskRecovery(null); notify(t('taskSaved')); };
+    });
+    const recoverNewsSchedule = () => run(async () => {
+      const signal = operation.current?.controller.signal;
+      try {
+        const recovered = await api.recoverAutomation(signal);
+        await fetchNewsTask(signal);
+        return () => { setNewsTaskRecovery(recovered); };
+      } catch (error) {
+        await refreshAfterNewsError(signal);
+        throw error;
+      }
     });
     const closeNewsSettings = () => run(async () => {
       const value = await api.newsRequest({ action: 'home' }, operation.current?.controller.signal);
@@ -439,16 +521,38 @@ export function createView(kit) {
       else showNotice(value.learning.notice, false);
     };
     // 划线和阅读设置读不出来时首页照常能看，页头写明没读出来；存一条、回顾这几样先不能用。
-    // 资讯任务上次跑得怎么样：首页据此说“今天这期没生成出来”或“正在整理”；读不出来就当不知道。
-    const loadNewsTask = () => api.newsTask().then(setNewsTask, () => setNewsTask(null));
-    // 现在生成一期：发给资讯任务的会话，跑完首页刷新（DSH 里跑一期要几分钟，先显示“正在整理”）。
+    // 资讯任务上次跑得怎么样：首页据此说“今天这期没生成出来”或“正在整理”；带序列号防迟到旧响应覆盖新状态。
+    const loadNewsTask = () => { void fetchNewsTask().catch(() => {}); };
+    // 现在生成一期：发给资讯任务的会话；成功提示优先取本次真实送达时间与刷新后的真实任务状态，无可靠信息时不猜测期次或启停状态。
     const generateNews = () => run(async () => {
-      const current = newsTask?.task ?? (await api.newsTask())?.task;
+      const signal = operation.current?.controller.signal;
+      const current = newsTask?.task ?? (await api.newsTask(signal))?.task;
       if (!current) throw new Error(t('homeNewsNoTask'));
-      await api.runNewsNow(current, operation.current?.controller.signal);
-      const value = await api.newsTask();
-      return () => setNewsTask(value);
-    }, 'homeNewsGenerating');
+      if (current.status === 'inactive') throw new Error(t('newsTaskEndedHelp'));
+      const receipt = await api.runNewsNow(current, signal);
+      const refreshed = await fetchNewsTask(signal);
+      const latestTask = refreshed?.task?.id === current.id ? refreshed.task : null;
+      const deliveredAt = receipt?.deliveredAt
+        || (receipt?.messageId && latestTask?.lastDelivery?.messageId === receipt.messageId ? latestTask.lastDelivery.deliveredAt : '')
+        || '';
+      const issue = deliveredAt ? newsIssueDate(deliveredAt) : '';
+      const deliveredDay = deliveredAt ? dayOf(deliveredAt) : '';
+      const issueLabel = issue ? shortDate(issue) : '';
+      const early = Boolean(issue && deliveredDay && issue !== deliveredDay);
+      const status = latestTask?.status;
+      if (!issueLabel) {
+        const key = status === 'paused' ? 'homeNewsGeneratingUnknownPaused'
+          : status === 'active' ? 'homeNewsGeneratingUnknown'
+            : 'homeNewsGeneratingUnknownGeneric';
+        return () => notify(t(key));
+      }
+      const key = status === 'paused'
+        ? (early ? 'homeNewsGeneratingEarlyPaused' : 'homeNewsGeneratingPaused')
+        : status === 'active'
+          ? (early ? 'homeNewsGeneratingEarly' : 'homeNewsGenerating')
+          : (early ? 'homeNewsGeneratingEarlyGeneric' : 'homeNewsGeneratingGeneric');
+      return () => notify(t(key, { issue: issueLabel }));
+    });
     const loadReading = () => api.readingRequest({ action: 'home' }).then(value => { setReadingHome(value.home); return value.home; }, () => { setReadingHome(null); return null; });
     const loadMarks = book => { marksBook.current = book; return api.readingRequest({ action: 'highlights', book }).then(value => { if (marksBook.current === book) setMarks({ book, list: value.highlights }); }, () => { if (marksBook.current === book) setMarks({ book, list: [] }); }); };
     const toKnowledge = { label: t('homeToKnowledge'), run: () => api.showKnowledge() };
@@ -457,11 +561,15 @@ export function createView(kit) {
       try { const value = await api.readingRequest({ action: 'highlight', book: reading.book.id, bookTitle: reading.book.title, ...input }); setMarks(current => ({ ...current, list: [...current.list, value.highlight] })); notify(t('markDone')); return value.highlight; }
       catch (reason) { failed(reason); return null; }
     };
+    const noteName = source => source.path.split('/').pop().replace(/\.md$/, '');
     const saveMarkNote = async (id, note) => {
       try {
         const value = await api.readingRequest({ action: 'note', id, note });
         setMarks(current => ({ ...current, list: current.list.map(item => item.id === id ? value.highlight : item) }));
-        if (value.note) notify(t(value.note.created ? 'markNotedNew' : 'markNoted', { name: value.note.path.split('/').pop().replace(/\.md$/, '') }), { action: toKnowledge });
+        if (value.note) {
+          const key = value.note.legacy ? (value.note.created ? 'markNotedSeparate' : 'markNotedLegacy') : (value.note.created ? 'markNotedNew' : 'markNoted');
+          notify(t(key, { name: noteName(value.note) }), { action: toKnowledge });
+        }
       } catch (reason) { failed(reason); if (reading) loadMarks(reading.book.id); }
     };
     const removeMark = async id => {
@@ -471,7 +579,15 @@ export function createView(kit) {
         notify(t('markRemoved'), { duration: 8000, action: { label: t('libraryUndo'), run: () => api.readingRequest({ action: 'restore', highlight: removed }).then(() => loadMarks(removed.book), failed) } });
       } catch (reason) { failed(reason); }
     };
-    const bookNoteWhere = () => notify(t('markPanelNoteWhere', { name: `书籍 - ${reading.book.title}` }), { kind: 'info', action: toKnowledge });
+    const bookNoteWhere = async () => {
+      const mine = stamp.current, { id, title } = reading.book;
+      try {
+        const { source } = await api.readingRequest({ action: 'source', book: id, bookTitle: title });
+        if (mine !== stamp.current || marksBook.current !== id) return;
+        if (!source) return notify(t('markPanelNoteMissing'), { kind: 'info' });
+        notify(t(source.legacy ? 'markPanelNoteLegacy' : 'markPanelNoteWhere', { name: noteName(source) }), { kind: 'info', action: toKnowledge });
+      } catch (reason) { if (mine === stamp.current && marksBook.current === id) failed(reason); }
+    };
     // 存一条：小弹窗里写一句为什么存，可以不写。
     const saveCapture = () => run(async () => {
       const signal = operation.current?.controller.signal, { why, ...item } = captureDraft;
@@ -501,7 +617,7 @@ export function createView(kit) {
     const backFromTips = () => { leave(); setPage('home'); };
     // “编辑来源”和停用的技巧卡都进卡片设置，并直接打开 AI 使用技巧的编辑抽屉；领域已删除时只进设置。
     const editTipSources = () => run(async () => {
-      const value = await api.newsRequest({ action: 'list' }, operation.current?.controller.signal);
+      const value = await refreshSettingsPair(operation.current?.controller.signal);
       const tips = value.fields.find(item => item.id === 'ai-tips');
       return () => { leave(); setNewsData(value); setNewsSettings(true); setPage('home'); if (tips) editNews(tips); };
     });
@@ -697,9 +813,14 @@ export function createView(kit) {
     const refreshTab = options => {
       if (page === 'tips') { if (!options?.entering) setTipsKey(value => value + 1); return; }
       return run(async () => {
+        const signal = operation.current?.controller.signal;
         if (page === 'library') { const value = await libraryCall({ action: 'list' }); return () => { setLibrary(value.library); showNotice(value.notice, true); }; }
-        const value = await api.newsRequest({ action: newsSettings ? 'list' : 'home' }, operation.current?.controller.signal);
-        return () => newsSettings ? setNewsData(value) : applyHome(value);
+        if (newsSettings) {
+          const value = await refreshSettingsPair(signal);
+          return () => { setNewsData(value); };
+        }
+        const value = await api.newsRequest({ action: 'home' }, signal);
+        return () => applyHome(value);
       });
     };
     // 首页数据每换一次（刷新、关掉阅读器、改了常看），划线和设置跟着重读一次。
@@ -905,7 +1026,11 @@ export function createView(kit) {
                 h('button', { type: 'button', className: 'ww-read-btn ww-ghost', disabled: busy, onClick: () => appendFocus(report.fieldId, t('homeMoreLine', { category: t(`newsCat_${item.category}`) })) }, t('homeMore')),
                 h('button', { type: 'button', className: 'ww-read-btn ww-ghost', disabled: busy, onClick: () => appendFocus(report.fieldId, t('homeLessLine', { category: t(`newsCat_${item.category}`) })) }, t('homeLess')))))));
       const newsRunView = report => h(Modal, { title: `${report.fieldName} · ${t('newsDiagnostics')}`, onClose: () => setNewsRun(null) },
-        h('div', { className: 'ww-brief-detail' }, h('p', null, t('newsWindow'), ' · ', beijing(report.start), ' — ', beijing(report.cutoff)), h('p', null, report.coverage),
+        h('div', { className: 'ww-brief-detail' },
+          h('p', null, t('newsIssueMeta', { issue: shortDate(report.cutoff.slice(0, 10)), cutoff: beijing(report.cutoff).slice(0, 16) })),
+          report.completedAt && h('p', null, t('newsExecutedMeta', { time: beijing(report.completedAt).slice(0, 16) })),
+          h('p', null, t('newsWindow'), ' · ', beijing(report.start), ' — ', beijing(report.cutoff)),
+          h('p', null, report.coverage),
           ...report.sourceStatus.filter(source => source.status === 'failed').map(source => h('p', { key: source.url, className: 'ww-error' }, source.name, ' · ', source.message)),
           button('newsOpenSession', () => run(async () => api.openAutomation(report.sessionId)))));
       // 选择常看书籍（S4c）：最多勾两本；查找和分组只过滤显示，已勾的书被过滤掉也保持勾选；顺序与书架默认一致（最近加入在前）。
@@ -953,12 +1078,25 @@ export function createView(kit) {
           h('footer', { className: 'ww-dialog-actions' }, button('cancel', () => setReplace(null)),
             h('button', { type: 'button', className: 'ww-primary', disabled: busy || !chosen, onClick: () => replacePin() }, busy && h('span', { className: 'ww-spinner', 'aria-hidden': true }), chosen ? t('libraryPinReplace', { title: chosen.title }) : t('libraryPinChoose'))));
       };
+      // 每日资讯运行摘要始终以实际执行时间（与 08:00 分期计算同一真源）为主，计划时间不同时另行说明。
+      const newsRunLine = (tr, item) => {
+        const executedAt = item.deliveredAt || item.scheduledAt;
+        const executedText = formatShortBeijing(executedAt);
+        const scheduledText = formatShortBeijing(item.scheduledAt);
+        const issue = executedAt ? newsIssueDate(executedAt) : '';
+        return [
+          executedText,
+          tr('runStatus_' + item.status),
+          issue && tr('newsRunIssueTag', { issue: shortDate(issue) }),
+          scheduledText && scheduledText !== executedText && tr('newsRunScheduledAt', { time: scheduledText }),
+        ].filter(Boolean).join(' · ');
+      };
       // AI 使用技巧领域的历史日报就是技巧历史页。
       const fieldReports = field => field.id === 'ai-tips' ? openTips(null) : readNewsHistory(field);
       const viewing = page === 'tips' ? 'tips' : page === 'library' && library ? 'library' : newsSettings ? 'settings' : 'home';
       body = h('section', { ref: root, className: `ww-news ww-cards${serifOff ? ' ww-serif-off' : ''}` },
         viewing === 'home' && (newsHome
-          ? h(HomeBoard, { t, busy, button, home: newsHome, reading: readingHome, newsRun: newsTask?.lastRun ?? null, newsReady: Boolean(newsTask), loadImage, opening, assistant: workbench.internal?.assistantName?.().short ?? '小鲸',
+          ? h(HomeBoard, { t, busy, button, home: newsHome, reading: readingHome, newsTask, newsTaskError, newsRun: newsTask?.lastRun ?? null, newsReady: Boolean(newsTask?.task && newsTask.task.status !== 'inactive'), loadImage, opening, assistant: workbench.internal?.assistantName?.().short ?? '小鲸',
             format: { date: learningDate, short: shortDate, when, day: dayOf, minutes, accent: monoColor, time: value => new Intl.DateTimeFormat('zh-CN', { timeZone: 'Asia/Shanghai', hour: '2-digit', minute: '2-digit', hour12: false }).format(new Date(value)) },
             actions: {
               info: text => notify(text, { kind: 'info' }), fail: failed, reload: () => refreshTab(),
@@ -967,7 +1105,8 @@ export function createView(kit) {
               showSaved: capture => notify(t('homeSavedAt', { name: capture.name }), { kind: 'info', action: toKnowledge }),
               openMe: report => setMeDraft({ report, text: '' }),
               runDetails: report => setNewsRun(report), history: field => readNewsHistory(field),
-              generateNews, openNewsSession: () => newsTask && run(async () => { await api.openAutomation(newsTask.task.sessionId, newsTask.task); }),
+              generateNews, openNewsSession: () => newsTask?.task && run(async () => { await api.openAutomation(newsTask.task.sessionId, newsTask.task); }),
+              openNativeSchedules: () => api.openNativeSchedules?.(newsTask?.task ?? { title: t('newsDaily') }),
               loadReports: fieldId => api.newsRequest({ action: 'reports', fieldId }).then(value => value.reports),
               tryTip: tip => openAssistant(t('homeTryPrompt', { title: tip.title, brief: tip.brief })), openTips, editTipSources, usageGo,
               openLibrary, openPins, setPinned, removeBook: book => setConfirm({ kind: 'bookRemove', book: { ...book, daily: true } }),
@@ -988,7 +1127,52 @@ export function createView(kit) {
               h('span', null, t(`reading${key[0].toUpperCase()}${key.slice(1)}`), h('small', null, t(`reading${key[0].toUpperCase()}${key.slice(1)}Help`))))),
             h('div', { className: 'ww-reading-review' }, h('span', null, t('readingReview'), h('small', null, t('readingReviewHelp'))),
               h('div', { className: 'ww-read-chips', role: 'group', 'aria-label': t('readingReview') }, ...readingLimits.review.map(count => h('button', { type: 'button', key: count, className: 'ww-chip', 'aria-pressed': readingHome.settings.review === count, disabled: busy, onClick: () => readingHome.settings.review !== count && saveReading({ ...readingHome.settings, review: count }) }, t(`readingReview_${count}`)))))),
-          h('div', { className: 'ww-news-toolbar' }, button('newsConfigureSchedule', () => { return workbench.openTab('automation'); }), button('newsSources', () => setNewsAbout(true))),
+          (() => {
+            const scheduleAvailable = newsTask ? newsTask.available : newsData.dependencies?.scheduleAvailable !== false;
+            const task = newsTaskError ? null : (newsTask?.task ?? null);
+            const lastRun = task ? (newsTask?.lastRun ?? null) : null;
+            const scheduleIssues = [...(newsTask?.issues ?? []), ...(newsData.dependencies?.issues ?? [])];
+            const dedupIssues = [...new Map(scheduleIssues.map(item => [`${item.sessionId}:${item.message}`, item])).values()];
+            const hasIssues = dedupIssues.length > 0;
+            const pending = api.pendingAutomation?.();
+            const ownPending = pending?.purpose === 'news' ? pending : null;
+            const locked = Boolean(api.automationCacheIssue?.());
+            const statusText = newsTaskError
+              ? t('unavailable')
+              : !scheduleAvailable
+                ? t('taskUnavailableShort')
+                : task
+                  ? [t(task.status === 'active' ? 'taskActive' : task.status === 'paused' ? 'taskPaused' : 'taskInactive'), task.kind && describeSchedule(task), task.status === 'active' && task.scheduledAt ? `${t('taskTime')} ${formatShortBeijing(task.scheduledAt)}` : ''].filter(Boolean).join(' · ')
+                  : hasIssues
+                    ? t('newsScheduleIssuesStatus')
+                    : t('taskDisabled');
+            return h('section', { className: 'ww-section ww-news-schedule', 'aria-label': t('newsDaily') },
+              h('div', { className: 'ww-kn-task-head' },
+                h('div', null, h('h3', null, task?.title || t('newsDaily')), h('small', { className: 'ww-muted' }, statusText)),
+                h('div', { className: 'ww-row' },
+                  button('openNativeSchedule', () => api.openNativeSchedules?.(task ?? { title: t('newsDaily') })),
+                  button('newsSources', () => setNewsAbout(true)))),
+              h('p', { className: 'ww-muted' }, t('newsScheduleNote')),
+              newsTaskError && h('div', { className: 'ww-schedule-off', role: 'alert' },
+                h('div', null, h('strong', null, newsTaskError)),
+                button('retry', () => refreshTab(), false, { className: 'ww-primary' })),
+              !newsTaskError && !scheduleAvailable && h('div', { className: 'ww-schedule-off', role: 'status' },
+                h('div', null, h('strong', null, t('taskUnavailableShort')), h('p', { className: 'ww-muted' }, t('scheduleUnavailable'))),
+                button('retry', () => refreshTab(), false, { className: 'ww-primary' })),
+              !newsTaskError && !task && hasIssues && h('p', { className: 'ww-notice', role: 'status' }, t('newsScheduleIssuesHelp')),
+              task && task.status === 'inactive' && h('p', { className: 'ww-notice', role: 'status' }, t('newsTaskEndedHelp')),
+              task && h('p', { className: 'ww-kn-task-run' }, statusDot(lastRun), h('span', null, `${t('taskLastRun')}：`, lastRun ? newsRunLine(t, lastRun) : t('taskNeverRun'))),
+              task && h(TaskFailureNotice, { lastRun, t, busy, onRunNow: task.status !== 'inactive' ? generateNews : null, onOpenSession: () => run(async () => openTaskSession(api, task, t, notify)) }),
+              dedupIssues.length > 0 && h('details', { className: 'ww-notice' },
+                h('summary', null, t('newsDiagnostics')),
+                ...dedupIssues.map((item, idx) => h('p', { key: idx, className: 'ww-error' }, item.message))),
+              h(TaskPendingNotice, { pending: ownPending, recovery: newsTaskRecovery, t, busy, locked, onRecover: recoverNewsSchedule, onOpenSession: () => run(async () => api.openAutomation(ownPending.sessionId)), onResume: !task && !hasIssues ? () => enableNewsSchedule(true) : null }),
+              !newsTaskError && scheduleAvailable && h('div', { className: 'ww-row' },
+                task && task.status !== 'inactive' && button('homeNewsGenerate', generateNews, false, { className: 'ww-primary' }),
+                task && button('taskHistory', () => showNewsTaskHistory(task)),
+                task && button('newsOpenSession', () => run(async () => openTaskSession(api, task, t, notify))),
+                !task && !hasIssues && button('newsEnableSchedule', () => enableNewsSchedule(Boolean(ownPending)), locked || Boolean(pending && !ownPending) || Boolean(ownPending && newsTaskRecovery?.pending?.sessionId !== ownPending.sessionId), { className: 'ww-primary' })));
+          })(),
           h('div', { className: 'ww-grid' }, ...newsData.fields.map(field => h('article', { className: 'ww-card ww-news-field', key: field.id },
             h('div', { className: 'ww-card-top' }, h('div', { className: 'ww-card-identity' }, h('h2', null, field.name), !field.enabled && h('small', { className: 'ww-muted' }, t('taskPaused'))),
               h(ActionMenu, { label: `${field.name} · ${t('newsEdit')}`, iconOnly: true }, button('newsEdit', () => editNews(field), Boolean(newsEditor)), button('newsReports', () => fieldReports(field)),
@@ -1071,7 +1255,8 @@ export function createView(kit) {
           h('div', { className: 'ww-news-history' }, newsHistory.reports.length ? newsHistory.reports.map(report => h('button', { type: 'button', key: report.cutoff, disabled: busy, onClick: () => readNewsReport(report.fieldId, report.cutoff, report.fieldName) }, beijing(report.cutoff))) : help('newsHistoryEmpty')),
           newsHistory.nextBefore && button('newsHistoryOlder', () => readNewsHistory(newsHistory.field, newsHistory.nextBefore))),
         newsReport && h(Modal, { title: t('newsReports'), onClose: () => setNewsReport(null) }, newsReport.report ? reportView(newsReport.report) : help('newsReportEmpty')),
-        newsItem && newsItemView(newsItem), newsRun && newsRunView(newsRun));
+        newsItem && newsItemView(newsItem), newsRun && newsRunView(newsRun),
+        h(TaskHistoryModal, { history: newsTaskHistory, t, busy, onMore: showNewsTaskHistory, onClose: () => setNewsTaskHistory(null), formatRun: newsRunLine }));
 
 
     return active ? body : null;

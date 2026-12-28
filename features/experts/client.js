@@ -193,14 +193,18 @@ export function createView(kit) {
     const [templates, setTemplates] = useState(null);
     const [detail, setDetail] = useState(null);
     const [memoryCounts, setMemoryCounts] = useState({});
-    const [schedules, setSchedules] = useState([]);
+    const [rawSchedules, setRawSchedules] = useState([]);
     const [seen, setSeen] = useState(readSeen);
     const automation = workbench.internal.clients?.automation;
     const sessions = useSyncExternalStore(api.subscribeSessions, api.sessionsSnapshot, api.sessionsSnapshot);
+    // 复用定时客户端统一的归属解析：优先服务端权威投影 expertId，再结合响应式 sessions 投影补齐实时切换。
+    const schedules = rawSchedules
+      .map(task => ({ ...task, expertId: automation?.taskExpertId?.(task, sessions) ?? null }))
+      .filter(task => task.expertId);
     const loadExtras = async signal => {
       const [counts, catalog] = await Promise.all([api.memorySummary(signal).catch(() => ({})), automation?.automationCatalog ? automation.automationCatalog(signal).catch(() => null) : null]);
       setMemoryCounts(counts || {});
-      setSchedules((catalog?.tasks || []).filter(task => task.purpose === 'custom').map(task => ({ ...task, expertId: automation.taskExpertId(task) })).filter(task => task.expertId));
+      setRawSchedules((catalog?.tasks || []).filter(task => task.purpose === 'custom'));
     };
     const openDetail = (id, tab = 'overview') => { markSeen(id); setSeen(readSeen()); setDetail({ id, tab }); };
     const workspaces = useSyncExternalStore(api.subscribeWorkspaces, api.workspaces, api.workspaces);
@@ -358,10 +362,10 @@ export function createView(kit) {
         h('div', { ...split.separator, className: 'ww-split-line' }),
         middle),
       confirmDialog,
-      detailRole && h(ExpertDetail, { key: `${detailRole.id}-${detail.tab}`, initialTab: detail.tab, api, expert: detailRole, t, notify, onClose: () => setDetail(null),
+      detailRole && h(ExpertDetail, { key: `${detailRole.id}-${detail.tab}`, initialTab: detail.tab, api, automation, expert: detailRole, t, notify, onClose: () => setDetail(null),
         onEdit: () => { setDetail(null); openEditor(detailRole); }, onStart: () => { setDetail(null); if (detailRole.id === 'manager') openAssistant(); else newTask(detailRole); },
         schedules: scheduleOf(detailRole.id), describeSchedule: describeTask, openSession: id => run(async () => { await api.open(id); }), onSaved: () => { loadExtras().catch(() => {}); },
-        onNewSchedule: () => { setDetail(null); automation?.requestNewTask?.({ expertId: detailRole.id }); workbench.openTab('automation'); } }),
+        onSchedulesChanged: signal => loadExtras(signal).catch(() => {}) }),
       expertEditor !== undefined && h(ExpertEditor, { key: expertEditor?.id || (expertPreset ? `copy-${expertPreset.id}` : `new-${editorTemplate}`), api, expert: expertEditor, preset: expertPreset, initialTemplate: editorTemplate, onClose: () => openEditor(undefined), t, notify, nameLock: expertEditor?.id === 'manager' ? workbench.internal.assistantName().custom : null }));
     return active ? body : null;
   };

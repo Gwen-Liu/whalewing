@@ -74,22 +74,22 @@ test('按名字或用途找功能：每个词都要对上，名字对上的排�
   assert.deepEqual(highlightParts('专家团队', ['排行']), [{ text: '专家团队', hit: false }]);
 });
 
-test('默认页头只放五个常用页签，模型世界固定在最右；其余功能在全部功能里按分组排', async () => {
+test('默认页头只放四个常用页签，模型世界固定在最右；其余功能在全部功能里按分组排', async () => {
   const f = await fixture({ headerPins: null });
   const first = f.render();
-  assert.deepEqual(DEFAULT_PINS, ['experts', 'knowledge', 'skills', 'automation', 'toolbox']);
-  assert.deepEqual(headerTabs(first), ['专家团队', '知识积累', '技能中心', '定时任务', '办公工坊', '模型世界']);
+  assert.deepEqual(DEFAULT_PINS, ['experts', 'knowledge', 'skills', 'toolbox']);
+  assert.deepEqual(headerTabs(first), ['专家团队', '知识积累', '技能中心', '办公工坊', '模型世界']);
   assert.equal(tabButton(first, '专家团队').props['aria-pressed'], true);
   assert.deepEqual(tempTabs(first), []); assert.equal(tile(first, 'ai-web'), undefined, '面板没打开时不画里面的格子');
   assert.equal(nodes(first).find(node => node.props?.className === 'ww-tabs-more').props.hidden, true, '放得下时没有“更多”');
   const open = openLauncher(f);
-  assert.deepEqual(groups(open), [['work', ['专家团队', 'AI 网页', '定时任务']], ['knowledge', ['知识积累', '技能中心']], ['office', ['办公工坊']], ['news', ['每日阅读', '模型世界']]]);
+  assert.deepEqual(groups(open), [['work', ['专家团队', 'AI 网页']], ['knowledge', ['知识积累', '技能中心']], ['office', ['办公工坊']], ['news', ['每日阅读', '模型世界']]]);
   assert.deepEqual(navGroups, ['work', 'knowledge', 'office', 'news']);
   assert.deepEqual(pinnedRow(open), DEFAULT_PINS, '“钉在页头的”和页头同一个顺序');
   assert.ok(textOf(open).includes('模型世界 · 固定在最右'));
   assert.equal(byLabel(open, '把模型世界钉到页头'), undefined); assert.equal(byLabel(open, '从页头取下模型世界'), undefined);
   assert.equal(byLabel(open, '把AI 网页钉到页头').props['aria-pressed'], false);
-  assert.equal(nodes(open).filter(node => node.type === 'button' && node.props.className?.includes('ww-launcher-pin-toggle') && node.props['aria-pressed']).length, 5);
+  assert.equal(nodes(open).filter(node => node.type === 'button' && node.props.className?.includes('ww-launcher-pin-toggle') && node.props['aria-pressed']).length, 4);
   for (const part of parts.filter(part => part.label)) assert.ok(f.ctx.whalewingWorkbench.internal.directory().find(item => item.id === part.id).purpose.length > 4, `${part.id} 写了用途`);
   assert.equal(storedPins(f), undefined, '没动过就不往本机写');
   f.unmount();
@@ -101,7 +101,7 @@ test('从全部功能打开没钉住的功能：页头临时多一个页签，�
   await go(f, tile(openLauncher(f), 'ai-web'));
   let tree = f.render();
   assert.equal(launchButton(tree).props['aria-expanded'], false, '打开功能后面板收起');
-  assert.deepEqual(headerTabs(tree), ['专家团队', '知识积累', '技能中心', '定时任务', '办公工坊', 'AI 网页', '模型世界']);
+  assert.deepEqual(headerTabs(tree), ['专家团队', '知识积累', '技能中心', '办公工坊', 'AI 网页', '模型世界']);
   assert.deepEqual(tempTabs(tree), ['ai-web']); assert.equal(tabButton(tree, 'AI 网页').props['aria-pressed'], true);
   await go(f, tile(openLauncher(f), 'reports'));
   tree = f.render();
@@ -114,7 +114,7 @@ test('从全部功能打开没钉住的功能：页头临时多一个页签，�
   byLabel(tree, '把扩展报表钉到页头').props.onClick();
   tree = f.render();
   assert.deepEqual(tempTabs(tree), []);
-  assert.deepEqual(headerTabs(tree), ['专家团队', '知识积累', '技能中心', '定时任务', '办公工坊', '扩展报表', '模型世界']);
+  assert.deepEqual(headerTabs(tree), ['专家团队', '知识积累', '技能中心', '办公工坊', '扩展报表', '模型世界']);
   assert.ok(toasted(tree, '“扩展报表”钉到页头了'));
   assert.deepEqual(storedPins(f), [...DEFAULT_PINS, 'reports']);
   // 关掉正在看的临时页签，回到第一个常用页签。
@@ -134,42 +134,42 @@ test('在全部功能里钉上、取下、拖到哪放到哪，记在本机，�
   tree = f.render();
   assert.ok(toasted(tree, '“办公工坊”从页头取下了，还在全部功能里'));
   assert.equal(launchButton(tree).props['aria-expanded'], true, '钉上、取下不关面板');
-  assert.deepEqual(headerTabs(tree), ['专家团队', '知识积累', '技能中心', '定时任务', 'AI 网页', '模型世界']);
+  assert.deepEqual(headerTabs(tree), ['专家团队', '知识积累', '技能中心', 'AI 网页', '模型世界']);
   // 每个小块前面一个小点（共用的拖动，算位置和键盘的细节在 tests/sortable.test.mjs）：鼠标按住它拖（真实的拖动在功能测试里点），焦点在它上面时按左右方向键一次挪一位。没有一格一格挪的箭头按钮。
   const grip = (view, name) => byLabel(view, `拖动${name}调整位置，也可以按左右方向键`);
   const key = name => ({ key: name, preventDefault() {} });
   assert.equal(byLabel(tree, '专家团队往前挪'), undefined); assert.equal(byLabel(tree, 'AI 网页往后挪'), undefined);
-  assert.equal(nodes(tree).filter(node => node.type === 'button' && node.props.className === 'ww-grip').length, 5, '钉着的每个都有小点');
-  grip(tree, 'AI 网页').props.onKeyDown(key('ArrowLeft')); grip(f.render(), 'AI 网页').props.onKeyDown(key('ArrowLeft'));
+  assert.equal(nodes(tree).filter(node => node.type === 'button' && node.props.className === 'ww-grip').length, 4, '钉着的每个都有小点');
+  grip(tree, 'AI 网页').props.onKeyDown(key('ArrowLeft'));
   grip(f.render(), '专家团队').props.onKeyDown(key('ArrowRight'));
   grip(f.render(), '专家团队').props.onKeyDown(key('Enter'));
   grip(f.render(), '知识积累').props.onKeyDown(key('ArrowLeft'));
   tree = f.render();
-  assert.deepEqual(headerTabs(tree), ['知识积累', '专家团队', 'AI 网页', '技能中心', '定时任务', '模型世界'], '别的键不动，已经在最前的再往前也不动');
+  assert.deepEqual(headerTabs(tree), ['知识积累', '专家团队', 'AI 网页', '技能中心', '模型世界'], '别的键不动，已经在最前的再往前也不动');
   // 拖到哪放到哪：直接放到第几个，页头跟着换；放回原处不重新写本机存储。
   const core = f.ctx.whalewingWorkbench.internal;
-  core.movePinTo('automation', 0);
-  assert.deepEqual(headerTabs(f.render()), ['定时任务', '知识积累', '专家团队', 'AI 网页', '技能中心', '模型世界']);
-  core.movePinTo('automation', 2);
-  assert.deepEqual(pinnedRow(f.render()), ['knowledge', 'experts', 'automation', 'ai-web', 'skills']);
-  core.movePinTo('automation', 99);
+  core.movePinTo('skills', 0);
+  assert.deepEqual(headerTabs(f.render()), ['技能中心', '知识积累', '专家团队', 'AI 网页', '模型世界']);
+  core.movePinTo('skills', 2);
+  assert.deepEqual(pinnedRow(f.render()), ['knowledge', 'experts', 'skills', 'ai-web']);
+  core.movePinTo('skills', 99);
   const written = f.storage.get(pinsKey);
-  f.storage.set(pinsKey, 'sentinel'); core.movePinTo('automation', 4); core.movePinTo('model-world', 0); core.movePinTo('missing', 0);
+  f.storage.set(pinsKey, 'sentinel'); core.movePinTo('skills', 3); core.movePinTo('model-world', 0); core.movePinTo('missing', 0);
   assert.equal(f.storage.get(pinsKey), 'sentinel', '位置没变、固定在最右的、不存在的都不写');
   f.storage.set(pinsKey, written);
   tree = f.render();
-  assert.deepEqual(headerTabs(tree), ['知识积累', '专家团队', 'AI 网页', '技能中心', '定时任务', '模型世界']);
-  assert.deepEqual(pinnedRow(tree), ['knowledge', 'experts', 'ai-web', 'skills', 'automation']);
-  assert.deepEqual(storedPins(f), ['knowledge', 'experts', 'ai-web', 'skills', 'automation']);
+  assert.deepEqual(headerTabs(tree), ['知识积累', '专家团队', 'AI 网页', '技能中心', '模型世界']);
+  assert.deepEqual(pinnedRow(tree), ['knowledge', 'experts', 'ai-web', 'skills']);
+  assert.deepEqual(storedPins(f), ['knowledge', 'experts', 'ai-web', 'skills']);
   f.unmount();
   const again = await fixture({ headerPins: null, storage });
-  assert.deepEqual(headerTabs(again.render()), ['知识积累', '专家团队', 'AI 网页', '技能中心', '定时任务', '模型世界'], '重新打开还是上次排的');
+  assert.deepEqual(headerTabs(again.render()), ['知识积累', '专家团队', 'AI 网页', '技能中心', '模型世界'], '重新打开还是上次排的');
   // 正在看的页签被取下：它变成临时页签，不会突然找不到。
   tree = openLauncher(again);
   byLabel(tree, '从页头取下专家团队').props.onClick();
   tree = again.render();
   assert.deepEqual(tempTabs(tree), ['experts']); assert.equal(tabButton(tree, '专家团队').props['aria-pressed'], true);
-  for (const name of ['AI 网页', '技能中心', '定时任务']) byLabel(again.render(), `从页头取下${name}`).props.onClick();
+  for (const name of ['AI 网页', '技能中心']) byLabel(again.render(), `从页头取下${name}`).props.onClick();
   tree = again.render();
   assert.deepEqual(pinnedRow(tree), ['knowledge']);
   assert.equal(byLabel(tree, '从页头取下知识积累').props.disabled, true, '只剩一个时不能再取下');
@@ -180,7 +180,7 @@ test('在全部功能里钉上、取下、拖到哪放到哪，记在本机，�
   again.unmount();
 });
 
-test('钉着的可选功能关掉时页签撤下，再开回到原来的位置；钉着的都不在时页头用默认的那几个', async () => {
+test('钉着的可选功能关掉时页签撤下，再开回到原来的位置；钉着的都不在时页头用默认的那几个（含旧版只钉了 automation 的迁移）', async () => {
   const f = await fixture({ headerPins: ['toolbox', 'experts', 'cards'] });
   assert.deepEqual(headerTabs(f.render()), ['办公工坊', '专家团队', '每日阅读', '模型世界']);
   await f.featureUpdate(featureFrame(1, ['toolbox', 'model-world']));
@@ -196,14 +196,21 @@ test('钉着的可选功能关掉时页签撤下，再开回到原来的位置�
   const only = await fixture({ headerPins: ['toolbox'] });
   assert.deepEqual(headerTabs(only.render()), ['办公工坊', '专家团队', '模型世界']); assert.deepEqual(tempTabs(only.render()), ['experts'], '进来先到专家团队，它没钉着就临时放着');
   await only.featureUpdate(featureFrame(1, ['toolbox']));
-  assert.deepEqual(headerTabs(only.render()), ['专家团队', '知识积累', '技能中心', '定时任务', '模型世界'], '钉着的唯一一个关掉了，页头不空着');
+  assert.deepEqual(headerTabs(only.render()), ['专家团队', '知识积累', '技能中心', '模型世界'], '钉着的唯一一个关掉了，页头不空着');
   assert.deepEqual(tempTabs(only.render()), []);
   only.unmount();
+  // 升级兼容：旧本机偏好只剩已撤掉的 automation 时回退到默认可用页签；含 automation 的自定义排序保留其余自定义顺序。
+  const legacyOnly = await fixture({ headerPins: ['automation'] });
+  assert.deepEqual(headerTabs(legacyOnly.render()), ['专家团队', '知识积累', '技能中心', '办公工坊', '模型世界'], '只钉了旧定时任务时回退默认可用页签');
+  legacyOnly.unmount();
+  const legacyCustom = await fixture({ headerPins: ['knowledge', 'automation', 'experts'] });
+  assert.deepEqual(headerTabs(legacyCustom.render()), ['知识积累', '专家团队', '模型世界'], '自定义排序含旧定时任务时保持原顺序');
+  legacyCustom.unmount();
   // 本机记的东西读不出来或者不是清单，都当成没钉过。
   for (const broken of ['{', '{"pins":"experts"}', '[]']) {
     const storage = new Map([[pinsKey, broken]]);
     const bad = await fixture({ headerPins: null, storage });
-    assert.deepEqual(headerTabs(bad.render()), ['专家团队', '知识积累', '技能中心', '定时任务', '办公工坊', '模型世界'], broken);
+    assert.deepEqual(headerTabs(bad.render()), ['专家团队', '知识积累', '技能中心', '办公工坊', '模型世界'], broken);
     bad.unmount();
   }
 });
@@ -225,8 +232,8 @@ test('Ctrl K 打开全部功能并直接搜：上下键选、回车打开；“�
   field().props.onChange({ target: { value: '报销' } });
   assert.ok(textOf(f.render()).includes('没找到“报销”。')); assert.equal(options().length, 0);
   field().props.onChange({ target: { value: '每' } });
-  assert.deepEqual(options().map(option => nodes(option).find(node => node.type === 'strong').props.children.map(textOf).join('')), ['每日阅读', '定时任务'], '名字以“每”开头的排前面，用途里有“每”的排后面');
-  assert.equal(options().every(option => nodes(option).some(node => node.type === 'mark')), true, '命中的字标出来');
+  assert.deepEqual(options().map(option => nodes(option).find(node => node.type === 'strong').props.children.map(textOf).join('')), ['每日阅读', '知识积累'], '名字以“每”开头的排前面，关键词里有“每日记忆”的知识积累排后面');
+  assert.equal(options().some(option => nodes(option).some(node => node.type === 'mark')), true, '命中的字标出来');
   let prevented = 0;
   field().props.onKeyDown({ key: 'ArrowDown', preventDefault() { prevented++; } });
   assert.deepEqual(options().map(option => option.props['aria-selected']), [false, true]);
@@ -237,7 +244,7 @@ test('Ctrl K 打开全部功能并直接搜：上下键选、回车打开；“�
   await field().props.onKeyDown({ key: 'Enter', preventDefault() { prevented++; } });
   tree = f.render();
   assert.equal(prevented, 4); assert.equal(launchButton(tree).props['aria-expanded'], false);
-  assert.equal(tabButton(tree, '定时任务').props['aria-pressed'], true);
+  assert.equal(tabButton(tree, '知识积累').props['aria-pressed'], true);
   // 再打开时搜索框是空的。
   press(f, { ctrlKey: true, key: 'k' });
   f.render(); f.flushEffects();

@@ -65,6 +65,101 @@ test('数量、金额和按月分组的写法', () => {
   assert.equal(spent.text, '$8.0', '300 万输入 × $2 + 20 万输出 × $10'); assert.equal(worldSpend(usage.rows, () => null).text, '—', '对不上型号的不估价');
 });
 
+test('没有评测数据也列出 DSH 已配置的模型和用量，不引导到空的手动对应列表', async () => {
+  const view = page({ world: { ...status, available: false, models: [], vendors: [], modelCount: 0 } });
+  view.render(); await tick();
+  const tree = view.render(), shown = text(tree);
+  assert.doesNotMatch(shown, /还没在 DSH 里配模型|手动对应|手动指一个/);
+  assert.match(shown, /你在 DSH 里配了 3 个模型/);
+  assert.equal(nodes(tree).filter(node => node.props?.className === 'ww-mw-mycard').length, 3);
+  assert.match(shown, /暂无可估算金额/);
+  assert.match(shown, /320 万 tokens 未估价/);
+  assert.deepEqual(view.calls.world, [{ action: 'all' }]);
+  view.unmount();
+});
+
+test('花费只计有价部分：缺价格、明细不全和零价格要分别说明', async () => {
+  const priced = usage.rows[0];
+  const unknown = { ...priced, model: 'unlisted-model', inputTokens: 1e6, outputTokens: 0, calls: 1 };
+  const days = [{ ...usage.days[0], inputTokens: 6e6, outputTokens: 2e5, calls: 14 }];
+  const view = page({ desk: { usage: async () => ({ ...usage, days, rows: [priced, unknown] }) } });
+  view.render(); await tick();
+  const shown = text(view.render());
+  assert.match(shown, /可估算部分\$8\.0/);
+  assert.match(shown, /1 条型号用量.*100 万 tokens.*未估价/);
+  assert.match(shown, /200 万 tokens.*明细未列出.*未估价/);
+  assert.doesNotMatch(shown, /大约花了\$8\.0/);
+  view.unmount();
+
+  const noPrice = page({ desk: { usage: async () => ({ ...usage, days: [{ ...days[0], inputTokens: 1e6, outputTokens: 0, calls: 1 }], rows: [unknown] }) } });
+  noPrice.render(); await tick();
+  assert.match(text(noPrice.render()), /暂无可估算金额/);
+  assert.match(text(noPrice.render()), /1 条型号用量.*100 万 tokens.*未估价/);
+  assert.doesNotMatch(text(noPrice.render()), /大约花了/);
+  noPrice.unmount();
+
+  const free = { ...models[0], pricing: { ...models[0].pricing, inputPerMTok: 0, outputPerMTok: 0 } };
+  assert.equal(worldSpend([priced], () => free).text, '$0.00', '有价零金额不能显示成缺价格');
+  assert.equal(worldSpend([priced], () => null).text, '—', '未知不能显示成零');
+  assert.equal(worldSpend([], () => free).text, '—', '无用量不是免费金额');
+});
+
+test('历史用量未补齐时不当成空账本，可重试并在成功后说明近似归属', async () => {
+  let reads = 0;
+  const empty = { ...usage, days: [{ ...usage.days[0], inputTokens: 0, outputTokens: 0, calls: 0 }], rows: [] };
+  const view = page({ desk: { usage: async () => (++reads === 1 ? { ...empty, backfilled: false } : { ...usage, backfilled: true }) } });
+  view.render(); await tick();
+  let shown = text(view.render());
+  assert.match(shown, /历史用量尚未补齐/);
+  assert.doesNotMatch(shown, /这段时间还没有用量/);
+  button(view.render(), '重试补记').props.onClick(); await tick();
+  shown = text(view.render());
+  assert.doesNotMatch(shown, /历史用量尚未补齐/);
+  assert.match(shown, /最后活动.*最后使用的模型/);
+  view.unmount();
+
+  const incomplete = page({ desk: { usage: async () => ({ ...usage, backfilled: false }) } });
+  incomplete.render(); await tick();
+  assert.match(text(incomplete.render()), /可估算部分\$8\.0/);
+  assert.doesNotMatch(text(incomplete.render()), /大约花了\$8\.0/);
+  incomplete.unmount();
+});
+
+test('切换时间读取失败和结果迟到时，不用旧账本冒充新周期', async () => {
+  let release, calls = 0;
+  const view = page({ desk: { usage: async input => {
+    if (++calls === 1) return usage;
+    if (input.days === 7) return new Promise(resolve => { release = resolve; });
+    if (input.days === 30) throw new Error('样例读取失败');
+    throw new Error('意外的时间范围');
+  } } });
+  view.render(); await tick();
+  button(view.render(), '近 7 天').props.onClick(); await tick();
+  assert.match(text(view.render()), /正在读取用量/);
+  button(view.render(), '近 30 天').props.onClick(); await tick();
+  assert.match(text(view.render()), /用量暂时没读出来/);
+  assert.doesNotMatch(text(view.render()), /\$8\.0/);
+  assert.ok(button(view.render(), '重新读取用量'), '即使提示关闭，页面仍可重试');
+  release(usage); await tick();
+  assert.match(text(view.render()), /用量暂时没读出来/, '旧请求迟到不能替换最新周期');
+  assert.doesNotMatch(text(view.render()), /\$8\.0/);
+  view.unmount();
+});
+
+test('更换模型建议只比较综合分与输出价格，不把输出价说成总价', async () => {
+  const a = model('gpt-a', 'openai', 50, { name: 'GPT A', input: 2, output: 10 });
+  const b = model('gpt-b', 'openai', 60, { name: 'GPT B', input: 100, output: 5 });
+  const mineTwo = { ...mine, groups: [{ ...mine.groups[0], models: [mine.groups[0].models[0], { ...mine.groups[0].models[0], id: 'gpt-b', name: 'GPT B' }] }] };
+  const view = page({ world: { ...status, models: [a, b] }, desk: { mine: async () => mineTwo } });
+  view.render(); await tick();
+  const shown = text(view.render());
+  assert.match(shown, /输出.*价格.*2 倍/);
+  assert.match(shown, /综合评分/);
+  assert.match(shown, /实际.*(花费|费用)/);
+  assert.doesNotMatch(shown, /更划算的那个/);
+  view.unmount();
+});
+
 test('打开只读本地数据：一次取全部型号，不联网更新；默认停在「我的模型」，列出配好的型号、默认模型和渠道', async () => {
   const view = page(); view.render(); await tick();
   assert.deepEqual(view.calls.world, [{ action: 'all' }], '打开不触发联网更新');

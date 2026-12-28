@@ -1,12 +1,72 @@
 import { tipIndex } from './tip-index.js';
 import { usageOfDay } from './usage-tips.js';
 import { runErrorText } from '../automation/run-error.js';
+import { describeSchedule } from '../automation/schedule-rule.js';
 
 /**
  * 每日阅读首页（2026-11-14 改版）：每天一期，占满一屏、不整页滚动。
  * 左边今日资讯（一次看一个领域：头条一条加快讯几条），右边从上到下是今日一招、接着读、回顾。
  * 放不下时左右两边各自逐级收紧（样式按 data-d 0 到 3 收起次要信息），主区再窄换成三个页签。
  */
+
+/** 某时刻对应的资讯期次（北京时间 YYYY-MM-DD）：分期按北京时间 08:00（UTC 00:00），08:00 前仍属上一期。 */
+export function newsIssueDate(value) {
+  const ms = typeof value === 'number' ? value : Date.parse(value);
+  if (!Number.isFinite(ms)) return '';
+  return new Date(Math.floor(ms / 86400000) * 86400000).toISOString().slice(0, 10);
+}
+
+/** 从真实目录查询结果解析每日资讯计划状态与执行规则，避免界面写死 08:00。 */
+export function resolveNewsPlan(newsTask, newsTaskError = '') {
+  if (newsTaskError) return { state: 'error', error: newsTaskError, schedule: '' };
+  if (!newsTask) return { state: 'loading', schedule: '' };
+  if (newsTask.available === false) return { state: 'unavailable', schedule: '' };
+  const task = newsTask.task ?? null;
+  const schedule = task?.kind ? describeSchedule(task) : '';
+  if (task?.status === 'active') return { state: 'active', schedule };
+  if (task?.status === 'paused') return { state: 'paused', schedule };
+  if (task?.status === 'inactive') return { state: 'inactive', schedule };
+  if (!task && (newsTask.issues?.length ?? 0) > 0) return { state: 'issues', schedule: '' };
+  if (!task) return { state: 'disabled', schedule: '' };
+  return { state: 'unavailable', schedule: '' };
+}
+
+/**
+ * 今天这一期还没有时，结合真实任务状态与最近一次实际执行时间判定提示态：
+ * - 08:00 起执行对应今天期次（runIssue === today）：按失败 / 进行中 / 已跑完未交出日报提示；
+ * - 00:00–07:59 提前执行（runDay === today 且 runIssue !== today）：说明实际执行时间与对应的上一期，区分 08:00 分期与真实执行计划；
+ * - 今天尚未执行时：严格按真实任务状态（启用规则 / 已暂停 / 已结束 / 未启用 / 待核对 / 服务未就绪 / 读取失败 / 读取中）说明，绝不写死每天 08:00。
+ */
+export function resolveNewsTodayState({ back, shown, today, newsRun, newsTask, newsTaskError = '', format }) {
+  const date = shown?.cutoff?.slice(0, 10) ?? today;
+  const isToday = date === today;
+  if (back || (shown && isToday)) return null;
+  const plan = resolveNewsPlan(newsTask, newsTaskError);
+  const run = newsTaskError ? null : (newsRun ?? newsTask?.lastRun ?? null);
+  if (run) {
+    const executedAt = run.deliveredAt || run.scheduledAt;
+    const runIssue = newsIssueDate(executedAt);
+    const runDay = format.day(executedAt);
+    const time = format.time(executedAt);
+    if (runIssue === today) {
+      if (run.status === 'error') return { kind: 'failed', ...runErrorText(run.error), time, issue: runIssue, plan };
+      if (['waiting', 'running'].includes(run.status)) return { kind: 'working', time, issue: runIssue, plan };
+      if (run.status !== 'skipped') return { kind: 'missing', time, issue: runIssue, plan };
+    } else if (runDay === today && runIssue) {
+      if (run.status === 'error') return { kind: 'early_failed', ...runErrorText(run.error), time, issue: runIssue, plan };
+      if (['waiting', 'running'].includes(run.status)) return { kind: 'early_working', time, issue: runIssue, plan };
+      if (run.status !== 'skipped') return { kind: 'early', time, issue: runIssue, plan };
+    }
+  }
+  if (plan.state === 'error') return { kind: 'task_error', error: plan.error, plan };
+  if (plan.state === 'unavailable') return { kind: 'unavailable', plan };
+  if (plan.state === 'paused') return { kind: 'paused', schedule: plan.schedule, plan };
+  if (plan.state === 'inactive') return { kind: 'inactive', plan };
+  if (plan.state === 'issues') return { kind: 'issues', plan };
+  if (plan.state === 'disabled') return { kind: 'disabled', plan };
+  if (plan.state === 'loading') return { kind: 'loading', plan };
+  return { kind: 'none', schedule: plan.schedule, plan };
+}
 
 /** 这一期怎么排：照员工的情况挑的那些期，把第一条写了关联的提到最前当头条；其余保持日报原来的顺序。旧日报超过 8 条只显示前 8 条。 */
 export function arrange(report) {
@@ -58,7 +118,7 @@ export function createHomeBoard(kit, { BookCover }) {
   const bookmark = () => h('svg', { viewBox: '0 0 16 16', 'aria-hidden': true }, h('path', { d: 'M4 2.5h8v11.2L8 10.9l-4 2.8z' }));
   const grow = () => h('span', { className: 'ww-read-grow' });
 
-  return function HomeBoard({ t, busy, button, home, reading, newsRun = null, newsReady = false, loadImage, opening, format, assistant, actions }) {
+  return function HomeBoard({ t, busy, button, home, reading, newsTask = null, newsTaskError = '', newsRun = null, newsReady = false, loadImage, opening, format, assistant, actions }) {
     const root = useRef(null);
     const [form, setForm] = useState('board'), [tab, setTab] = useState('news');
     const [fieldId, setFieldId] = useState(null), [past, setPast] = useState(null), [loading, setLoading] = useState(false);
@@ -152,26 +212,53 @@ export function createHomeBoard(kit, { BookCover }) {
       personal && item.relevance && h('span', { className: 'ww-tag ww-read-tag-me' }, t('homeRelated')), statusTag(item),
       h('span', { className: 'ww-read-q-s' }, format.when(item.sources[0]?.publishedAt)), saveControl(newsKey(shown, item), captureOf(item), true));
 
-    // 今天这一期还没有时，照资讯任务今天那次的结果说清楚（2026-11-18 走查：失败了还写“尚未生成，08:00 整理”）。
-    const todayState = () => {
-      if (back || (shown && isToday)) return null;
-      const ran = newsRun && format.day(newsRun.scheduledAt) === today ? newsRun : null;
-      if (ran?.status === 'error') return { kind: 'failed', ...runErrorText(ran.error) };
-      if (ran && ['waiting', 'running'].includes(ran.status)) return { kind: 'working' };
-      if (ran && ran.status !== 'skipped') return { kind: 'missing', time: format.time(ran.scheduledAt) };
-      return { kind: 'none' };
-    };
+    const newsPlan = resolveNewsPlan(newsTask, newsTaskError);
+    const canGenerateNews = !newsTaskError && (newsTask ? Boolean(newsTask.available && newsTask.task && newsTask.task.status !== 'inactive') : newsReady);
+    const hasNewsTask = !newsTaskError && (newsTask ? Boolean(newsTask.task) : newsReady);
+    // 今天这一期还没有时，统一按真实任务状态、实际执行时间与 08:00 分期说明（绝不写死 08:00 自动执行）。
+    const todayState = () => resolveNewsTodayState({ back, shown, today, newsRun, newsTask, newsTaskError, format });
     const todayNotice = state => {
-      const generate = newsReady && h('button', { type: 'button', className: 'ww-read-btn ww-primary', disabled: busy, onClick: actions.generateNews }, t('homeNewsGenerate'));
-      const why = newsReady && h('button', { type: 'button', className: 'ww-read-btn', disabled: busy, onClick: actions.openNewsSession }, t('homeNewsWhy'));
+      const generate = canGenerateNews && h('button', { key: 'gen', type: 'button', className: 'ww-read-btn ww-primary', disabled: busy, onClick: actions.generateNews }, t('homeNewsGenerate'));
+      const why = hasNewsTask && h('button', { key: 'why', type: 'button', className: 'ww-read-btn', disabled: busy, onClick: actions.openNewsSession }, t('homeNewsWhy'));
+      const manage = actions.openNativeSchedules && h('button', { key: 'dsh', type: 'button', className: 'ww-read-btn', disabled: busy, onClick: actions.openNativeSchedules }, t('openNativeSchedule'));
+      const settingsBtn = actions.openSettings && h('button', { key: 'set', type: 'button', className: 'ww-read-btn', disabled: busy, onClick: actions.openSettings }, t('newsSettings'));
+      const reloadBtn = h('button', { key: 'reload', type: 'button', className: 'ww-read-btn', disabled: busy, onClick: actions.reload }, t('retry'));
+      const issueLabel = state.issue ? format.short(state.issue) : '';
+      const earlyLine = state.plan?.state === 'paused'
+        ? t('homeNewsEarlyPaused', { time: state.time, issue: issueLabel })
+        : state.plan?.state === 'inactive'
+          ? t('homeNewsEarlyInactive', { time: state.time, issue: issueLabel })
+          : state.plan?.state === 'active' && state.plan.schedule
+            ? t('homeNewsEarlyScheduled', { time: state.time, issue: issueLabel, schedule: state.plan.schedule })
+            : t('homeNewsEarlyDone', { time: state.time, issue: issueLabel });
       const lines = state.kind === 'failed' ? [h('strong', { key: 'r' }, t('homeNewsFailed', { reason: state.reason })), h('span', { key: 'f' }, t('homeNewsFailedFix', { fix: state.fix }))]
-        : state.kind === 'working' ? [t('homeNewsWorking')] : state.kind === 'missing' ? [t('homeNewsMissing', { time: state.time })] : [t('homeNewsNone')];
-      const buttons = state.kind === 'working' ? [h('button', { key: 'w', type: 'button', className: 'ww-read-btn', disabled: busy, onClick: actions.reload }, t('homeNewsRefresh'))]
-        : state.kind === 'none' ? [generate] : [generate, why];
+        : state.kind === 'working' ? [t('homeNewsWorking')]
+          : state.kind === 'missing' ? [t('homeNewsMissing', { time: state.time })]
+            : state.kind === 'early_failed' ? [h('strong', { key: 'r' }, t('homeNewsEarlyFailed', { time: state.time, issue: issueLabel, reason: state.reason })), h('span', { key: 'f' }, t('homeNewsFailedFix', { fix: state.fix }))]
+              : state.kind === 'early_working' ? [t('homeNewsEarlyWorking', { time: state.time, issue: issueLabel })]
+                : state.kind === 'early' ? [earlyLine]
+                  : state.kind === 'paused' ? [t('homeNewsPaused')]
+                    : state.kind === 'inactive' ? [t('homeNewsInactive')]
+                      : state.kind === 'issues' ? [t('homeNewsIssues')]
+                        : state.kind === 'disabled' ? [t('homeNewsDisabled')]
+                          : state.kind === 'unavailable' ? [t('homeNewsUnavailable')]
+                            : state.kind === 'task_error' ? [t('homeNewsTaskError', { reason: state.error })]
+                              : state.kind === 'loading' ? [t('homeNewsLoading')]
+                                : [state.schedule ? t('homeNewsScheduled', { schedule: state.schedule }) : t('homeNewsNone')];
+      const buttons = ['working', 'early_working'].includes(state.kind) ? [h('button', { key: 'w', type: 'button', className: 'ww-read-btn', disabled: busy, onClick: actions.reload }, t('homeNewsRefresh'))]
+        : state.kind === 'none' ? [generate]
+          : state.kind === 'paused' ? [generate, manage]
+            : state.kind === 'inactive' || state.kind === 'issues' ? [manage, settingsBtn]
+              : state.kind === 'disabled' ? [settingsBtn]
+                : state.kind === 'unavailable' || state.kind === 'task_error' ? [reloadBtn]
+                  : state.kind === 'loading' ? []
+                    : state.kind === 'early' ? [why, state.plan?.state === 'paused' || state.plan?.state === 'inactive' ? manage : null]
+                      : [generate, why];
       return h('div', { className: 'ww-read-today', role: 'status', 'data-kind': state.kind }, h('p', { className: 'ww-read-blank' }, ...lines), h('div', { className: 'ww-read-row' }, ...buttons.filter(Boolean)));
     };
     const newsPane = () => {
       const picks = shown?.week?.picks ?? [], week = picks.length > 0 && newsTab === 'week', today$ = todayState();
+      const showTodayBanner = Boolean(today$ && !['none', 'loading'].includes(today$.kind));
       return h('section', { className: 'ww-read-pane ww-read-news' },
         h('header', { className: 'ww-read-head' },
           h('h3', null, t(week ? 'homeWeek' : 'homeNews')), h('small', null, week ? t('homeWeekMeta', { count: picks.length }) : shown ? t('homeCount', { count: items.length }) : ''),
@@ -188,8 +275,8 @@ export function createHomeBoard(kit, { BookCover }) {
               h('div', { className: 'ww-read-q-m' }, h('span', { className: 'ww-read-q-t' }, pick.title)), h('span', { className: 'ww-read-q-s' }, format.short(pick.date)), sourceLink(pick.link)))),
             h('p', { className: 'ww-read-wkme' }, t('homeWeekMine', { captures: reading?.lastWeek.captures ?? 0, marks: reading?.lastWeek.highlights ?? 0 }), ' ', h('button', { type: 'button', className: 'ww-read-link', disabled: busy, onClick: actions.weekNote }, t('homeWeekNote'))))
           : !shown ? todayNotice(today$)
-            : !items.length ? h(React.Fragment, null, today$ && today$.kind !== 'none' && todayNotice(today$), h('p', { className: 'ww-read-blank' }, t('homeNewsEmpty')))
-              : h(React.Fragment, null, today$ && today$.kind !== 'none' && todayNotice(today$), leadCard(items[0]), items.length > 1 && h('ul', { className: 'ww-read-quick', style: { '--n': items.length - 1 } }, ...items.slice(1).map((item, index) => quickRow(item, index + 1))))));
+            : !items.length ? h(React.Fragment, null, showTodayBanner && todayNotice(today$), h('p', { className: 'ww-read-blank' }, t('homeNewsEmpty')))
+              : h(React.Fragment, null, showTodayBanner && todayNotice(today$), leadCard(items[0]), items.length > 1 && h('ul', { className: 'ww-read-quick', style: { '--n': items.length - 1 } }, ...items.slice(1).map((item, index) => quickRow(item, index + 1))))));
     };
 
     // 今日一招：AI 技巧和鲸翼的用法两页；换成页签那种窄排法时两张都显示。
@@ -200,9 +287,33 @@ export function createHomeBoard(kit, { BookCover }) {
       const field = learning.tipField, name = field.name || t('learningTip');
       if (!field.enabled) return h('article', { className: 'ww-read-tipcard' }, h('div', { className: 'ww-read-row' }, h('span', { className: 'ww-read-kind' }, t('homeTipAi'))), h('h4', null, t('learningTipDisabled', { name })),
         h('div', { className: 'ww-read-row ww-read-foot' }, h('button', { type: 'button', className: 'ww-read-btn', disabled: busy, onClick: actions.editTipSources }, t('learningTipEnable'))));
-      // 今天这一期已经整理过、只是没挑出技巧（近 14 天的索引里有今天、条数是 0）：照实说今天没有，不再写“08:00 后整理好”。
+      // 今天这一期已经整理过、只是没挑出技巧（近 14 天的索引里有今天、条数是 0）：照实说今天没有，并按真实计划状态说明下次整理方式。
       const emptyToday = !back && !tip && learning.tipRecent.some(entry => entry.date === today && !entry.count);
-      if (!tip) return h('article', { className: 'ww-read-tipcard' }, h('div', { className: 'ww-read-row' }, h('span', { className: 'ww-read-kind' }, t('homeTipAi'))), h('h4', null, t(back ? 'homeTipNone' : emptyToday ? 'homeTipEmptyToday' : 'learningTipWaiting')), !back && h('p', null, t(emptyToday ? 'homeTipEmptyTodayText' : 'learningTipEmpty')), h('div', { className: 'ww-read-row ww-read-foot' }, grow(), pastLink()));
+      if (!tip) {
+        const titleText = back ? t('homeTipNone')
+          : emptyToday ? t('homeTipEmptyToday')
+            : newsPlan.state === 'paused' ? t('learningTipPaused')
+              : newsPlan.state === 'inactive' ? t('learningTipInactive')
+                : newsPlan.state === 'disabled' ? t('learningTipDisabledTask')
+                  : newsPlan.state === 'issues' ? t('learningTipIssues')
+                    : newsPlan.state === 'unavailable' ? t('learningTipUnavailable')
+                      : newsPlan.state === 'error' ? t('learningTipTaskError')
+                        : newsPlan.state === 'active' && newsPlan.schedule ? t('learningTipWaitingSchedule', { schedule: newsPlan.schedule })
+                          : t('learningTipWaiting');
+        const bodyText = emptyToday
+          ? (['paused', 'inactive', 'disabled'].includes(newsPlan.state)
+            ? t('homeTipEmptyTodayPausedText')
+            : newsPlan.state === 'active' && newsPlan.schedule
+              ? t('homeTipEmptyTodayScheduleText', { schedule: newsPlan.schedule })
+              : t('homeTipEmptyTodayText'))
+          : newsPlan.state === 'paused' ? t('learningTipPausedText')
+            : newsPlan.state === 'inactive' ? t('learningTipInactiveText')
+              : newsPlan.state === 'disabled' ? t('learningTipDisabledTaskText')
+                : newsPlan.state === 'unavailable' ? t('learningTipUnavailableText')
+                  : newsPlan.state === 'error' ? t('learningTipTaskErrorText')
+                    : t('learningTipEmpty');
+        return h('article', { className: 'ww-read-tipcard' }, h('div', { className: 'ww-read-row' }, h('span', { className: 'ww-read-kind' }, t('homeTipAi'))), h('h4', null, titleText), !back && h('p', null, bodyText), h('div', { className: 'ww-read-row ww-read-foot' }, grow(), pastLink()));
+      }
       const end = Date.parse(`${today}T00:00:00Z`);
       const days = Array.from({ length: 14 }, (_, index) => { const day = new Date(end - (13 - index) * 86400000).toISOString().slice(0, 10), found = learning.tipRecent.find(entry => entry.date === day); return { day, state: !found?.count ? 'none' : found.status === 'partial' ? 'partial' : 'issued' }; });
       return h('article', { className: 'ww-read-tipcard' },

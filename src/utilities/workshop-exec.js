@@ -3,7 +3,7 @@
  * 在这台电脑上处理；音频解码和视频截图要用页面主线程的能力，先在这里准备。只在员工要求时读文件内容。
  */
 import { sheetByOrder } from './result-outline.js';
-import { headerOnly } from './read-gate.js';
+import { headerOnly, rowRange } from './read-gate.js';
 import { decodeAudio, captureFrames } from './media-prep.js';
 import { modelFunctions } from './model-specs.js';
 import { officePdf, officeImagesRequest, officeUpgrade } from './office-items.js';
@@ -51,13 +51,6 @@ function clip(lines) {
     text += `${line}\n`;
   }
   return { text: text.trimEnd(), truncated };
-}
-/** rows 写“1-50”这样的范围（从 1 数），PDF 是页码；不写就从头读到上限。 */
-export function rowRange(value, total) {
-  const match = /^\s*(\d+)\s*(?:-\s*(\d+))?\s*$/.exec(String(value ?? ''));
-  if (!match) return [0, total];
-  const from = Math.max(1, Number(match[1])), to = match[2] ? Math.max(from, Number(match[2])) : from;
-  return [Math.min(total, from - 1), Math.min(total, to)];
 }
 
 export function createExecutor({ workerSource, platform = globalThis, prepareAudio = decodeAudio, prepareFrames = captureFrames, timeoutMs = 60000, runWorker, services = {} } = {}) {
@@ -116,18 +109,23 @@ export function createExecutor({ workerSource, platform = globalThis, prepareAud
     const prepared = workerOptions(id, options);
     if (prepared.sheetName) prepared.sheetName = await sheetNamed(files[0], prepared.sheetName);
     if (id === 'excel-join') {
-      const tables = await headers(files);
-      const table = (ref, role) => {
+      const fileIndex = (ref, role) => {
         const index = ids.indexOf(ref?.file);
-        const own = tables.filter(item => item.id.startsWith(`${index < 0 ? 0 : index}/`));
+        if (typeof ref?.file !== 'string' || !ref.file || index < 0 || index >= files.length || ids.lastIndexOf(ref.file) !== index) throw new Error(`${role}文件编号不在本步骤输入中，请重新选择`);
+        return index;
+      };
+      const mainIndex = fileIndex(options.main, '主表'), lookupIndex = fileIndex(options.lookup, '查找表');
+      const tables = await headers(files);
+      const table = (ref, role, index) => {
+        const own = tables.filter(item => item.id.startsWith(`${index}/`));
         // 工作表名没告诉过小鲸时，它写“第 2 张工作表”。
         const named = own.find(item => item.label === ref?.sheet || item.label.endsWith(` · ${ref?.sheet}`));
         const found = ref?.sheet ? named ?? own.find(item => item.label === sheetByOrder(ref.sheet, own.map(table => table.label))) : own[0];
         if (!found) throw new Error(`${role}找不到：${ref?.file ?? ''} ${ref?.sheet ?? ''}`.trim());
         return found.id;
       };
-      prepared.leftTable = table(options.main, '主表');
-      prepared.rightTable = table(options.lookup, '查找表');
+      prepared.leftTable = table(options.main, '主表', mainIndex);
+      prepared.rightTable = table(options.lookup, '查找表', lookupIndex);
       delete prepared.main; delete prepared.lookup;
     }
     return worker({ tool: workerTool(id, prepared), files, options: prepared, text: text ?? '' });
@@ -136,21 +134,18 @@ export function createExecutor({ workerSource, platform = globalThis, prepareAud
   /** 员工要求小鲸看内容时才调用：表格按行、PDF 按页、其余按行，最多两万字。 */
   async function read(file, type, { sheet, rows } = {}) {
     if (headerOnly(rows)) {
-      if (type === 'csv') { const { headers: names, rows: count } = await csvHeaders(file); return { ...clip([`共 ${count} 行，只看了表头`, names.join('\t')]), truncated: false }; }
+      if (type === 'csv') { const { headers: names, rows: count } = await csvHeaders(file); return clip([`数据 ${count} 行，只看了表头`, names.join('\t')]); }
       const tables = await headers([file]), name = sheet ? sheetByOrder(sheet, tables.map(table => table.label)) : tables[0]?.label;
       const table = tables.find(item => item.label === name);
       if (!table) throw new Error('找不到这张工作表');
       // 员工只答应了看表头：工作表名照小鲸自己写的说，不把没告诉过它的名字带出去。
-      return { ...clip([`${sheet ? `工作表「${sheet}」` : '第一张工作表'}共 ${table.rows} 行，只看了表头`, table.headers.join('\t')]), truncated: false };
+      return clip([`${sheet ? `工作表「${sheet}」` : '第一张工作表'}数据 ${table.rows} 行，只看了表头`, table.headers.join('\t')]);
     }
     if (type === 'xlsx') {
-      const sheetName = sheet ? await sheetNamed(file, sheet) : (await worker({ tool: 'excel-sheets', files: [file], options: {} })).sheets?.[0];
-      const json = await worker({ tool: 'excel-json', files: [file], options: { sheetName } });
-      const records = JSON.parse(textOf(json.files[0].bytes));
-      const columns = records.length ? Object.keys(records[0]) : [];
-      const [from, to] = rowRange(rows, records.length);
-      const result = clip([`工作表「${sheetName}」共 ${records.length} 行，下面是第 ${from + 1} 到 ${to} 行`, columns.join('\t'), ...records.slice(from, to).map(record => columns.map(column => record[column]).join('\t'))]);
-      return { ...result, truncated: result.truncated || to < records.length };
+      const { total, from, to, lines } = await worker({ tool: 'excel-read', files: [file], options: { sheet, rows } });
+      const label = sheet ? `工作表「${sheet}」` : '第一张工作表';
+      const range = to === from + 1 ? String(to) : `${from + 1} 到 ${to}`;
+      return clip([`${label}共 ${total} 行，下面是第 ${range} 行`, ...lines]);
     }
     if (type === 'pdf') {
       const pages = textOf((await worker({ tool: 'pdf-text', files: [file], options: {} })).files[0].bytes).split(/\n\n(?=第 \d+ 页\n)/);

@@ -159,6 +159,94 @@ test('我的背景读《关于我》的正文；没有这篇或还是空的时�
   empty.f.unmount();
 });
 
+test('背景和笔记超长时明确拒绝，不返回不完整正文；刚好到上限时原样返回', async () => {
+  const path = '40-知识/工作方法/长笔记.md', background = '背'.repeat(6000), note = '笔'.repeat(8000);
+  const { f, store, api } = await shell(vault({ [aboutMePath]: background, [path]: note }));
+  assert.equal(await api.loadBackground(), background);
+  assert.equal((await api.loadNotes([path]))[0].content, note);
+  store.notes.set(aboutMePath, `${background}末尾要求`);
+  await assert.rejects(api.loadBackground(), error => error.code === 'background_too_long' && /关于我.*6000/.test(error.message));
+  store.notes.set(path, `${note}末尾要求`);
+  await assert.rejects(api.loadNotes([path]), error => error.code === 'note_too_long' && /长笔记.*8000/.test(error.message));
+  await assert.rejects(api.loadNotes(Array(6).fill(path)), error => error.code === 'notes_too_many' && /最多带 5 篇/.test(error.message));
+  f.unmount();
+});
+
+test('常用问法的真实本机存储：限制数量，防止覆盖另一窗口的修改，并保留损坏数据', async () => {
+  const { f, api } = await shell(), key = 'whalewing:aiweb-asks:http://fixture.local';
+  const first = [{ name: '第一条', question: '问题一' }], second = [...first, { name: '第二条', question: '问题二' }];
+  assert.equal(await api.saveAsks(first, []), true);
+  assert.deepEqual(api.savedAsks(), first);
+  await assert.rejects(api.saveAsks(Array.from({ length: 31 }, (_, i) => ({ name: `第 ${i} 条` })), first), error => error.code === 'asks_full' && /最多保存 30 条/.test(error.message));
+  assert.deepEqual(api.savedAsks(), first);
+  f.storage.set(key, JSON.stringify(second));
+  await assert.rejects(api.saveAsks([], first), error => error.code === 'asks_changed' && /其他窗口/.test(error.message));
+  assert.deepEqual(api.savedAsks(), second);
+  const bad = '{损坏的原数据'; f.storage.set(key, bad);
+  assert.throws(() => api.savedAsks(), error => error.code === 'asks_invalid' && /数据已损坏/.test(error.message));
+  await assert.rejects(api.saveAsks([], []), error => error.code === 'asks_invalid' && /原数据未改/.test(error.message));
+  assert.equal(f.storage.get(key), bad);
+  f.storage.set(key, JSON.stringify(first));
+  const setItem = f.browser.localStorage.setItem;
+  f.browser.localStorage.setItem = () => { throw new Error('存储不可写'); };
+  assert.equal(await api.saveAsks([], first), false);
+  assert.deepEqual(api.savedAsks(), first);
+  f.browser.localStorage.setItem = setItem;
+  f.unmount();
+});
+
+test('常用问法借助原生锁串行比较和写入，等待期间不写，另一窗口旧快照被拒绝', async t => {
+  const previous = Object.getOwnPropertyDescriptor(globalThis.navigator, 'locks');
+  let release;
+  let tail = new Promise(resolve => { release = resolve; });
+  const names = [];
+  Object.defineProperty(globalThis.navigator, 'locks', { configurable: true, value: {
+    request(name, fn) { names.push(name); const result = tail.then(fn); tail = result.catch(() => {}); return result; },
+  } });
+  t.after(() => { if (previous) Object.defineProperty(globalThis.navigator, 'locks', previous); else delete globalThis.navigator.locks; });
+  const { f, api } = await shell(), key = 'whalewing:aiweb-asks:http://fixture.local';
+  const first = [{ name: '第一窗口', question: '一' }], second = [{ name: '第二窗口', question: '二' }];
+  const writeFirst = api.saveAsks(first, []), writeSecond = api.saveAsks(second, []);
+  const rejected = assert.rejects(writeSecond, error => error.code === 'asks_changed');
+  assert.deepEqual(names, [key, key]);
+  assert.equal(f.storage.has(key), false, '取到锁之前不能写');
+  release();
+  assert.equal(await writeFirst, true);
+  await rejected;
+  assert.deepEqual(api.savedAsks(), first);
+  f.unmount();
+});
+
+test('没有原生锁时仍可保存，已陈旧的列表依然拒绝覆盖', async t => {
+  const previous = Object.getOwnPropertyDescriptor(globalThis.navigator, 'locks');
+  Object.defineProperty(globalThis.navigator, 'locks', { configurable: true, value: undefined });
+  t.after(() => { if (previous) Object.defineProperty(globalThis.navigator, 'locks', previous); else delete globalThis.navigator.locks; });
+  const { f, api } = await shell(), first = [{ name: '一' }];
+  assert.equal(await api.saveAsks(first, []), true);
+  await assert.rejects(api.saveAsks([{ name: '二' }], []), error => error.code === 'asks_changed');
+  assert.deepEqual(api.savedAsks(), first);
+  f.unmount();
+});
+
+test('历史问法缺字段可读取，损坏的条目字段保留原样并拒绝写入', async () => {
+  const { f, api } = await shell(), key = 'whalewing:aiweb-asks:http://fixture.local';
+  const legacy = [{ name: '旧格式' }];
+  f.storage.set(key, JSON.stringify(legacy));
+  assert.deepEqual(api.savedAsks(), legacy);
+  for (const item of [
+    { name: '坏条目', entries: 'kimi' }, { name: '坏条目', entries: [null] },
+    { name: '坏条目', notes: '笔记' }, { name: '坏条目', notes: [null] },
+    { name: '坏条目', notes: [{ path: 1 }] }, { name: '坏条目', notes: [{ path: 'a', title: {} }] },
+    { name: '坏条目', question: {} },
+  ]) {
+    const raw = JSON.stringify([item]); f.storage.set(key, raw);
+    assert.throws(() => api.savedAsks(), error => error.code === 'asks_invalid');
+    await assert.rejects(api.saveAsks([], []), error => error.code === 'asks_invalid');
+    assert.equal(f.storage.get(key), raw);
+  }
+  f.unmount();
+});
+
 // —— 提问台的界面：只核对组件的交互约定；真的打开网页、读写知识库由上面的接线测试和隔离环境走查证明。——
 const { createAiWebView } = await import('../features/ai-web/view.js');
 const { aiWebEntries, aiWebGuide, aiWebScenes } = await import('../features/ai-web/catalog.js');
@@ -237,7 +325,7 @@ test('常用问法：存下现在这一问，之后一点套用；删除先居�
   const p = page();
   nodes(p.render()).find(node => node.type === 'textarea').props.onChange({ target: { value: '帮我把周报改简洁\n先说结果' } });
   p.button(p.render(), '加进提问台 Kimi').props.onClick();
-  p.button(p.render(), '+ 把这一问存成常用').props.onClick();
+  await p.button(p.render(), '+ 把这一问存成常用').props.onClick();
   assert.deepEqual(p.stored.asks, [{ name: '帮我把周报改简洁', question: '帮我把周报改简洁\n先说结果', entries: ['kimi'], background: false, notes: [] }]);
   nodes(p.render()).find(node => node.type === 'textarea').props.onChange({ target: { value: '别的问题' } });
   p.button(p.render(), '从提问台去掉 Kimi').props.onClick();
@@ -248,8 +336,103 @@ test('常用问法：存下现在这一问，之后一点套用；删除先居�
   p.button(tree, '删除常用问法 帮我把周报改简洁').props.onClick();
   const confirm = nodes(p.render()).find(node => node.props?.title === '删除常用问法');
   assert.equal(confirm.props.danger, true); assert.equal(p.stored.asks.length, 1, '确认之前不删');
-  confirm.props.onConfirm();
+  await confirm.props.onConfirm();
   assert.deepEqual(p.stored.asks, []);
+});
+
+test('常用问法同名前缀不覆盖，满 30 条不再显示保存成功', async () => {
+  const p = page();
+  p.stored.asks = Array.from({ length: 28 }, (_, i) => ({ name: `旧问法${i}`, question: `旧问题${i}`, entries: ['kimi'], background: false, notes: [] }));
+  p.button(p.render(), '加进提问台 Kimi').props.onClick();
+  const setQuestion = value => nodes(p.render()).find(node => node.type === 'textarea').props.onChange({ target: { value } });
+  const save = () => p.button(p.render(), '+ 把这一问存成常用').props.onClick();
+  setQuestion('相同开头一二三四五六七八九第一种'); await save();
+  setQuestion('相同开头一二三四五六七八九第二种'); await save();
+  assert.equal(p.stored.asks.length, 30);
+  assert.notEqual(p.stored.asks[28].name, p.stored.asks[29].name);
+  assert.match(p.stored.asks[28].question, /第一种$/);
+  assert.match(p.stored.asks[29].question, /第二种$/);
+  const before = structuredClone(p.stored.asks);
+  setQuestion('这是第三十一条'); await save();
+  assert.deepEqual(p.stored.asks, before);
+  assert.match(p.toasts.at(-1).message, /最多保存 30 条/);
+  assert.equal(nodes(p.render()).find(node => node.type === 'textarea').props.value, '这是第三十一条');
+});
+
+test('删除常用问法写入失败时不隐藏条目、不关闭确认框、不报成功', async () => {
+  const p = page({ saveAsks: () => false });
+  p.stored.asks = [{ name: '要保留', question: '问题', entries: ['kimi'], background: false, notes: [] }];
+  p.button(p.render(), '删除常用问法 要保留').props.onClick();
+  const confirm = nodes(p.render()).find(node => node.props?.title === '删除常用问法');
+  await confirm.props.onConfirm();
+  assert.equal(p.stored.asks.length, 1);
+  assert.ok(p.button(p.render(), '要保留'));
+  assert.ok(nodes(p.render()).find(node => node.props?.title === '删除常用问法'));
+  assert.match(p.toasts.at(-1).message, /本机存储写不进去/);
+});
+
+test('保存等待期间重复点击只写一次，输入的草稿保留', async () => {
+  let release, calls = 0;
+  const waiting = new Promise(resolve => { release = resolve; });
+  const p = page({ saveAsks: async () => { calls++; await waiting; return true; } });
+  p.button(p.render(), '加进提问台 Kimi').props.onClick();
+  nodes(p.render()).find(node => node.type === 'textarea').props.onChange({ target: { value: '当前草稿' } });
+  const click = p.button(p.render(), '+ 把这一问存成常用').props.onClick;
+  const first = click(); click();
+  assert.equal(calls, 1);
+  assert.equal(p.button(p.render(), '+ 把这一问存成常用').props.disabled, true);
+  assert.equal(nodes(p.render()).find(node => node.type === 'textarea').props.value, '当前草稿');
+  release(); await first;
+  assert.ok(p.button(p.render(), '当前草稿'));
+});
+
+test('删除等待期间重复确认只写一次', async () => {
+  let release, calls = 0;
+  const waiting = new Promise(resolve => { release = resolve; });
+  const p = page({ saveAsks: async () => { calls++; await waiting; return true; } });
+  p.stored.asks = [{ name: '保留到成功', question: '问题' }];
+  p.button(p.render(), '删除常用问法 保留到成功').props.onClick();
+  const confirm = nodes(p.render()).find(node => node.props?.title === '删除常用问法');
+  const first = confirm.props.onConfirm(); confirm.props.onConfirm();
+  assert.equal(calls, 1);
+  assert.equal(nodes(p.render()).find(node => node.props?.title === '删除常用问法').props.busy, true);
+  assert.ok(p.button(p.render(), '保留到成功'));
+  release(); await first;
+  assert.equal(p.button(p.render(), '保留到成功'), undefined);
+});
+
+test('损坏的常用问法在页面报错，不会崩溃或覆盖原数据', async () => {
+  const { f, api } = await shell(), key = 'whalewing:aiweb-asks:http://fixture.local';
+  const raw = JSON.stringify([{ name: '损坏', entries: '不是数组' }]); f.storage.set(key, raw);
+  const p = page(api);
+  p.render();
+  assert.match(p.toasts.at(-1).message, /格式不对/);
+  p.button(p.render(), '加进提问台 Kimi').props.onClick();
+  nodes(p.render()).find(node => node.type === 'textarea').props.onChange({ target: { value: '保留草稿' } });
+  await p.button(p.render(), '+ 把这一问存成常用').props.onClick();
+  assert.match(p.toasts.at(-1).message, /格式不对/);
+  assert.equal(f.storage.get(key), raw);
+  assert.equal(nodes(p.render()).find(node => node.type === 'textarea').props.value, '保留草稿');
+  f.unmount();
+});
+
+test('其他窗口修改常用问法后保留新列表和当前问题，不覆盖并允许重试', async () => {
+  const { f, api } = await shell(), key = 'whalewing:aiweb-asks:http://fixture.local';
+  const old = [{ name: '旧问题', question: '旧内容', entries: ['kimi'], background: false, notes: [] }];
+  assert.equal(await api.saveAsks(old, []), true);
+  const p = page(api);
+  p.button(p.render(), '加进提问台 Kimi').props.onClick();
+  nodes(p.render()).find(node => node.type === 'textarea').props.onChange({ target: { value: '当前草稿' } });
+  const newer = [...old, { name: '别处新问题', question: '别处内容', entries: ['kimi'], background: false, notes: [] }];
+  f.storage.set(key, JSON.stringify(newer));
+  await p.button(p.render(), '+ 把这一问存成常用').props.onClick();
+  assert.deepEqual(api.savedAsks(), newer);
+  assert.ok(p.button(p.render(), '别处新问题'));
+  assert.equal(nodes(p.render()).find(node => node.type === 'textarea').props.value, '当前草稿');
+  assert.match(p.toasts.at(-1).message, /其他窗口改变/);
+  await p.button(p.render(), '+ 把这一问存成常用').props.onClick();
+  assert.deepEqual(api.savedAsks().map(item => item.name), ['旧问题', '别处新问题', '当前草稿']);
+  f.unmount();
 });
 
 test('目录指引：每条对得上内置入口，场景和角色都认得；选一个场景只列写了这个场景的入口，卡片上的话换成这件事上的拿手戏', () => {

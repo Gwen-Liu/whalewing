@@ -7,6 +7,7 @@ import { zipSync, strToU8 } from 'fflate';
 import { z } from 'zod';
 import { Vault } from '../src/vault.js';
 import { SkillLibrary } from '../src/skills.js';
+import { skillArea } from '../src/skill-files.js';
 import { WhalewingSkillProvider } from '../src/skill-provider.js';
 import { readPack, planServer, composePackServer, filesFromZip, packArea, planDetails } from '../src/plugin-packs.js';
 import { PackMarket, resolveSource, githubRepo, builtinMarkets } from '../src/pack-market.js';
@@ -186,6 +187,75 @@ test('插件包市场：鲸翼精选读本地，GitHub 市场读清单；读不�
   const removed = await market.removeMarket('github:owner/market', patience());
   assert.equal(removed.some(item => item.id === 'github:owner/market'), false);
   await assert.rejects(market.removeMarket('whalewing', patience()), { code: 'PACK_INPUT' }, '内置的市场不能移除');
+});
+
+/** 控制假 GitHub 的响应时机；文件读取与锁仍使用真实的临时技能库。 */
+async function controlledMarket(t) {
+  const { library } = await makeLibrary(t);
+  const pending = new Map(), waiters = new Map();
+  const fetch = url => new Promise(resolve => {
+    const repo = new URL(url).pathname.split('/').slice(1, 3).join('/');
+    pending.set(repo, () => resolve(new Response(JSON.stringify({ name: repo, plugins: [{ name: 'sample', source: './sample' }] }))));
+    waiters.get(repo)?.();
+  });
+  const market = new PackMarket(library.packs, { fetch });
+  const entered = (repo, operation) => Promise.race([
+    pending.has(repo) ? Promise.resolve() : new Promise(resolve => waiters.set(repo, resolve)),
+    operation.then(() => { throw new Error(`没有等到 ${repo} 的市场请求`); }),
+  ]);
+  const release = repo => {
+    assert.ok(pending.has(repo), `${repo} 应在等网络响应`);
+    pending.get(repo)(); pending.delete(repo);
+  };
+  return { library, market, entered, release };
+}
+
+test('并发添加不同市场：两次成功后都在清单里', async t => {
+  const { market, entered, release } = await controlledMarket(t);
+  // 两个添加都读完旧清单才结束网络检查；让它们先后持有真实文件锁。
+  const one = market.addMarket('owner/one', patience());
+  const two = market.addMarket('owner/two', patience());
+  await Promise.all([entered('owner/one', one), entered('owner/two', two)]);
+  release('owner/one'); await one;
+  release('owner/two'); await two;
+  assert.deepEqual((await market.userMarkets()).map(item => item.repo).sort(), ['owner/one', 'owner/two']);
+});
+
+test('并发添加同一市场：后完成的按最新清单拒绝重复', async t => {
+  const { market, entered, release } = await controlledMarket(t);
+  // 同一仓库两次都通过网络检查时，后完成的一次不能覆盖或重复添加。
+  const first = market.addMarket('owner/same', patience());
+  const second = market.addMarket('OWNER/same', patience());
+  await Promise.all([entered('owner/same', first), entered('OWNER/same', second)]);
+  const failed = assert.rejects(second, { code: 'PACK_INPUT', message: /已经在了/ });
+  release('owner/same'); await first;
+  release('OWNER/same'); await failed;
+  assert.equal((await market.userMarkets()).filter(item => item.id === 'github:owner/same').length, 1);
+});
+
+test('并发添加市场接近上限：后完成的按最新数量拒绝', async t => {
+  const { library, market, entered, release } = await controlledMarket(t);
+  const initial = Array.from({ length: 19 }, (_, i) => ({ repo: `seed/p${i}`, title: `p${i}` }));
+  await library.packs.files.locked(() => library.packs.files.atomic(`${skillArea}/pack-markets.json`, JSON.stringify(initial), patience()), patience());
+  const first = market.addMarket('owner/one', patience());
+  const second = market.addMarket('owner/two', patience());
+  await Promise.all([entered('owner/one', first), entered('owner/two', second)]);
+  const failed = assert.rejects(second, { code: 'PACK_INPUT', message: /最多加 20 个市场/ });
+  release('owner/one'); await first;
+  release('owner/two'); await failed;
+  assert.equal((await market.userMarkets()).length, 20);
+});
+
+test('添加市场等待网络时移除旧市场：添加完成不能让旧市场复活', async t => {
+  const { market, entered, release } = await controlledMarket(t);
+  const one = market.addMarket('owner/one', patience());
+  await entered('owner/one', one); release('owner/one'); await one;
+  // 添加等待网络时删掉旧市场，添加完成不能让旧市场复活。
+  const three = market.addMarket('owner/three', patience());
+  await entered('owner/three', three);
+  await market.removeMarket('github:owner/one', patience());
+  release('owner/three'); await three;
+  assert.deepEqual((await market.userMarkets()).map(item => item.repo), ['owner/three']);
 });
 
 test('装插件包：预览暂存，只装看过的那一份；技能交给 DSH 发现（停用后不发现），记录里带来源；卸载整个删掉', async t => {

@@ -167,6 +167,9 @@ export function outboundLinks(html, itemUrl) {
 /** SAX 仅读取条目必要字段；不展开实体、不保留全文，先窗口筛选再限候选。 */
 /** body：候选正文怎么取，{ max, longest }，见 newsExcerpt；不给就是第一段有效正文、最多 500 字。 */
 export function parseNewsFeed(xml, source, window, collectedAt, maxCandidates = 100, body = {}) {
+  return parseNewsFeedResult(xml, source, window, collectedAt, maxCandidates, body).items;
+}
+function parseNewsFeedResult(xml, source, window, collectedAt, maxCandidates, body) {
   if (Buffer.byteLength(xml, 'utf8') > newsLimits.maxResponseBytes || xml.includes('\uFFFD')) fail('NEWS_FEED', '订阅大小或文本解码异常');
   const parser = new SaxesParser({ xmlns: true }), stack = [], output = [], seen = new Set();
   // XHTML 的默认命名空间和显式前缀语义相同；在 SAX 边界统一，后续正文/链接消费不猜前缀。
@@ -203,10 +206,16 @@ export function parseNewsFeed(xml, source, window, collectedAt, maxCandidates = 
       const time = published(entry.published || entry.pubdate || entry.date || '');
       if (time && time >= window.start && time < window.cutoff && time <= collectedAt && entry.title && entry.link) {
         let url; try { url = newsUrl(entry.link.trim()); } catch { url = null; }
-        if (url && !seen.has(url) && output.length < maxCandidates) {
+        if (url && !seen.has(url)) {
           seen.add(url);
-          const links = outboundLinks([entry.description, entry.summary, entry.encoded, entry.content].filter(Boolean).join(' '), url);
-          output.push({ id: hash(url), title: plain(entry.title).slice(0, 240), url, publishedAt: time, eventTime: null, collectedAt, excerpt: newsExcerpt(entry.title, [entry.summary, entry.description, entry.encoded, entry.content], body), links, source: { ...source } });
+          // 订阅不保证新到旧；候选数组始终有界，相同发布时间插在已有条目之后。
+          const position = output.findIndex(candidate => candidate.publishedAt < time);
+          if (output.length < maxCandidates || position !== -1) {
+            const links = outboundLinks([entry.description, entry.summary, entry.encoded, entry.content].filter(Boolean).join(' '), url);
+            const candidate = { id: hash(url), title: plain(entry.title).slice(0, 240), url, publishedAt: time, eventTime: null, collectedAt, excerpt: newsExcerpt(entry.title, [entry.summary, entry.description, entry.encoded, entry.content], body), links, source: { ...source } };
+            if (output.length === maxCandidates) output.pop();
+            output.splice(position === -1 ? output.length : position, 0, candidate);
+          }
         }
       }
       entry = null; capture = null;
@@ -215,7 +224,7 @@ export function parseNewsFeed(xml, source, window, collectedAt, maxCandidates = 
   });
   parser.write(xml).close();
   if (!['rss', 'feed', 'rdf'].includes(root)) fail('NEWS_FEED', '返回内容不是 RSS/Atom 订阅');
-  return output;
+  return { items: output, omitted: seen.size - output.length };
 }
 
 export class News {
@@ -445,6 +454,9 @@ export class News {
       const tasks = await this.tasks(combined), own = tasks.find(t => t.sessionId === sessionId);
       if (tasks.length && !own) fail('NEWS_IDENTITY', '此 profile 的资讯计划属于另一会话');
       const candidates = [], sources = [], urls = new Set();
+      // 单源统计最多 100 条；多源继续均分总预算，不让聚合源占满全部候选。
+      const perSource = Math.min(100, Math.floor(newsLimits.maxCandidates / field.sources.length));
+      let limitedSources = 0, omitted = 0;
       for (const source of field.sources) {
         abort(combined);
         try {
@@ -454,7 +466,8 @@ export class News {
           // 每源均有候选预算，国内聚合源不会吞掉海外一手来源的全部名额。
           // 技巧领域要能照着做的做法：订阅同时给了短摘要和全文时取全文，给到 1500 字；别的领域照旧取摘要、500 字。
           const body = field.id === defaultTipsField.id ? { max: newsTipsExcerptLimit, longest: true } : { max: newsExcerptLimit };
-          const items = parseNewsFeed(response.body.content, source, window, new Date(this.now()).toISOString(), Math.floor(newsLimits.maxCandidates / field.sources.length), body);
+          const result = parseNewsFeedResult(response.body.content, source, window, new Date(this.now()).toISOString(), perSource, body), items = result.items;
+          if (result.omitted) { limitedSources++; omitted += result.omitted; }
           for (const item of items) if (!urls.has(item.url) && candidates.length < newsLimits.maxCandidates) { candidates.push(item); urls.add(item.url); }
           sources.push({ ...source, status: 'ok', candidates: items.length });
         } catch (error) { abort(combined); sources.push({ ...source, status: 'failed', message: String(error.message).slice(0, 400) }); }
@@ -466,11 +479,12 @@ export class News {
       const personal = Boolean(await this.me(combined)), week = await this.weekly(combined) ? this.lastWeek(fieldId, window.cutoff) : null;
       abort(combined);
       const receipt = randomUUID();
+      const selectionCoverage = `每源最多 ${perSource} 条，按发布时间从新到旧选取，相同时间保留订阅顺序。${limitedSources ? `${limitedSources} 个来源有 ${omitted} 条源内去重后的本期有效条目超出额度未纳入。` : ''}`;
       const cancel = () => this.forget(receipt);
       signal?.addEventListener('abort', cancel, { once: true });
-      this.receipts.set(receipt, { field, window, candidates, sources, personal, week, sessionId, taskId: own?.id ?? null, expires: this.now() + newsLimits.receiptMs, cleanup: () => signal?.removeEventListener('abort', cancel) });
+      this.receipts.set(receipt, { field, window, candidates, sources, selectionCoverage, personal, week, sessionId, taskId: own?.id ?? null, expires: this.now() + newsLimits.receiptMs, cleanup: () => signal?.removeEventListener('abort', cancel) });
       this.errors.delete(fieldId);
-      return { receipt, field, ...window, candidates, sources, ...(week?.size ? { lastWeek: [...week].map(([ref, pick]) => ({ ref, date: pick.date, title: pick.title })) } : {}), coverage: '仅覆盖配置订阅；媒体转载不是原始公告，excerpt 为空表示只有标题证据，须用 headline 分支；普通概括须引用有效正文，外链不证明已读取或确认官方归因。' };
+      return { receipt, field, ...window, candidates, sources, ...(week?.size ? { lastWeek: [...week].map(([ref, pick]) => ({ ref, date: pick.date, title: pick.title })) } : {}), coverage: `${selectionCoverage}仅覆盖配置订阅；媒体转载不是原始公告，excerpt 为空表示只有标题证据，须用 headline 分支；普通概括须引用有效正文，外链不证明已读取或确认官方归因。` };
     } catch (error) { this.errors.set(fieldId, { code: error.code ?? 'NEWS_FAILED', message: String(error.message).slice(0, 400) }); throw error; }
     finally { this.running.delete(fieldId); done.resolve(); }
   }
@@ -520,7 +534,7 @@ export class News {
       const rank = Object.keys(newsCategories);
       items.sort((a, b) => rank.indexOf(a.category) - rank.indexOf(b.category));
       abort(signal);
-      const report = contract.report.parse({ fieldId: field.id, fieldName: field.name, fieldRevision: field.revision, ...run.window, sessionId, completedAt: new Date(this.now()).toISOString(), items, sourceStatus: run.sources, status: run.sources.some(s => s.status === 'failed') ? 'partial' : items.length ? 'complete' : 'empty', ...(run.personal ? { personal: true } : {}), ...(picks.length ? { week: { picks } } : {}), coverage: '配置 RSS/Atom 来源精选；不足 8 条不补数，“跟我们的关系”为推断，标注“内测 / 传闻”的消息未经官方确认；“来源标题”仅投影原标题，不代表确认标题事实。有正文的自由概括未经自动语义核验。' });
+      const report = contract.report.parse({ fieldId: field.id, fieldName: field.name, fieldRevision: field.revision, ...run.window, sessionId, completedAt: new Date(this.now()).toISOString(), items, sourceStatus: run.sources, status: run.sources.some(s => s.status === 'failed') ? 'partial' : items.length ? 'complete' : 'empty', ...(run.personal ? { personal: true } : {}), ...(picks.length ? { week: { picks } } : {}), coverage: `${run.selectionCoverage}配置 RSS/Atom 来源精选；不足 8 条不补数，“跟我们的关系”为推断，标注“内测 / 传闻”的消息未经官方确认；“来源标题”仅投影原标题，不代表确认标题事实。有正文的自由概括未经自动语义核验。` });
       // 原生目录读取期间原轮次可取消或凭据到期，提交点重新核对当前凭据。
       if (this.receipts.get(input.receipt) !== run || run.expires <= this.now()) fail('NEWS_RECEIPT', '运行凭据在提交前已失效，请重新读取候选');
       // 写入报错时也可能已经落盘，日期索引无论成败都作废。

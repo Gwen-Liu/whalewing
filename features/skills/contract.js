@@ -14,7 +14,7 @@ export function skillLibraryContract(z) {
   const count = z.number().int().nonnegative();
   const state = z.enum(['candidate', 'active', 'disabled']);
   const input = z.discriminatedUnion('action', [
-    z.strictObject({ action: z.literal('list'), offset: count.optional() }),
+    z.strictObject({ action: z.literal('list'), offset: count.optional(), refresh: z.boolean().optional() }),
     z.strictObject({ action: z.literal('read'), id }),
     z.strictObject({ action: z.literal('create'), id, content: text.max(1048576), expectedHash: z.literal('') }),
     z.strictObject({ action: z.literal('update'), id, content: text.max(1048576), expectedHash: hash, expectedBaseHash: hash.optional() }),
@@ -48,9 +48,10 @@ export function skillLibraryContract(z) {
     editId: id.optional(), baseId: id.optional(), baseHash: hash.optional(), baseUpdated: z.literal(true).optional(), state: state.optional(), review: review.optional(),
     source: z.strictObject({ kind: z.literal('skills.sh'), id: text }).optional(),
   });
+  const skippedSkill = z.strictObject({ path: text, kind: z.enum(['directory_link', 'file_link', 'broken_link']), reason: text });
   const marketItem = z.strictObject({ id: text, source: text, name: text, installs: count, official: z.literal(true).optional() });
   const result = z.union([
-    z.strictObject({ entries: z.array(entry), offset: count, total: count, truncated: z.boolean() }),
+    z.strictObject({ entries: z.array(entry), offset: count, total: count, truncated: z.boolean(), skipped: z.array(skippedSkill).optional() }),
     z.strictObject({ entry: entry.extend({ content: text, sourcePaths: z.array(text).optional() }).nullable() }),
     z.strictObject({ id, removed: z.literal(true) }),
     z.strictObject({ id, reset: z.literal(true), baseId: id }),

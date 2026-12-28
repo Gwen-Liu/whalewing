@@ -112,7 +112,10 @@ test('卡片和记录写的话：看哪里照实说，没写范围就是从头�
   assert.equal(readWhere({ sheet: '报价', rows: 'header' }, 'xlsx'), '工作表「报价」，只看表头（第一行），不看下面的数据');
   assert.equal(readWhere({ rows: 'header' }, 'csv'), '只看表头（第一行），不看下面的数据');
   assert.equal(readWhere({}, 'xlsx'), '第一张工作表，从头看起，最多 2 万字');
-  assert.equal(readWhere({ rows: '只看一点点' }, 'txt'), '从头看起，最多 2 万字', '认不出的范围实际会从头读，不照抄小鲸写的');
+  for (const rows of ['只看一点点', '3-2', '0', '2,5', '9007199254740992']) {
+    assert.throws(() => readWhere({ rows }, 'xlsx'), /范围无效/, '无效范围不应变成从头读取');
+  }
+  assert.throws(() => readWhere({ rows: '只看一点点' }, 'txt'), /范围无效/);
   const read = { name: '报价单.xlsx', where: '第 1-50 行' };
   assert.match(readLine({ ...read, how: 'first' }), /^你点了“这一单里这个文件都可以”：小鲸看了「报价单\.xlsx」/);
   assert.match(readLine({ ...read, how: 'once' }), /^你点了“只这一次”/);

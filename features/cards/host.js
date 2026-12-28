@@ -31,6 +31,7 @@ export default class Cards extends Service {
     });
     // 阅读设置、划线、存过哪些：和书架同一个目录。知识库的读写交给底座；peek 不初始化知识库，给每日资讯读《关于我》用。
     this.reading = new Reading({
+      library: this.library,
       directory: signal => this.host.profileDirectory(signal),
       validate: { state: value => contract.reading.state.parse(value) },
       knowledge: {
@@ -145,13 +146,19 @@ export default class Cards extends Service {
       if (!this.ctx.get('schedule')) return this.ctx.whalewingAutomation.automation.catalog(signal);
       const state = await this.newsOwner(signal).then(async owner => { await owner.initialize(); return owner.lifecycleTable; });
       if (state.get('default-news')?.accepted) return this.ctx.whalewingAutomation.automation.catalog(signal);
-      const catalog = await this.ctx.whalewingAutomation.automation.catalog(signal);
-      if (catalog.issues.length) fail('AUTOMATION_IDENTITY', '资讯默认计划等待原任务身份恢复；请在设置中重试');
-      const existing = catalog.tasks.filter(task => task.purpose === 'news');
-      if (existing.length > 1) fail('AUTOMATION_CONFLICT', '发现多条资讯计划，请先核对原任务');
-      if (existing.length) {
+      const inspectCatalog = async (nextSignal = signal) => {
+        const latest = await this.ctx.whalewingAutomation.automation.catalog(nextSignal);
+        if (!latest.available) return { latest, unavailable: true, existing: [] };
+        if (latest.issues.length) fail('AUTOMATION_IDENTITY', '资讯默认计划等待原任务身份恢复；请在设置中重试');
+        const existing = latest.tasks.filter(task => task.purpose === 'news');
+        if (existing.length > 1) fail('AUTOMATION_CONFLICT', '发现多条资讯计划，请先核对原任务');
+        return { latest, unavailable: false, existing };
+      };
+      const initial = await inspectCatalog(signal);
+      if (initial.unavailable) return initial.latest;
+      if (initial.existing.length) {
         await state.put('default-news', { accepted: true });
-        return catalog;
+        return initial.latest;
       }
       let pending = state.get('default-news');
       const fresh = !pending;
@@ -160,7 +167,23 @@ export default class Cards extends Service {
         // 先保存身份再调用宿主；未知接纳只恢复同一身份，绝不另建会话。
         await state.put('default-news', pending);
       }
-      await this.createNewsSession(pending.sessionId, signal, fresh);
+      let recoveredCatalog = null;
+      await this.createNewsSession(pending.sessionId, signal, fresh, async nextSignal => {
+        // 工作区关联完成后、写入用途认领前再核对一次最新目录，防止关联期间出现服务不可用、身份异常或同类任务导致误认领与误提交。
+        const current = await inspectCatalog(nextSignal);
+        if (current.unavailable) fail('SCHEDULE_DISABLED', 'DSH 定时服务尚未就绪；请稍后重试');
+        if (current.existing.length) {
+          const own = current.existing.find(task => task.sessionId === pending.sessionId);
+          if (own) {
+            await state.put('default-news', { accepted: true });
+            recoveredCatalog = current.latest;
+            return false;
+          }
+          fail('SCHEDULE_EXISTS', '此内置用途已有活动计划，请打开原会话管理');
+        }
+        return true;
+      });
+      if (recoveredCatalog) return recoveredCatalog;
       // 启动时和每日记忆、每周思考的默认任务同时提交，排队等前一个提交结束，不因 BUSY 落空。
       await this.manageSchedules({ action: 'create', sessionId: pending.sessionId, purpose: 'news' }, signal, { waitForWrites: true });
       await state.put('default-news', { accepted: true });
@@ -171,7 +194,9 @@ export default class Cards extends Service {
   }
 
   /** 资讯会话和每日记忆、每周思考的会话同一套做法，由定时任务功能负责。 */
-  createNewsSession(sessionId, signal, fresh = false) { return this.ctx.whalewingAutomation.claimTaskSession(sessionId, 'news', signal, fresh); }
+  createNewsSession(sessionId, signal, fresh = false, beforeClaim) {
+    return this.ctx.whalewingAutomation.claimTaskSession(sessionId, 'news', signal, fresh, undefined, beforeClaim);
+  }
   async manageSchedules(raw, signal, { waitForWrites = false } = {}) {
     try {
       const input = contract.scheduleInput.parse(raw);

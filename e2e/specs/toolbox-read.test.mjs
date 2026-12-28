@@ -29,10 +29,10 @@ test('小鲸要看内容时先问：没点头之前内容不到模型；“这�
   const quote = await workbook('报价单.xlsx', '报价', [['客户', '金额'], ['甲方一号', 100], ['甲方二号', 200], ['甲方三号', 300]]);
   const pay = await workbook('工资表.xlsx', '6月', [['姓名', '工资'], ['机密员工', 88888]]);
   model.script(
-    toolbox({ action: 'read', file: 'f1', rows: '1-2', reason: '汇总前先看有哪些列' }),
+    toolbox({ action: 'read', file: 'f1', rows: '2-3', reason: '汇总前先看前两个客户' }),
     toolbox({ action: 'read', file: 'f2', reason: '核对人员成本' }),
     toolbox({ action: 'read', file: 'f2', reason: '真的需要核对' }),
-    toolbox({ action: 'read', file: 'f1', sheet: '报价', rows: '3-3', reason: '接着看剩下的' }),
+    toolbox({ action: 'read', file: 'f1', sheet: '报价', rows: '4-4', reason: '接着看剩下的' }),
     toolbox({ action: 'finish', message: '三个客户，合计 600。工资表没有看。' }),
   );
   await withPage(browser, t, async ({ page, errors }) => {
@@ -44,8 +44,8 @@ test('小鲸要看内容时先问：没点头之前内容不到模型；“这�
     await section.getByRole('button', { name: '交给小鲸' }).click();
     const first = section.getByRole('group', { name: '小鲸想看「报价单.xlsx」的内容' });
     await first.waitFor({ timeout: 60_000 });
-    assert.match(await textOf(first), /第一张工作表，第 1-2 行/);
-    assert.match(await textOf(first), /汇总前先看有哪些列/);
+    assert.match(await textOf(first), /第一张工作表，第 2-3 行/);
+    assert.match(await textOf(first), /汇总前先看前两个客户/);
     assert.match(await textOf(first), /只发给你在 DSH 里配的模型/);
     assert.match(await textOf(section.locator('.ww-ws-status')), /等你点头/);
     assert.ok(!seen().includes('甲方一号'), '没点头之前，内容没有到模型');
@@ -75,10 +75,37 @@ test('小鲸要看内容时先问：没点头之前内容不到模型；“这�
     assert.equal(lines.length, 3, lines.join('\n'));
     assert.match(lines[0], /^你点了“这一单里这个文件都可以”：小鲸看了「报价单\.xlsx」的内容/);
     assert.equal(lines[1], '你没让看：小鲸没读「工资表.xlsx」的内容。');
-    assert.match(lines[2], /小鲸看了「报价单\.xlsx」的内容（工作表「报价」，第 3 行），没有再问。$/);
+    assert.match(lines[2], /小鲸看了「报价单\.xlsx」的内容（工作表「报价」，第 4 行），没有再问。$/);
     assert.ok(seen().includes('甲方三号'), '同一个文件第二次看没有再问');
     assert.ok(!seen().includes('机密员工') && !seen().includes('88888'), '工资表的内容从头到尾没有到模型');
     await look(page, 'read-permit-done.png');
+    assert.deepEqual(errors, []);
+  });
+});
+
+test('只这一次看第 2 行：授权卡、模型实际收到的数据和记录都按原表行号', async t => {
+  const file = await workbook('样本.xlsx', '颜色', [['色名', '代码'], ['蓝色', 'BLUE7421'], ['绿色', 'GREEN7382']]);
+  const from = model.requests.length, sent = () => JSON.stringify(model.requests.slice(from));
+  model.script(
+    toolbox({ action: 'read', file: 'f1', rows: '2', reason: '核对第二行' }),
+    toolbox({ action: 'finish', message: '已核对第二行。' }),
+  );
+  await withPage(browser, t, async ({ page, errors }) => {
+    await openWhaleWing(page, dsh.url);
+    await openTab(page, '办公工坊');
+    const section = page.locator('section.ww-ws[aria-label=办公工坊]');
+    await section.locator('input[type=file]').first().setInputFiles([file]);
+    await section.locator('textarea').first().fill('核对第二行的代码');
+    await section.getByRole('button', { name: '交给小鲸' }).click();
+    const card = section.getByRole('group', { name: '小鲸想看「样本.xlsx」的内容' });
+    await card.waitFor({ timeout: 60_000 });
+    assert.match(await textOf(card), /第一张工作表，第 2 行/);
+    assert.doesNotMatch(sent(), /BLUE7421|GREEN7382/);
+    await card.getByRole('button', { name: '只这一次' }).click();
+    await section.getByText('已核对第二行。').waitFor({ timeout: 60_000 });
+    assert.match(sent(), /BLUE7421/);
+    assert.doesNotMatch(sent(), /GREEN7382/);
+    assert.match(await textOf(section.locator('.ww-ws-seen.read')), /只这一次.*第 2 行/);
     assert.deepEqual(errors, []);
   });
 });

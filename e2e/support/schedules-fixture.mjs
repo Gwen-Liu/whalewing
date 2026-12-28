@@ -53,7 +53,7 @@ const writeJson = (file, value) => { fs.mkdirSync(path.dirname(file), { recursiv
  * 在 DSH 启动前写一条每天运行的自建任务和它的两次送达：前天按时送达，昨天晚 10 分钟送达（开机后补上的那种）。
  * 每天的时刻取离现在约 12 小时的整点，测试期间不会到点。返回任务名、会话、下一次时间和两条送达（旧的在前）。
  */
-export function seedDeliveredTask({ home }, { title = '鲸翼测试-送达未知', prompt = '测试任务：只有送达回执，没有运行结果', now = Date.now() } = {}) {
+export function seedDeliveredTask({ home }, { title = '鲸翼测试-送达未知', prompt = '测试任务：只有送达回执，没有运行结果', now = Date.now(), expertId = null, expertName = '' } = {}) {
   const directory = path.join(home, 'whalewing-tasks');
   fs.mkdirSync(directory, { recursive: true });
   const cwd = fs.realpathSync.native(directory);
@@ -75,6 +75,10 @@ export function seedDeliveredTask({ home }, { title = '鲸翼测试-送达未知
     { type: 'approval/policy', seq: 2, time: created + 6, data: { policy: 'ask' } },
     { type: 'command/run', seq: 3, time: created + 28, data: { commandId, name: 'whalewing', source: { kind: 'user' } } },
     { type: 'command/done', seq: 4, time: created + 29, data: { commandId, kind: 'success', text: JSON.stringify({ action: 'automation_claim', purpose: 'custom' }) } },
+    ...(expertId ? [
+      { type: 'command/run', seq: 5, time: created + 32, data: { commandId: `${commandId}-exp`, name: 'whalewing-expert', args: JSON.stringify({ expertId }), source: { kind: 'user' } } },
+      { type: 'command/done', seq: 6, time: created + 33, data: { commandId: `${commandId}-exp`, kind: 'success', text: JSON.stringify({ expertId, name: expertName || expertId }) } },
+    ] : []),
   ];
   // 和 DSH 一样分帧写：第一帧只放会话信息那一行，之后每批事件一帧，每帧带校验和。
   const frame = lines => zlib.zstdCompressSync(Buffer.from(lines.map(event => `${JSON.stringify(event)}\n`).join('')), { params: { [zlib.constants.ZSTD_c_checksumFlag]: 1 } });
@@ -119,4 +123,83 @@ export function storedTasks(home) {
 export function storedWorkspaces(home) {
   const file = path.join(home, 'storages', 'workspace.json');
   return Object.entries(JSON.parse(fs.readFileSync(file, 'utf8')).tables?.workspaces ?? {}).map(([id, value]) => ({ id, ...value }));
+}
+
+/**
+ * 模拟从旧版鲸翼升级的已有数据目录：
+ * - 每日记忆（已暂停，固定 ID/sessionId，带 1 条历史送达）
+ * - 每周思考（已启用，固定 ID/sessionId）
+ * - 每日资讯（已启用，固定 ID/sessionId，带 1 条北京时间 07:30 提前送达记录以验证 08:00 切期显示）
+ * - 研发专家自定义定时任务（已启用，固定 ID/sessionId，带 1 条历史送达）
+ */
+export function seedUpgradeProfile({ home }, { now = Date.now() } = {}) {
+  const directory = path.join(home, 'whalewing-tasks');
+  fs.mkdirSync(directory, { recursive: true });
+  const cwd = fs.realpathSync.native(directory);
+  const workspaceId = randomUUID();
+  const created = now - 5 * day;
+  const frame = lines => zlib.zstdCompressSync(Buffer.from(lines.map(event => `${JSON.stringify(event)}\n`).join('')), { params: { [zlib.constants.ZSTD_c_checksumFlag]: 1 } });
+  const writeSession = (sessionId, purpose, expert = null) => {
+    const commandId = `cmd-${randomUUID().slice(0, 8)}`;
+    const events = [
+      { type: 'session', version: 4, id: sessionId, createdAt: created, cwd, isSeeded: false, delegationDepth: 0, agentPreset: 'standard' },
+      { type: 'permission/preset', seq: 0, time: created + 4, data: { preset: 'workspace-write' } },
+      { type: 'sandbox/mode', seq: 1, time: created + 6, data: { mode: 'workspace-write' } },
+      { type: 'approval/policy', seq: 2, time: created + 6, data: { policy: 'ask' } },
+      { type: 'command/run', seq: 3, time: created + 20, data: { commandId, name: 'whalewing', source: { kind: 'user' } } },
+      { type: 'command/done', seq: 4, time: created + 21, data: { commandId, kind: 'success', text: JSON.stringify({ action: 'automation_claim', purpose }) } },
+      ...(expert ? [
+        { type: 'command/run', seq: 5, time: created + 25, data: { commandId: `${commandId}-e`, name: 'whalewing-expert', args: JSON.stringify({ expertId: expert.id }), source: { kind: 'user' } } },
+        { type: 'command/done', seq: 6, time: created + 26, data: { commandId: `${commandId}-e`, kind: 'success', text: JSON.stringify({ expertId: expert.id, name: expert.name }) } },
+      ] : []),
+    ];
+    const log = path.join(home, 'sessions', projectKey(cwd), sessionId, 'session.v4.jsonl.zstd');
+    fs.mkdirSync(path.dirname(log), { recursive: true });
+    fs.writeFileSync(log, Buffer.concat([frame(events.slice(0, 1)), frame(events.slice(1, 4)), frame(events.slice(4))]));
+  };
+
+  const today = beijingParts(now);
+  const early0730 = beijingTime(today.year, today.month, today.day, 7, 30);
+  const earlyIssueDay = beijingParts(early0730 - day);
+  const earlyIssueShort = `${pad(earlyIssueDay.month)}/${pad(earlyIssueDay.day)}`;
+  const [nextMem] = nextClockRuns(now, { hour: 1, minute: 0 }, 1);
+  const [nextThink] = nextClockRuns(now, { hour: 7, minute: 0, weekdays: [1] }, 1);
+  const [nextNews] = nextClockRuns(now, { hour: 8, minute: 0 }, 1);
+  const [nextCustom] = nextClockRuns(now, { hour: (today.hour + 12) % 24, minute: 0 }, 1);
+
+  const items = {
+    knowledge: { id: 'upg-mem-1', sessionId: 'whalewing-auto-upg-mem', title: '每日记忆', prompt: '旧版已存每日记忆', kind: 'daily', time: '01:00:00.000', scheduledAt: new Date(nextMem).toISOString(), status: 'paused', purpose: 'knowledge', delivery: { scheduledAt: new Date(nextMem - day).toISOString(), deliveredAt: new Date(nextMem - day + 1000).toISOString(), messageId: 'msg-upg-mem' } },
+    thinking: { id: 'upg-think-1', sessionId: 'whalewing-auto-upg-think', title: '每周思考', prompt: '旧版已存每周思考', kind: 'weekly', time: '07:00:00.000', weekdays: [1], scheduledAt: new Date(nextThink).toISOString(), status: 'active', purpose: 'thinking' },
+    news: { id: 'upg-news-1', sessionId: 'whalewing-auto-upg-news', title: '每日资讯', prompt: '旧版已存每日资讯', kind: 'daily', time: '08:00:00.000', scheduledAt: new Date(nextNews).toISOString(), status: 'active', purpose: 'news', delivery: { scheduledAt: new Date(early0730).toISOString(), deliveredAt: new Date(early0730 + 2000).toISOString(), messageId: 'msg-upg-news-0730' } },
+    custom: { id: 'upg-exp-1', sessionId: 'whalewing-auto-upg-exp', title: '旧版专家巡检', prompt: '保留的专家巡检指令', kind: 'daily', time: `${pad((today.hour + 12) % 24)}:00:00.000`, scheduledAt: new Date(nextCustom).toISOString(), status: 'active', purpose: 'custom', expert: { id: 'development', name: '研发专家' }, delivery: { scheduledAt: new Date(nextCustom - day).toISOString(), deliveredAt: new Date(nextCustom - day + 1000).toISOString(), messageId: 'msg-upg-exp' } },
+  };
+
+  const tasks = {};
+  for (const item of Object.values(items)) {
+    writeSession(item.sessionId, item.purpose, item.expert ?? null);
+    const record = { id: item.id, kind: item.kind, title: item.title, prompt: item.prompt, time: item.time, timeZone: 'Asia/Shanghai', scheduledAt: item.scheduledAt, ...(item.weekdays ? { weekdays: item.weekdays } : {}) };
+    tasks[item.id] = {
+      sessionId: item.sessionId,
+      record,
+      status: item.status,
+      ...(item.delivery ? { lastDelivery: item.delivery, deliveryHistory: { records: [{ ...item.delivery, prompt: item.prompt }], earlierRecordsUnavailable: false } } : {}),
+    };
+  }
+  const stamp = new Date(created).toISOString();
+  writeJson(path.join(home, 'storages', 'workspace.json'), {
+    unit: { name: 'workspace', version: 2 },
+    global: { initialized: true, workspaceIds: [workspaceId], archivedSessionIds: [], pinnedSessionIds: [] },
+    tables: { workspaces: { [workspaceId]: { path: cwd, title: '鲸翼定时任务', sessionIds: Object.values(items).map(item => item.sessionId), createdAt: stamp, updatedAt: stamp } } },
+  });
+  writeJson(path.join(home, 'storages', 'schedule.json'), { unit: { name: 'schedule', version: 1 }, global: null, tables: { tasks } });
+  return { items, earlyIssueShort };
+}
+
+/** 读鲸翼扩展任务落盘状态（含 pausedAt、excluded、since 等）。 */
+export function storedExtensionTasks(home) {
+  const folder = path.join(home, 'storages');
+  if (!fs.existsSync(folder)) return [];
+  const file = fs.readdirSync(folder).find(entry => /^whalewing_extension_tasks_[a-f0-9]+\.json$/.test(entry));
+  if (!file) return [];
+  return Object.values(JSON.parse(fs.readFileSync(path.join(folder, file), 'utf8')).tables?.tasks ?? {});
 }

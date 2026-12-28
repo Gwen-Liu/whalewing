@@ -87,6 +87,9 @@ test('只认定时消息：人工消息不记运行，部分领取、撤下、�
   l = log();
   state = fold([l.insert(0, scheduled('a')), l.insert(1, scheduled('b')), l.claim(0, 1, 'next-turn'), l.end('completed'), l.claim(0, 1), l.end('aborted')]);
   assert.deepEqual(states(state), { a: 'completed', b: 'interrupted' });
+  // 交错排队时各自记录实际领取 startedSeq 与结束 endedSeq，不与入队序号 seq 混淆。
+  assert.equal(state.runs[0].seq, 0); assert.equal(state.runs[0].startedSeq, 2); assert.equal(state.runs[0].endedSeq, 3);
+  assert.equal(state.runs[1].seq, 1); assert.equal(state.runs[1].startedSeq, 4); assert.equal(state.runs[1].endedSeq, 5);
 });
 
 test('与运行无关的事件和异常输入不改变状态引用，也不抛错；记录只留最近 50 次', () => {

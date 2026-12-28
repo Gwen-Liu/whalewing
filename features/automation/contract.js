@@ -74,7 +74,8 @@ export function automationContract(z) {
     registered: z.boolean(), description: text.optional(), readSessions: z.boolean().optional(), since: z.number().optional(),
   });
   // outdated：内置任务的指令不是当前版本（比如升级前建的“DSH 工作知识整理”），页面提示员工点一下换成新版。
-  const managed = entry.extend({ purpose, ...presentation, outdated: z.literal(true).optional(), extension: owner.optional() });
+  // expertId：自建任务归属哪位专家（由服务端从会话权威投影附带，重启冷会话时也能立即在专家详情里看到），不进 expected。
+  const managed = entry.extend({ purpose, ...presentation, outdated: z.literal(true).optional(), extension: owner.optional(), expertId: text.optional() });
   const result = z.union([
     z.strictObject({ available: z.boolean(), controls: z.boolean().optional(), tasks: z.array(managed), legacyTasks: z.array(entry), issues: z.array(z.strictObject({ sessionId: text, message: text })) }),
     z.strictObject({ task: z.union([record, managed]), recovered: z.boolean() }),

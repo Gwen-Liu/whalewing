@@ -1,4 +1,4 @@
-import { createHash } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import { z } from 'zod';
 import { defineDomain, domainTable } from '@deepseek-ai/dsh-storage-domain';
 import { fail } from './vault.js';
@@ -49,6 +49,8 @@ export const template = ref => `\${credential:${ref}}`;
 const slug = value => String(value).toUpperCase().replace(/[^A-Z0-9]+/g, '_').replace(/^_+|_+$/g, '') || 'X';
 /** 鲸翼给密钥起的名字：WHALEWING_MCP_<英文名>_ENV_<变量> / _HEADER_<请求头> / _URL。 */
 export const secretRef = (name, kind, key) => ['WHALEWING_MCP', slug(name), kind, ...(key === undefined ? [] : [slug(key)])].join('_');
+const freshRef = (name, kind, key) => `${secretRef(name, kind, key)}_V_${randomUUID().replaceAll('-', '_').toUpperCase()}`;
+const freshOwnRef = ref => ownRef(ref) && /_V_[0-9A-F]{8}_[0-9A-F]{4}_[0-9A-F]{4}_[0-9A-F]{4}_[0-9A-F]{12}$/.test(ref);
 const ownRef = ref => typeof ref === 'string' && ref.startsWith('WHALEWING_MCP_');
 const ownRefFor = (ref, name) => typeof ref === 'string' && typeof name === 'string' && name.length > 0 && ref.startsWith(`WHALEWING_MCP_${slug(name)}_`);
 
@@ -95,7 +97,7 @@ function plainEntry(raw) {
   if (Number.isFinite(raw.startupTimeoutMs) && raw.startupTimeoutMs !== 30_000) out.startupTimeoutMs = raw.startupTimeoutMs;
   return out;
 }
-/** 一条 MCP 引用的全部凭据名。 */
+/** 只有整字段引用才能被表单当作独立的密钥项管理。 */
 const refsIn = value => [value?.url, ...Object.values(value?.env ?? {}), ...Object.values(value?.headers ?? {})].map(refOf).filter(Boolean);
 const ANY_TEMPLATE = /\$\{\s*credential\s*:/i;
 /**
@@ -121,7 +123,17 @@ const packCredentialIssue = '这条 MCP 的配置里直接引用了你电脑上�
 export class McpServers {
   constructor(ctx, { meta, notes, legacy, loadClient = () => import(MCP_CLIENT), now = () => Date.now(), packEnabled = () => true }) {
     this.ctx = ctx; this.meta = meta; this.notes = notes; this.legacy = legacy; this.loadClient = loadClient; this.now = now; this.packEnabled = packEnabled;
-    this.registered = new Map(); this.closed = false;
+    this.registered = new Map(); this.closed = false; this.mutations = new Map();
+  }
+
+  /** 同一条 MCP 的写操作按顺序执行，避免异步写凭据期间另一操作改变配置。 */
+  async withMutation(name, operation) {
+    const previous = this.mutations.get(name) ?? Promise.resolve();
+    // 上一次操作失败也不能让后续操作永远停在队列里；失败已返回给当次调用者。
+    const next = previous.catch(() => undefined).then(operation);
+    this.mutations.set(name, next);
+    try { return await next; }
+    finally { if (this.mutations.get(name) === next) this.mutations.delete(name); }
   }
 
   get manager() { return this.ctx.get('mcpManager'); }
@@ -141,7 +153,7 @@ export class McpServers {
     const ns = this.namespace();
     const found = this.settings?.describe().find(item => item.ns === ns);
     if (!found || !this.manager) fail('MCP_MANAGER', 'DSH 的 MCP 管理器没有加载，MCP 暂时用不了；请确认 DSH 是 0.2.2-rc.3 或更新的版本');
-    return { ns, revision: found.revision, servers: found.value?.servers ?? {}, user: found.user?.servers ?? {} };
+    return { ns, revision: found.revision, servers: found.value?.servers ?? {}, user: found.user?.servers ?? {}, base: found.base?.servers ?? {} };
   }
 
   /** 一次写进 DSH 配置（几处改动用同一个修订号，别处刚改过就被 DSH 拒绝）。 */
@@ -164,19 +176,24 @@ export class McpServers {
     catch { /* 工具服务未就绪时返回空列表 */ return []; }
   }
 
-  /** 老式写法：配置文件里直接写的 dsh-mcp-client 行（不归 MCP 管理器管），只读列出。 */
-  staticServers() {
+  /** 老式写法：配置文件里直接写的 dsh-mcp-client 行（不归 MCP 管理器管）。 */
+  *staticEntries() {
     const loader = this.ctx.get('loader');
-    if (!loader?.entries) return [];
+    if (!loader?.entries) return;
+    for (const item of loader.entries()) {
+      if (item?.options?.name !== MCP_CLIENT) continue;
+      if (item.parent?.tree?.ctx?.fiber?.entry?.options?.name === MCP_MANAGER) continue;
+      yield item.options;
+    }
+  }
+
+  staticServers() {
     const found = [];
     try {
-      for (const item of loader.entries()) {
-        if (item?.options?.name !== MCP_CLIENT) continue;
-        const config = item.options.config ?? {};
+      for (const options of this.staticEntries()) {
+        const config = options.config ?? {};
         if (typeof config.serverName !== 'string') continue;
-        // MCP 管理器自己挂的实例不算（它们挂在管理器下面，不是 profile 的行）。
-        if (item.parent?.tree?.ctx?.fiber?.entry?.options?.name === MCP_MANAGER) continue;
-        found.push({ name: config.serverName, transport: config.transport === 'stdio' ? 'stdio' : 'streamable-http', target: config.transport === 'stdio' ? [config.command, ...(Array.isArray(config.args) ? config.args : [])].filter(part => typeof part === 'string').join(' ').slice(0, 500) : maskUrl(String(config.url ?? '')), enabled: !item.options.disabled });
+        found.push({ name: config.serverName, transport: config.transport === 'stdio' ? 'stdio' : 'streamable-http', target: config.transport === 'stdio' ? [config.command, ...(Array.isArray(config.args) ? config.args : [])].filter(part => typeof part === 'string').join(' ').slice(0, 500) : maskUrl(String(config.url ?? '')), enabled: !options.disabled });
       }
     } catch { /* 读不到就当没有 */ }
     return found;
@@ -311,16 +328,19 @@ export class McpServers {
   }
 
   /**
-   * 卸载插件包：它带的 MCP 撤回、记录删掉，凭据库里鲸翼给它们存的密钥也删。
+   * 卸载插件包：它带的 MCP 撤回、记录删掉，只清理没有其他 MCP 引用的新式密钥。
    * only 给了名字时只撤这几个（插件包更新到新版、新版去掉了某个 MCP，2026-11-18）。
    */
   async removePack(pack, only) {
     const names = [...this.meta.entries()].filter(([name, meta]) => meta.pack === pack && (!only || only.includes(name))).map(([name]) => name);
     for (const name of names) {
-      const meta = this.meta.get(name);
-      this.unregister(name);
-      await this.meta.delete(name);
-      for (const ref of refsIn(meta.entry)) if (ownRef(ref)) await this.credentials?.unset(ref).catch(() => {});
+      await this.withMutation(name, async () => {
+        const meta = this.meta.get(name);
+        if (meta?.pack !== pack) return;
+        await this.meta.delete(name);
+        this.unregister(name);
+        await this.dropRefs(meta.entry);
+      });
     }
     return names;
   }
@@ -337,7 +357,7 @@ export class McpServers {
       const key = row.name.trim();
       if (!row.secret) return [key, row.value ?? ''];
       const kept = refOf(previousMap?.[key]);
-      if (row.value) { const ref = kept ?? secretRef(server.name, kind, key); secrets.set(ref, row.value); return [key, template(ref)]; }
+      if (row.value) { const ref = missingOk ? (kept ?? secretRef(server.name, kind, key)) : freshRef(server.name, kind, key); secrets.set(ref, row.value); return [key, template(ref)]; }
       if (kept) return [key, template(kept)];
       // 搬家时旧密钥丢了：照样写成引用，DSH 显示“等密钥”，员工补上就行。
       if (missingOk) return [key, template(secretRef(server.name, kind, key))];
@@ -353,7 +373,7 @@ export class McpServers {
     } else {
       if (server.urlSecret) {
         const kept = refOf(previous?.url);
-        if (server.url) { const ref = kept ?? secretRef(server.name, 'URL'); secrets.set(ref, server.url); value.url = template(ref); }
+        if (server.url) { const ref = missingOk ? (kept ?? secretRef(server.name, 'URL')) : freshRef(server.name, 'URL'); secrets.set(ref, server.url); value.url = template(ref); }
         else if (kept) value.url = template(kept);
         else if (missingOk) value.url = template(secretRef(server.name, 'URL'));
         else fail('MCP_SECRET', '地址里带着密钥，第一次保存要填上整条地址');
@@ -370,14 +390,38 @@ export class McpServers {
     for (const [ref, value] of secrets) await this.credentials.set(ref, value);
   }
 
-  /** 改完以后不再用的、鲸翼自己起名的密钥从凭据库删掉。 */
+  /** 旧式名字可能被其他配置复用；只清理新建且所有 MCP 定义均不再引用的名字。 */
   async dropRefs(before, after) {
-    const still = new Set(refsIn(after));
-    for (const ref of refsIn(before)) if (ownRef(ref) && !still.has(ref)) await this.credentials?.unset(ref).catch(() => {});
+    const unused = new Set(refsIn(before).filter(freshOwnRef));
+    if (!unused.size) return;
+    // DSH 也能把引用嵌进字符串（例如请求头前有 Bearer），不能只检查表单可编辑的整字段。
+    const keep = entry => {
+      if (!entry) return;
+      const fields = [entry.command, ...(entry.args ?? []), entry.cwd, entry.url, ...Object.values(entry.env ?? {}), ...Object.values(entry.headers ?? {})];
+      for (const ref of unused) if (fields.some(value => typeof value === 'string' && value.includes(template(ref)))) unused.delete(ref);
+    };
+    keep(after);
+    // 管理器未加载时无法确认其他引用，卸载插件包也应保留这些密钥。
+    if (!this.manager || !this.settings) return;
+    const { servers, base, user } = this.section();
+    // 管理器只列出其他插件登记的名字，不公开它们的定义；此时无法排除共用，不能删。
+    if (this.manager.list().some(item => item.configured && !Object.hasOwn(servers, item.name) && !this.registered.has(item.name))) return;
+    for (const layer of [servers, base, user]) for (const entry of Object.values(layer)) keep(entry);
+    for (const options of this.staticEntries()) keep(options.config);
+    for (const [, meta] of this.meta.entries()) keep(meta.entry);
+    for (const ref of unused) await this.credentials?.unset(ref);
+  }
+
+  async discardStaged(secrets) {
+    for (const ref of secrets.keys()) await this.credentials?.unset(ref);
   }
 
   /** 新增或修改。wait 为假时不等（装插件包时一次加好几个）。pack 有值时是插件包带的，登记而不写配置。 */
   async save(input, { pack } = {}) {
+    return this.withMutation(input.server.name, () => this.saveUnlocked(input, { pack }));
+  }
+
+  async saveUnlocked(input, { pack } = {}) {
     const server = input.server;
     const creating = input.expectedRevision === null;
     if (pack) return this.savePack(server, pack);
@@ -396,8 +440,14 @@ export class McpServers {
     const { value, secrets } = this.compose(server, base);
     // 手写的那条里鲸翼不认得的字段（工具超时、重连规则）原样留着。
     const keep = Object.fromEntries(Object.entries(section.user[server.name] ?? {}).filter(([key]) => ['toolCallTimeoutMs', 'closeTimeoutMs', 'reconnect'].includes(key)));
-    await this.storeSecrets(secrets);
-    await this.write([{ op: 'set', path: ['servers', server.name], value: { ...keep, ...value, enabled: previousRaw?.enabled !== false } }], section);
+    try { await this.storeSecrets(secrets); }
+    catch (error) { await this.discardStaged(secrets); throw error; }
+    try { await this.write([{ op: 'set', path: ['servers', server.name], value: { ...keep, ...value, enabled: previousRaw?.enabled !== false } }], section); }
+    catch (error) {
+      // 设置服务冲突发生在提交前；其他错误可能发生在提交后，必须保留新引用。
+      if (error?.code === 'CONFLICT') await this.discardStaged(secrets);
+      throw error;
+    }
     await this.meta.put(server.name, metaRecord.parse({ name: server.name, title: server.title, ...(server.catalogId ?? previousMeta?.catalogId ? { catalogId: server.catalogId ?? previousMeta.catalogId } : {}), updatedAt: this.now() }));
     await this.dropRefs(base, value);
     return { server: await this.one(server.name) };
@@ -405,6 +455,7 @@ export class McpServers {
 
   async savePack(server, pack, expectedRevision) {
     const previous = this.meta.get(server.name);
+    const previousRevision = fingerprint(previous);
     if (expectedRevision !== undefined && (!previous || fingerprint(previous) !== expectedRevision)) fail('CONFLICT', '这个 MCP 刚在别处改过，请关掉重新打开再改');
     if (!previous && this.takenNames().has(server.name)) fail('MCP_NAME', `已经有叫「${server.name}」的 MCP 了，换一个英文名`);
     const base = plainEntry(previous?.entry);
@@ -413,20 +464,38 @@ export class McpServers {
     // 引用只能是这次填的密钥项新起的名字，或这条 MCP 原来合法归属自己的；别的 MCP 的鲸翼密钥也不能借。
     const granted = new Set([...secrets.keys(), ...refsIn(base).filter(ref => ownRefFor(ref, server.name))]);
     if (foreignCredentials(value, server.name).length || refsIn(value).some(ref => !granted.has(ref))) fail('MCP_PACK_CREDENTIAL', '插件包带的 MCP 不能直接引用你电脑上保存的密钥（${credential:…}）；密钥请在这里填');
-    await this.storeSecrets(secrets);
     const record = metaRecord.parse({ name: server.name, title: server.title, ...(server.catalogId ?? previous?.catalogId ? { catalogId: server.catalogId ?? previous.catalogId } : {}), pack, enabled: previous?.enabled ?? true, entry: value, updatedAt: this.now() });
+    try { await this.storeSecrets(secrets); }
+    catch (error) { await this.discardStaged(secrets); throw error; }
+    if (previous) {
+      try {
+        await this.meta.update(server.name, current => {
+          if (fingerprint(current) !== previousRevision) fail('CONFLICT', '这个 MCP 刚在别处改过，请关掉重新打开再改');
+          return record;
+        });
+      } catch (error) {
+        if (error?.code === 'CONFLICT') await this.discardStaged(secrets);
+        throw error;
+      }
+    } else await this.meta.put(server.name, record);
     this.unregister(server.name);
-    await this.meta.put(server.name, record);
     this.register(server.name);
     await this.dropRefs(base, value);
     return { server: await this.one(server.name) };
   }
 
   async setEnabled(name, enabled, expectedRevision) {
+    return this.withMutation(name, () => this.setEnabledUnlocked(name, enabled, expectedRevision));
+  }
+
+  async setEnabledUnlocked(name, enabled, expectedRevision) {
     const meta = this.meta.get(name);
     if (meta?.pack) {
       if (fingerprint(meta) !== expectedRevision) fail('CONFLICT', '这个 MCP 刚在别处改过，请刷新后再试');
-      await this.meta.put(name, { ...meta, enabled, updatedAt: this.now() });
+      await this.meta.update(name, current => {
+        if (fingerprint(current) !== expectedRevision) fail('CONFLICT', '这个 MCP 刚在别处改过，请刷新后再试');
+        return { ...current, enabled, updatedAt: this.now() };
+      });
       if (enabled) this.register(name); else this.unregister(name);
       return { server: await this.one(name) };
     }
@@ -449,12 +518,16 @@ export class McpServers {
   }
 
   async remove(name, expectedRevision) {
+    return this.withMutation(name, () => this.removeUnlocked(name, expectedRevision));
+  }
+
+  async removeUnlocked(name, expectedRevision) {
     const meta = this.meta.get(name);
     if (meta?.pack) {
       if (fingerprint(meta) !== expectedRevision) fail('CONFLICT', '这个 MCP 刚在别处改过，请刷新后再试');
-      this.unregister(name);
       await this.meta.delete(name);
-      for (const ref of refsIn(meta.entry)) if (ownRef(ref)) await this.credentials?.unset(ref).catch(() => {});
+      this.unregister(name);
+      await this.dropRefs(meta.entry);
       return { removed: name };
     }
     const section = this.section();
@@ -464,19 +537,53 @@ export class McpServers {
     await this.write([{ op: 'unset', path: ['servers', name] }], section);
     if (this.section().servers[name]) fail('MCP_INHERITED', '这个 MCP 写在 DSH 自带的组合配置里，删不掉，可以停用');
     await this.meta.delete(name);
-    for (const ref of refsIn(raw)) if (ownRef(ref)) await this.credentials?.unset(ref).catch(() => {});
+    await this.dropRefs(raw);
     return { removed: name };
   }
 
   /** 补上或换掉一个密钥（只认已经是引用的那一项）；DSH 拿到新值会自己重连。 */
   async setSecret(name, field, value) {
+    return this.withMutation(name, () => this.setSecretUnlocked(name, field, value));
+  }
+
+  async setSecretUnlocked(name, field, value) {
     const meta = this.meta.get(name);
-    const raw = meta?.pack ? meta.entry : this.section().servers[name];
+    const previousRevision = fingerprint(meta);
+    const section = meta?.pack ? undefined : this.section();
+    const raw = meta?.pack ? meta.entry : section.servers[name];
     if (!raw) fail('MCP_MISSING', '这个 MCP 已经删掉了，请刷新');
     const current = field.kind === 'url' ? raw.url : (field.kind === 'env' ? raw.env : raw.headers)?.[field.key];
     const ref = refOf(current);
     if (!ref) fail('MCP_SECRET', '这一项不是密钥，点“编辑”修改');
-    await this.storeSecrets(new Map([[ref, value]]));
+    // 在详情里单独填手写引用，操作对象就是用户指定的凭据名；不改 DSH 配置，也不替其他字段改名。
+    if (!meta?.pack && !ownRef(ref)) {
+      await this.storeSecrets(new Map([[ref, value]]));
+      return { server: await this.one(name) };
+    }
+    const nextRef = freshRef(name, field.kind === 'url' ? 'URL' : field.kind === 'env' ? 'ENV' : 'HEADER', field.kind === 'url' ? undefined : field.key);
+    const secrets = new Map([[nextRef, value]]);
+    try { await this.storeSecrets(secrets); }
+    catch (error) { await this.discardStaged(secrets); throw error; }
+    try {
+      if (meta?.pack) {
+        await this.meta.update(name, currentMeta => {
+          if (fingerprint(currentMeta) !== previousRevision) fail('CONFLICT', '这个 MCP 刚在别处改过，请刷新后再试');
+          const nextEntry = structuredClone(currentMeta.entry);
+          if (field.kind === 'url') nextEntry.url = template(nextRef);
+          else nextEntry[field.kind === 'env' ? 'env' : 'headers'][field.key] = template(nextRef);
+          return { ...currentMeta, entry: nextEntry, updatedAt: this.now() };
+        });
+        this.unregister(name);
+        this.register(name);
+      } else {
+        const path = field.kind === 'url' ? ['servers', name, 'url'] : ['servers', name, field.kind === 'env' ? 'env' : 'headers', field.key];
+        await this.write([{ op: 'set', path, value: template(nextRef) }], section);
+      }
+    } catch (error) {
+      if (error?.code === 'CONFLICT') await this.discardStaged(secrets);
+      throw error;
+    }
+    await this.dropRefs(raw);
     return { server: await this.one(name) };
   }
 

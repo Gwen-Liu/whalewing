@@ -96,14 +96,29 @@ export function createReadGate({ waitMs = readWaitMs, setTimer = setTimeout, cle
   return { ask, decide, sweep, reset, finish, close, deny };
 }
 
-/** 小鲸只想知道有哪些列时，rows 写 header：只给第一行，不带下面的数据（2026-12-16 真模型试出来：看“第 1 行”会带出一个人的工资）。 */
+/** 小鲸只想知道有哪些列时，rows 写 header：只给第一行，不带下面的数据。 */
 export const headerOnly = rows => /^\s*(?:headers?|表头)\s*$/i.test(String(rows ?? ''));
+
+/** 卡片与实际读取共用一套行号。只在省略范围时从头读，格式错误不能放宽为读取整份文件。 */
+export function rowRange(value, total = Number.MAX_SAFE_INTEGER) {
+  if (value === undefined || value === '') return [0, total];
+  const match = typeof value === 'string' && /^\s*(\d+)\s*(?:-\s*(\d+))?\s*$/.exec(value);
+  if (!match) throw new Error('读取范围无效，请用行号或页码，例如 2 或 2-5');
+  const from = Number(match[1]), to = Number(match[2] ?? match[1]);
+  if (!Number.isSafeInteger(from) || !Number.isSafeInteger(to) || from < 1 || to < from) throw new Error('读取范围无效，请从 1 开始按顺序填写');
+  if (from > total) throw new Error('起始行或页码超出文件范围，请核对后再试');
+  return [from - 1, Math.min(total, to)];
+}
 
 const unit = type => type === 'pdf' ? '页' : '行';
 /** 要看的是哪里，一句话。小鲸没写范围时就是从头读到上限，照实说。 */
 export function readWhere({ sheet, rows } = {}, type) {
-  const match = /^\s*(\d+)\s*(?:-\s*(\d+))?\s*$/.exec(String(rows ?? ''));
-  const range = headerOnly(rows) ? '只看表头（第一行），不看下面的数据' : match ? `第 ${match[2] && match[2] !== match[1] ? `${match[1]}-${match[2]}` : match[1]} ${unit(type)}` : '从头看起，最多 2 万字';
+  let range = '从头看起，最多 2 万字';
+  if (headerOnly(rows)) range = '只看表头（第一行），不看下面的数据';
+  else if (rows !== undefined && rows !== '') {
+    const [start, end] = rowRange(rows);
+    range = `第 ${start + 1}${end > start + 1 ? '-' + end : ''} ${unit(type)}`;
+  }
   return `${type === 'xlsx' ? (sheet ? `工作表「${sheet}」` : '第一张工作表') + '，' : ''}${range}`;
 }
 

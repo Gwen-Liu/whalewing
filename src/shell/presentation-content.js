@@ -86,9 +86,8 @@ export const css = [
   shared.styles[25],
   automation.styles[1],
   cards.styles[1],
-  automation.styles[2],
   shared.styles[26],
-  automation.styles[3],
+  automation.styles[2],
   shared.styles[27],
   assistant.styles[11],
   skills.styles[1],
@@ -104,19 +103,18 @@ export const css = [
   cards.styles[6],
   shared.styles[32],
   cards.styles[7],
-  automation.styles[4],
+  automation.styles[3],
   ai_web.styles[0],
   shared.styles[33],
   knowledge.styles[16],
   knowledge.styles[17],
   experts.styles[4],
-  automation.styles[5],
-  // 2026-11-02 补齐设计稿的点缀：技能页没选技能时的空卡、定时任务分栏的水印。
+  automation.styles[4],
+  // 2026-11-02 补齐设计稿的点缀：技能页没选技能时的空卡。
   skills.styles[2],
   skills.styles[3],
   // 2026-11-15 MCP 改存 DSH 配置（0.2.2-rc.3.2）：状态一栏加宽、原因一行、密钥一块、试连结果、搬家提示。
   skills.styles[4],
-  automation.styles[6],
   // 2026-11-08 专家团改版：专家页查找筛选、名帖点开详情、详情抽屉。
   experts.styles[5],
   // 2026-11-08 小鲸面板上的“派出去的事”。
@@ -126,6 +124,8 @@ export const css = [
   // 2026-11-10 关系图谱设置面板、右上角三颗按钮、生长动画的进度条。
   knowledge.styles[19],
   knowledge.styles[20],
+  // 2026-12-27 定时任务下沉到知识积累抽屉、每日阅读设置与专家详情的共用样式。
+  automation.styles[5],
   theme.shell
 ].join('');
 export const explainError = (code, message) => explainCommonError(code, message, domains);

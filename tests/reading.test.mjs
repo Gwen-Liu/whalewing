@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
-import { mkdtemp, rm, readFile, writeFile, mkdir } from 'node:fs/promises';
+import { mkdtemp, rm, readFile, writeFile, mkdir, stat } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { Context } from '@deepseek-ai/cordis';
@@ -12,8 +12,10 @@ import { TypertRegistry } from '@deepseek-ai/dsh-typert-registry';
 import { z } from 'zod';
 import { newsContract, newsMeLimit, readingLimits } from '../features/cards/contract.js';
 import { News, newsDomain } from '../features/cards/news.js';
+import { Library } from '../features/cards/library/store.js';
 import { Reading, readingDefaults, dueDate, dueToday, moreToReview, lastWeekRange, captureNote, captureNoteName, bookNote, bookNotePath, aboutText, aboutMePath, beijingDay } from '../features/cards/library/reading.js';
-import { validateNote } from '../src/vault.js';
+import { Vault, validateNote } from '../src/vault.js';
+import { parseLinks } from '../src/links.js';
 
 const contract = newsContract(z);
 const hash = text => createHash('sha256').update(text).digest('hex');
@@ -24,6 +26,13 @@ const fresh = (extra = {}) => ({ book: bookId, bookTitle: '把话说短', chapte
 async function setup(t, { now = '2026-11-14T02:00:00Z' } = {}) {
   const directory = await mkdtemp(path.join(os.tmpdir(), 'whalewing-reading-'));
   t.after(() => rm(directory, { force: true, recursive: true }));
+  for (const book of [bookId, otherBook]) await mkdir(path.join(directory, 'whalewing-library', 'books', book), { recursive: true });
+  const library = new Library({ directory: async () => directory, validate: { state: data => contract.library.state.parse(data) } });
+  const books = [bookId, otherBook].map(id => ({
+    id, title: fresh().bookTitle, author: '', language: 'zh', format: 'TXT', size: 10, chars: 10, chapters: 1, cover: null, groups: [], daily: false,
+    addedAt: now, source: { kind: 'import', filename: '测试.txt' }, progress: { last: 0, next: 0 }, sha256: hash(id),
+  }));
+  await library.save(path.join(directory, 'whalewing-library'), { version: 1, groups: [], books });
   const vault = new Map(), writes = [];
   let clock = Date.parse(now), failWrite = null;
   const knowledge = {
@@ -38,7 +47,7 @@ async function setup(t, { now = '2026-11-14T02:00:00Z' } = {}) {
     },
     peek: async relative => vault.has(relative) ? { content: vault.get(relative) } : null,
   };
-  const reading = new Reading({ directory: async () => directory, knowledge, validate: { state: value => contract.reading.state.parse(value) }, now: () => clock });
+  const reading = new Reading({ library, directory: async () => directory, knowledge, validate: { state: value => contract.reading.state.parse(value) }, now: () => clock });
   const call = input => { const { action, ...rest } = contract.reading.manage.parse(input); return reading[action](rest).then(value => contract.reading.result.parse(value)); };
   return { reading, call, vault, writes, directory, file: path.join(directory, 'whalewing-library', 'reading.json'), setNow: value => { clock = Date.parse(value); }, failNextWrite: error => { failWrite = error; } };
 }
@@ -99,6 +108,139 @@ test('员工写的那句话：没有来源笔记时照“书籍来源”模板�
   assert.match(after, /^updated: 2026-11-15$/m); assert.match(after, /^created: 2026-11-14$/m);
 });
 
+test('同名书：两本并行写批注，重试和查询只指向各自的来源笔记', async t => {
+  const h = await setup(t);
+  const marks = await Promise.all([bookId, otherBook].map(book => h.call({ action: 'highlight', ...fresh({ book }) })));
+  const save = i => h.call({ action: 'note', id: marks[i].highlight.id, note: `理解${i}` });
+  const results = await Promise.all([save(0), save(1)]);
+  assert.equal(h.vault.size, 2);
+  const plain = bookNotePath(fresh().bookTitle);
+  assert.ok(h.vault.has(plain));
+  for (const [i, { note }] of results.entries()) {
+    const { book, bookTitle } = marks[i].highlight, text = h.vault.get(note.path);
+    assert.ok(note.created);
+    assert.ok(note.path === plain || note.path.includes(book));
+    assert.match(text, new RegExp(`^whalewing_book_id: ${book}$`, 'm'));
+    assert.match(text, new RegExp(`理解${i}`));
+    assert.doesNotMatch(text, new RegExp(`理解${1 - i}`));
+    assert.equal((await save(i)).note.path, note.path);
+    assert.equal((await h.call({ action: 'source', book, bookTitle })).source.path, note.path);
+  }
+  assert.equal(h.writes.length, 2);
+  // 删除另一版本的笔记也不应让本书下一次批注换文件。
+  h.vault.delete(plain);
+  const i = results.findIndex(value => value.note.path !== plain);
+  const next = await h.call({ action: 'note', id: marks[i].highlight.id, note: '再想一想' });
+  assert.equal(next.note.path, results[i].note.path);
+  assert.equal(h.vault.size, 1);
+});
+
+test('同名书：不改没有书架编号的旧笔记，认准原划线重试，不按同章同句猜归属', async t => {
+  const h = await setup(t), { highlight: a } = await h.call({ action: 'highlight', ...fresh() });
+  const retry = { action: 'note', id: a.id, note: '同一句' };
+  const plain = (await h.call(retry)).note.path;
+  const old = h.vault.get(plain).replace(/^whalewing_book_id: .*\n/m, '') + '\n手写补充，可能混有其他版本\n';
+  h.vault.set(plain, old);
+  assert.deepEqual((await h.call(retry)).note, { path: plain, created: false, legacy: true });
+  const { highlight: b } = await h.call({ action: 'highlight', ...fresh({ book: otherBook }) });
+  const second = await h.call({ ...retry, id: b.id });
+  assert.ok(second.note.path.includes(otherBook));
+  assert.ok(second.note.legacy && second.note.created);
+  const { highlight: c } = await h.call({ action: 'highlight', ...fresh({ text: '另一个位置' }) });
+  const third = await h.call({ ...retry, id: c.id });
+  assert.ok(third.note.path.includes(bookId));
+  assert.equal((await h.call(retry)).note.path, plain, '已有独立笔记时也识别旧划线');
+  assert.equal(h.writes.length, 3);
+  await h.call({ ...retry, note: '改写' });
+  assert.equal((await h.call(retry)).note.path, third.note.path, '恢复为旧句也应按最新一次修改处理');
+  assert.match(h.vault.get(third.note.path), /改写\n- .*同一句/);
+  assert.equal(h.vault.get(plain), old);
+});
+
+test('同名书：新建遇到其他版本抢先保存，重试重新核对归属；独立路径被占用时不覆盖', async t => {
+  const h = await setup(t), { highlight } = await h.call({ action: 'highlight', ...fresh() });
+  const plain = bookNotePath(highlight.bookTitle), save = h.reading.knowledge.write;
+  const original = bookNote({ title: highlight.bookTitle, book: otherBook, date: '2026-11-14' });
+  h.reading.knowledge.write = async (...args) => {
+    h.vault.set(plain, original);
+    return save(...args);
+  };
+  const retry = { action: 'note', id: highlight.id, note: '留在自己的版本' };
+  const result = await h.call(retry);
+  assert.notEqual(result.note.path, plain);
+  assert.equal(h.vault.get(plain), original);
+  const occupied = h.vault.get(result.note.path).replace(bookId, otherBook);
+  h.vault.set(result.note.path, occupied);
+  await assert.rejects(h.call(retry), { code: 'READING_NOTE_UNKNOWN', message: /归属/ });
+  assert.equal(h.vault.get(result.note.path), occupied);
+  assert.equal(h.writes.length, 1);
+});
+
+test('同名书：书名清理后重名也不能混写，来源查询不猜测未建的笔记', async t => {
+  const h = await setup(t);
+  const first = fresh({ bookTitle: '甲/乙' }), second = fresh({ bookTitle: '甲:乙', book: otherBook });
+  const save = async input => h.call({ action: 'note', id: (await h.call({ action: 'highlight', ...input })).highlight.id, note: '划线体会' });
+  const a = await save(first);
+  const lookup = { action: 'source', book: second.book, bookTitle: second.bookTitle };
+  assert.equal((await h.call(lookup)).source, null);
+  const b = await save(second);
+  assert.notEqual(a.note.path, b.note.path);
+  assert.equal((await h.call(lookup)).source.path, b.note.path);
+  assert.equal((await save({ ...second, bookTitle: '改名后' })).note.path, b.note.path);
+  assert.equal((await h.call({ ...lookup, bookTitle: '改名后' })).source.path, b.note.path);
+});
+
+test('同名书：书架改名再取消原名划线，重开或取消所有划线也不换来源笔记', async t => {
+  const h = await setup(t);
+  const { highlight: old } = await h.call({ action: 'highlight', ...fresh() });
+  const first = await h.call({ action: 'note', id: old.id, note: '旧批注' });
+  const renamed = fresh({ bookTitle: '新名字' });
+  await h.reading.library.update({ id: bookId, title: renamed.bookTitle });
+  const { highlight } = await h.call({ action: 'highlight', ...renamed });
+  const retry = { action: 'note', id: highlight.id, note: '新批注' };
+  assert.equal((await h.call(retry)).note.path, first.note.path);
+  await h.call({ action: 'unhighlight', id: old.id });
+  const reopened = new Reading(h.reading);
+  const lookup = { book: renamed.book, bookTitle: renamed.bookTitle };
+  assert.deepEqual(await reopened.source(lookup), { source: { path: first.note.path } });
+  assert.equal((await reopened.note(retry)).note.path, first.note.path);
+  assert.equal(h.writes.length, 2, '已同步的批注没有重写');
+  await h.call({ action: 'unhighlight', id: highlight.id });
+  assert.deepEqual(await reopened.source(lookup), { source: { path: first.note.path } });
+  const { highlight: another } = await h.call({ action: 'highlight', ...renamed });
+  assert.equal((await h.call({ action: 'note', id: another.id, note: '接着写' })).note.path, first.note.path);
+  assert.equal(h.vault.size, 1);
+});
+
+test('同名书：只查位置不建文件，损坏的定位不猜测、不改知识库', async t => {
+  const h = await setup(t), { highlight } = await h.call({ action: 'highlight', ...fresh() });
+  const file = path.join(h.directory, 'whalewing-library', 'books', bookId, 'source-title.json');
+  assert.equal((await h.call({ action: 'source', book: bookId, bookTitle: fresh().bookTitle })).source, null);
+  await assert.rejects(readFile(file), { code: 'ENOENT' });
+  await writeFile(file, '{');
+  await assert.rejects(h.call({ action: 'note', id: highlight.id, note: '保留在划线上' }), { code: 'READING_NOTE', message: /source-title/ });
+  assert.equal((await h.call({ action: 'highlights', book: bookId })).highlights[0].note, '保留在划线上');
+  assert.equal(await readFile(file, 'utf8'), '{');
+  assert.equal(h.vault.size, 0);
+});
+
+test('同名书：首次写批注等待书目锁时删书，不重建目录或写入知识库', async t => {
+  const h = await setup(t), { library } = h.reading;
+  const { highlight } = await h.call({ action: 'highlight', ...fresh() });
+  const root = await library.root(), locked = library.locked.bind(library);
+  let entered, resume;
+  const arrived = new Promise(resolve => { entered = resolve; }), resumeSave = new Promise(resolve => { resume = resolve; });
+  library.locked = async (...args) => { entered(); await resumeSave; return locked(...args); };
+  const saving = h.call({ action: 'note', id: highlight.id, note: '尚未同步' });
+  await Promise.race([arrived, saving.then(() => assert.fail('没有等待书目锁'))]);
+  library.locked = locked;
+  await library.remove({ id: bookId });
+  resume();
+  await assert.rejects(saving, { code: 'READING_NOTE', message: /不在书架/ });
+  await assert.rejects(stat(path.join(root, 'books', bookId)), { code: 'ENOENT' });
+  assert.equal(h.vault.size, 0);
+});
+
 test('写那句话时来源笔记刚被别处改过：重读一次再写；知识库写不进时划线上的那句照样留着，并说明没写进哪一篇', async t => {
   const h = await setup(t);
   const { highlight } = await h.call({ action: 'highlight', ...fresh() });
@@ -107,6 +249,229 @@ test('写那句话时来源笔记刚被别处改过：重读一次再写；知�
   h.failNextWrite(Object.assign(new Error('NOT_INITIALIZED: 知识库还没建好'), { code: 'NOT_INITIALIZED' }));
   await assert.rejects(h.call({ action: 'note', id: highlight.id, note: '第二句' }), error => error.code === 'READING_NOTE' && /已经记在划线上/.test(error.message) && /书籍 - 把话说短/.test(error.message) && /知识库还没建好/.test(error.message));
   assert.equal((await h.call({ action: 'highlights', book: bookId })).highlights[0].note, '第二句');
+});
+
+test('批注重试：读取或写入知识库失败后原样重试能补写，成功重试不重复；读取失败时也说明划线已保存', async t => {
+  const h = await setup(t), { highlight } = await h.call({ action: 'highlight', ...fresh() });
+  const originalRead = h.reading.knowledge.read;
+  let readingFailed = false;
+  h.reading.knowledge.read = async (...args) => {
+    if (!readingFailed) { readingFailed = true; throw Object.assign(new Error('读取失败'), { code: 'EIO' }); }
+    return originalRead(...args);
+  };
+  await assert.rejects(h.call({ action: 'note', id: highlight.id, note: '第一次' }), error => error.code === 'READING_NOTE' && /已经记在划线上/.test(error.message) && /读取失败/.test(error.message));
+  assert.equal((await h.call({ action: 'highlights', book: bookId })).highlights[0].note, '第一次');
+  const first = await h.call({ action: 'note', id: highlight.id, note: '第一次' });
+  assert.equal(first.note.created, true);
+  h.failNextWrite(Object.assign(new Error('写入失败'), { code: 'EIO' }));
+  await assert.rejects(h.call({ action: 'note', id: highlight.id, note: '第二次' }), error => error.code === 'READING_NOTE' && /已经记在划线上/.test(error.message) && /写入失败/.test(error.message));
+  await h.call({ action: 'note', id: highlight.id, note: '第二次' });
+  const before = h.vault.get(first.note.path), writes = h.writes.length;
+  await h.call({ action: 'note', id: highlight.id, note: '第二次' });
+  assert.equal(h.writes.length, writes, '已同步的原样重试不改知识库');
+  assert.equal(h.vault.get(first.note.path), before);
+  assert.equal((before.match(/第 4 章《先说结论》：第一次/g) ?? []).length, 1);
+  assert.equal((before.match(/第 4 章《先说结论》：第二次/g) ?? []).length, 1);
+  assert.equal((before.match(/\[whalewing-reading-/g) ?? []).length, 1, '同一条划线只保留最新同步标记');
+  const view = JSON.stringify(parseLinks(before).view);
+  assert.doesNotMatch(view, /whalewing-reading-/, '同步标记在知识阅读区不显示');
+  assert.match(view, /第一次/); assert.match(view, /第二次/);
+  assert.deepEqual(Object.keys(JSON.parse(await readFile(h.file, 'utf8'))).sort(), ['captures', 'highlights', 'settings', 'version'], '不改旧版阅读记录的格式');
+});
+
+test('批注写入真实知识库：写入后回复丢失仍可重试，正文不重复', async t => {
+  const h = await setup(t), root = path.join(h.directory, 'vault'), vault = new Vault(root);
+  await vault.initialize();
+  let loseReply = true;
+  h.reading.knowledge = {
+    read: async relative => {
+      try { return await vault.read(relative); }
+      catch (error) { if (error.code === 'NOT_FOUND') return null; throw error; }
+    },
+    write: async (...args) => {
+      const result = await vault.write(...args);
+      if (loseReply) { loseReply = false; throw Object.assign(new Error('回复丢失'), { code: 'EIO' }); }
+      return result;
+    },
+  };
+  const { highlight } = await h.call({ action: 'highlight', ...fresh() });
+  await assert.rejects(h.call({ action: 'note', id: highlight.id, note: '真实写入' }), error => error.code === 'READING_NOTE' && /回复丢失/.test(error.message));
+  const relative = bookNotePath(highlight.bookTitle), before = await vault.read(relative);
+  const retried = await h.call({ action: 'note', id: highlight.id, note: '真实写入' });
+  assert.equal(retried.note.path, relative);
+  assert.equal((await vault.read(relative)).hash, before.hash);
+  assert.equal((before.content.match(/第 4 章《先说结论》：真实写入/g) ?? []).length, 1);
+  assert.doesNotMatch(JSON.stringify(parseLinks(before.content).view), /whalewing-reading-/);
+});
+
+test('批注重试：知识库已保存但回复丢失时不再追加，也不依赖同一天重试', async t => {
+  const h = await setup(t), { highlight } = await h.call({ action: 'highlight', ...fresh() });
+  const originalWrite = h.reading.knowledge.write;
+  let loseReply = true;
+  h.reading.knowledge.write = async (...args) => {
+    const result = await originalWrite(...args);
+    if (loseReply) { loseReply = false; throw Object.assign(new Error('写入结果未收到'), { code: 'EIO' }); }
+    return result;
+  };
+  await assert.rejects(h.call({ action: 'note', id: highlight.id, note: '响应中断' }), error => error.code === 'READING_NOTE' && /没能确认/.test(error.message));
+  h.setNow('2026-11-15T02:00:00Z');
+  const retry = await h.call({ action: 'note', id: highlight.id, note: '响应中断' });
+  const body = h.vault.get(retry.note.path);
+  assert.equal(h.writes.length, 1, '响应丢失后只确认原有结果，不再写入');
+  assert.equal((body.match(/第 4 章《先说结论》：响应中断/g) ?? []).length, 1);
+  assert.match(body, /- 2026-11-14 第 4 章《先说结论》：响应中断/);
+  assert.doesNotMatch(body, /- 2026-11-15 第 4 章《先说结论》：响应中断/);
+});
+
+test('批注修改：A、B 都同步后改回 A 会追加第三条；失败后改回已同步的 A 不重复', async t => {
+  const h = await setup(t), { highlight } = await h.call({ action: 'highlight', ...fresh() });
+  const first = await h.call({ action: 'note', id: highlight.id, note: '甲' });
+  await h.call({ action: 'note', id: highlight.id, note: '乙' });
+  await h.call({ action: 'note', id: highlight.id, note: '甲' });
+  let text = h.vault.get(first.note.path);
+  assert.equal((text.match(/第 4 章《先说结论》：甲/g) ?? []).length, 2);
+  assert.equal((text.match(/第 4 章《先说结论》：乙/g) ?? []).length, 1);
+  assert.match(text, /：甲\n- 2026-11-14 第 4 章《先说结论》：乙\n- 2026-11-14 第 4 章《先说结论》：甲\n/);
+  h.failNextWrite(Object.assign(new Error('写入失败'), { code: 'EIO' }));
+  await assert.rejects(h.call({ action: 'note', id: highlight.id, note: '丙' }), error => error.code === 'READING_NOTE' && /写入失败/.test(error.message));
+  const writes = h.writes.length;
+  await h.call({ action: 'note', id: highlight.id, note: '甲' });
+  assert.equal(h.writes.length, writes, '改回上一次真正写进笔记的内容不重复追加');
+  await h.call({ action: 'note', id: highlight.id, note: '' });
+  await h.call({ action: 'note', id: highlight.id, note: '甲' });
+  assert.equal(h.writes.length, writes, '清空后恢复仍以来源笔记的最新成功结果为准');
+  text = h.vault.get(first.note.path);
+  assert.doesNotMatch(text, /第 4 章《先说结论》：丙/);
+});
+
+test('批注身份：同章相同内容的不同划线各写一次，旧版无标记的重复内容不猜归属', async t => {
+  const h = await setup(t), a = (await h.call({ action: 'highlight', ...fresh() })).highlight;
+  const b = (await h.call({ action: 'highlight', ...fresh({ text: '同章另一句' }) })).highlight;
+  const first = await h.call({ action: 'note', id: a.id, note: '相同理解' });
+  await h.call({ action: 'note', id: b.id, note: '相同理解' });
+  const text = h.vault.get(first.note.path);
+  assert.equal((text.match(/第 4 章《先说结论》：相同理解/g) ?? []).length, 2);
+  assert.match(text, new RegExp(`\\[whalewing-reading-${a.id}\\]`));
+  assert.match(text, new RegExp(`\\[whalewing-reading-${b.id}\\]`));
+  const c = (await h.call({ action: 'highlight', ...fresh({ text: '旧版划线' }) })).highlight;
+  await h.reading.change(undefined, state => { state.highlights.find(item => item.id === c.id).note = '相同理解'; });
+  const writes = h.writes.length;
+  await assert.rejects(h.call({ action: 'note', id: c.id, note: '相同理解' }), error => error.code === 'READING_NOTE_UNKNOWN' && /已经记在划线上/.test(error.message) && /书籍 - 把话说短/.test(error.message) && /无法确认/.test(error.message) && /原笔记未修改/.test(error.message));
+  assert.equal(h.writes.length, writes); assert.equal(h.vault.get(first.note.path), text);
+});
+
+test('批注保护：同章同句的两条划线少了一行，重试任一条都提示核对', async t => {
+  const h = await setup(t), a = (await h.call({ action: 'highlight', ...fresh() })).highlight;
+  const b = (await h.call({ action: 'highlight', ...fresh({ text: '同章另一句' }) })).highlight;
+  const first = await h.call({ action: 'note', id: a.id, note: '同一个理解' });
+  await h.call({ action: 'note', id: b.id, note: '同一个理解' });
+  const entry = '- 2026-11-14 第 4 章《先说结论》：同一个理解\n';
+  const before = h.vault.get(first.note.path);
+  assert.equal(before.split(entry).length - 1, 2);
+  const edited = before.replace(entry, '');
+  h.vault.set(first.note.path, edited);
+  const writes = h.writes.length;
+  for (const id of [a.id, b.id]) {
+    await assert.rejects(h.call({ action: 'note', id, note: '同一个理解' }), error => error.code === 'READING_NOTE_UNKNOWN' && /核对/.test(error.message));
+    assert.equal(h.vault.get(first.note.path), edited);
+    assert.equal(h.writes.length, writes);
+  }
+});
+
+test('批注保护：另一条同句划线已改写时，它留下的旧句不能冒充被删的批注', async t => {
+  const h = await setup(t), a = (await h.call({ action: 'highlight', ...fresh() })).highlight;
+  const b = (await h.call({ action: 'highlight', ...fresh({ text: '另一处划线' }) })).highlight;
+  const first = await h.call({ action: 'note', id: a.id, note: '甲' });
+  await h.call({ action: 'note', id: b.id, note: '甲' });
+  await h.call({ action: 'note', id: b.id, note: '乙' });
+  const path = first.note.path, before = h.vault.get(path);
+  await h.call({ action: 'note', id: a.id, note: '甲' });
+  assert.equal(h.vault.get(path), before, '未删行时正常重试不重复写');
+  const edited = before.replace('- 2026-11-14 第 4 章《先说结论》：甲\n', '');
+  assert.notEqual(before, edited);
+  h.vault.set(path, edited);
+  await assert.rejects(h.call({ action: 'note', id: a.id, note: '甲' }), error => error.code === 'READING_NOTE_UNKNOWN' && /核对/.test(error.message));
+  assert.equal(h.vault.get(path), edited);
+});
+
+test('批注保护：同一划线甲乙甲后删掉末尾的甲，原样重试或另改一句都提示核对', async t => {
+  const h = await setup(t), { highlight } = await h.call({ action: 'highlight', ...fresh() });
+  const first = await h.call({ action: 'note', id: highlight.id, note: '甲' });
+  await h.call({ action: 'note', id: highlight.id, note: '乙' });
+  await h.call({ action: 'note', id: highlight.id, note: '甲' });
+  const line = '- 2026-11-14 第 4 章《先说结论》：甲\n', before = h.vault.get(first.note.path);
+  const last = before.lastIndexOf(line), edited = before.slice(0, last) + before.slice(last + line.length);
+  h.vault.set(first.note.path, edited);
+  const writes = h.writes.length;
+  for (const note of ['甲', '丙']) {
+    await assert.rejects(h.call({ action: 'note', id: highlight.id, note }), error => error.code === 'READING_NOTE_UNKNOWN' && /核对/.test(error.message));
+    assert.equal(h.vault.get(first.note.path), edited);
+    assert.equal(h.writes.length, writes);
+  }
+  assert.equal((await h.call({ action: 'highlights', book: bookId })).highlights[0].note, '丙');
+});
+
+test('批注保护：同步标记或对应正文被改动时不假装成功，也不覆盖员工笔记', async t => {
+  const h = await setup(t), { highlight } = await h.call({ action: 'highlight', ...fresh() });
+  const saved = await h.call({ action: 'note', id: highlight.id, note: '我的理解' });
+  const modified = h.vault.get(saved.note.path).replace('：我的理解', '：我自己改过');
+  h.vault.set(saved.note.path, modified);
+  await assert.rejects(h.call({ action: 'note', id: highlight.id, note: '我的理解' }), error => error.code === 'READING_NOTE_UNKNOWN' && /同步标记对应的批注已被修改/.test(error.message));
+  assert.equal(h.vault.get(saved.note.path), modified);
+  const broken = modified.replace(/(\[whalewing-reading-[^\]]+\]: )#[^\n]+/, '$1错误');
+  h.vault.set(saved.note.path, broken);
+  await assert.rejects(h.call({ action: 'note', id: highlight.id, note: '另一句' }), error => error.code === 'READING_NOTE_UNKNOWN' && /同步标记已变化/.test(error.message));
+  assert.equal(h.vault.get(saved.note.path), broken);
+  assert.equal((await h.call({ action: 'highlights', book: bookId })).highlights[0].note, '另一句', '划线上的改动仍然保存');
+});
+
+test('批注保护：写入中遇到外部改动，重读后保留改动；原批注被删则不覆盖', async t => {
+  const h = await setup(t), { highlight } = await h.call({ action: 'highlight', ...fresh() });
+  const first = await h.call({ action: 'note', id: highlight.id, note: '原先的理解' });
+  const write = h.reading.knowledge.write;
+  let edit = content => content.replace('## 为什么读这本书\n', '## 为什么读这本书\n\n外部新增的文字\n');
+  h.reading.knowledge.write = async (...args) => {
+    if (edit) {
+      h.vault.set(args[0], edit(h.vault.get(args[0]))); edit = null;
+      throw Object.assign(new Error('笔记已变化'), { code: 'CONFLICT' });
+    }
+    return write(...args);
+  };
+  await h.call({ action: 'note', id: highlight.id, note: '新的理解' });
+  assert.match(h.vault.get(first.note.path), /外部新增的文字/);
+  edit = content => content.replace('- 2026-11-14 第 4 章《先说结论》：新的理解\n', '');
+  const writes = h.writes.length;
+  await assert.rejects(h.call({ action: 'note', id: highlight.id, note: '又改一句' }), error => error.code === 'READING_NOTE_UNKNOWN' && /核对/.test(error.message));
+  const after = h.vault.get(first.note.path);
+  assert.match(after, /外部新增的文字/);
+  assert.doesNotMatch(after, /新的理解|又改一句/);
+  assert.equal(h.writes.length, writes);
+  assert.equal((await h.call({ action: 'highlights', book: bookId })).highlights[0].note, '又改一句');
+});
+
+test('同一条划线并发写批注：原样重试只追加一次；不同文本依次保存，标记只留最新一次', async t => {
+  const h = await setup(t), { highlight } = await h.call({ action: 'highlight', ...fresh() });
+  let entered, release;
+  const started = new Promise(resolve => { entered = resolve; }), blocked = new Promise(resolve => { release = resolve; });
+  const write = h.reading.knowledge.write;
+  h.reading.knowledge.write = async (...args) => { entered(); await blocked; return write(...args); };
+  const first = h.call({ action: 'note', id: highlight.id, note: '并发同句' });
+  await started;
+  const second = h.call({ action: 'note', id: highlight.id, note: '并发同句' });
+  setTimeout(release, 50);
+  const repeated = await Promise.all([first, second]);
+  h.reading.knowledge.write = write;
+  const relative = repeated[0].note.path;
+  assert.equal(repeated[1].note.path, relative, '第二次调用必须等到同步结果确定');
+  assert.equal((h.vault.get(relative).match(/第 4 章《先说结论》：并发同句/g) ?? []).length, 1);
+  await Promise.all([h.call({ action: 'note', id: highlight.id, note: '并发甲' }), h.call({ action: 'note', id: highlight.id, note: '并发乙' })]);
+  const state = await h.call({ action: 'highlights', book: bookId }), current = state.highlights[0].note;
+  const before = h.vault.get(relative), writes = h.writes.length;
+  assert.equal((before.match(/第 4 章《先说结论》：并发甲/g) ?? []).length, 1);
+  assert.equal((before.match(/第 4 章《先说结论》：并发乙/g) ?? []).length, 1);
+  await h.call({ action: 'note', id: highlight.id, note: current });
+  assert.equal(h.writes.length, writes);
+  assert.equal(h.vault.get(relative), before);
 });
 
 test('把那句话清空：只改划线，不动知识库', async t => {

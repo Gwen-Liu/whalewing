@@ -98,7 +98,7 @@ const recentMs = 7 * 24 * 3600 * 1000;
 
 /**
  * 派工记录本：派出去时记一笔；小鲸每一轮开头带一份很短的“派出去的事”。
- * 还在做的、等审批的每轮都列；做完的只列一次（列过就记下“已汇报”），免得每轮重复。七天前派的不再列。
+ * 还在做的、等审批的每轮都列；做完的等小鲸成功回复后再确认，失败或中断时下轮仍列。七天前派的不再列。
  */
 export class DispatchBook {
   constructor(table, readSession, now = () => Date.now()) {
@@ -113,39 +113,61 @@ export class DispatchBook {
     try { return { ok: true, value: foldDispatch((await this.readSession(sessionId))?.events) }; }
     catch { return { ok: false, value: null }; }
   }
-  async result(sessionId) {
-    if (!this.table.get(sessionId)) return null;
+  async result(sessionId, from) {
+    const item = this.table.get(sessionId);
+    if (!from || !item || item.from !== from || this.now() - item.createdAt >= recentMs) return null;
     const snapshot = await this.readSession(sessionId);
-    return { dispatch: foldDispatch(snapshot?.events), reply: latestReply(snapshot?.events) };
+    const dispatch = foldDispatch(snapshot?.events);
+    if (dispatch?.from !== from) return null;
+    return { dispatch, reply: latestReply(snapshot.events) };
   }
-  /** 这一轮要告诉小鲸的；同时把这次实际列出的“做完了”记成已汇报，并清理超过七天的旧记录。没有要说的返回空串。 */
-  async digest() {
+  /** 只准备本会话这一轮要带的内容；记录本不把“准备注入”当成“成功回复”。 */
+  async digest(from) {
+    if (!from) throw new Error('派工摘要需要来源会话');
     const entries = [], expired = [];
     const now = this.now();
     for (const id of [...this.table.keys()]) {
       const item = this.table.get(id);
       if (!item) continue;
       if (now - item.createdAt >= recentMs) { expired.push(id); continue; }
-      entries.push(item);
+      if (item.from === from) entries.push(item);
     }
     for (const id of expired) await this.table.delete?.(id);
     entries.sort((a, b) => a.createdAt - b.createdAt);
     const items = [];
     for (const item of entries) {
       const read = await this.status(item.sessionId);
+      // 任务会话与记录本分开保存。恢复过其中一份时，不把来源不一致的任务送进模型。
+      if (read.value && read.value.from !== from) continue;
       // 临时读会话失败不把状态永久标成 reported: 'unknown'，下次仍可重读真实进度。
       const status = read.ok ? (read.value?.status ?? 'unknown') : 'unknown';
       if (read.ok && finished.has(status) && item.reported === status) continue;
       const head = `- ${item.expertName} · ${item.title}（标识 ${item.sessionId}）：${statusText[status]}`;
       const line = status === 'completed' && read.value?.reply ? `${head}。交付开头：${read.value.reply.replace(/\s+/g, ' ')}` : `${head}。`;
-      items.push({ line, mark: read.ok && finished.has(status) ? { ...item, reported: status } : null });
+      const terminal = read.ok && read.value && finished.has(status);
+      items.push({ line, priority: terminal ? 0 : read.value ? 1 : 2, receipt: terminal ? { sessionId: item.sessionId, from, createdAt: item.createdAt, status, turns: read.value.turns } : null });
     }
-    const shown = items.slice(-12);
-    for (const entry of shown) if (entry.mark) await this.table.put(entry.mark.sessionId, entry.mark);
-    if (!shown.length) return '';
-    return ['【派出去的事 · 非用户原话】下面是你交给专家的任务现在的情况，由鲸翼按那些任务的记录整理：', ...shown.map(entry => entry.line),
+    // 先给尚未确认的结束结果机会，再列进行中的；读不到的旧任务不能长期挤掉新交付。
+    items.sort((a, b) => a.priority - b.priority);
+    const shown = items.slice(0, 12);
+    if (!shown.length) return { text: '', receipt: [] };
+    const text = ['【派出去的事 · 非用户原话】下面是你交给专家的任务现在的情况，由鲸翼按那些任务的记录整理：', ...shown.map(entry => entry.line),
+      ...(items.length > shown.length ? [`另有 ${items.length - shown.length} 件未列出，后续优先带入尚未汇报的结果。`] : []),
       '做完的向员工汇报，要完整交付用 whalewing_handoff_result 读；在等审批的提醒员工去那个任务里批；出错、被停下的说明情况，问员工要不要重新派。不要为同一件事再派一次。',
       '标识只用来调用 whalewing_handoff_result；跟员工说的时候用专家和任务名（员工点小鲸对话里的派工卡片就能打开任务），不要把标识写出来。'].join('\n');
+    return { text, receipt: shown.flatMap(entry => entry.receipt ? [entry.receipt] : []) };
+  }
+  /** 只确认这轮实际带入的结果；专家期间开始新一轮或记录被替换时，保留下一轮提醒。 */
+  async confirm(receipt, signal) {
+    for (const entry of receipt) {
+      signal.throwIfAborted();
+      const read = await this.status(entry.sessionId);
+      signal.throwIfAborted();
+      const item = this.table.get(entry.sessionId);
+      if (!item || item.from !== entry.from || item.createdAt !== entry.createdAt || this.now() - item.createdAt >= recentMs) continue;
+      if (!read.ok || read.value?.from !== entry.from || read.value.status !== entry.status || read.value.turns !== entry.turns) continue;
+      await this.table.put(entry.sessionId, { ...item, reported: entry.status });
+    }
   }
 }
 
@@ -180,7 +202,8 @@ function resultTool(scope) {
       if (!exec.agent || scope.whalewingExperts.selectedFor(exec.agent) !== 'manager') fail('只有小鲸的主会话能读派出去的任务');
       const id = typeof args.sessionId === 'string' ? args.sessionId.trim() : '';
       const service = scope.get('whalewingDispatches');
-      const result = id && service ? await service.book.result(id) : null;
+      const result = id && service ? await service.book.result(id, exec.agent.session.id) : null;
+      exec.signal.throwIfAborted();
       if (!result) fail('没有这件派出去的任务；任务标识见【派出去的事】或交接记录');
       const status = result.dispatch?.status ?? 'unknown';
       return [`「${result.dispatch?.title ?? '这件任务'}」：${statusText[status]}。`, result.reply ? `专家最近一轮的回复：\n${result.reply}` : '专家还没有回复。'].join('\n');
@@ -203,18 +226,47 @@ export function applyDispatch(ctx) {
       },
     });
     const domain = await scope.storageDomain.open(dispatchDomain);
-    scope.effect(() => () => domain.close(), 'whalewing dispatch storage');
+    const lifetime = new AbortController();
+    scope.effect(() => () => { lifetime.abort(); return domain.close(); }, 'whalewing dispatch storage');
     const book = new DispatchBook(domain.table('dispatches'), id => scope.sessionQuery.readSession(id));
     new Dispatches(scope, book);
     const lastTurn = new WeakMap();
+    const pending = new WeakMap();
+    const confirming = new WeakMap();
+    scope.on('session/event', (session, event) => {
+      const delivery = pending.get(session);
+      if (!delivery) return;
+      if (event.type === 'user/message' && event.data.id === delivery.messageId && event.data.source.kind === 'whalewing-dispatch' && textOf(event.data) === delivery.text) delivery.admitted = true;
+      if (event.type === 'assistant/message' && event.data.turn === delivery.turn && delivery.admitted && !event.data.interrupted && textOf(event.data.message)) delivery.replied = true;
+      if (event.type !== 'turn/end' || event.data.turn !== delivery.turn) return;
+      pending.delete(session);
+      if (!delivery.admitted || !delivery.replied || event.data.reason.kind !== 'completed' || lifetime.signal.aborted) return;
+      // 原生完成事件不等待异步监听。下一轮先等本会话这次确认，不另起任务或后台模型轮。
+      const confirmation = (async () => {
+        if (!(await scope.sessions.flush(session))) throw new Error('小鲸本轮回复尚未确认保存，派工结果下轮重报');
+        if (lifetime.signal.aborted || scope.whalewingExperts.selectedFor(delivery.agent) !== 'manager') return;
+        await book.confirm(delivery.receipt, lifetime.signal);
+      })().catch(error => {
+        if (!lifetime.signal.aborted) scope.logger.warn('派工结果确认失败，下轮重报：%s', error.message);
+      });
+      confirming.set(session, confirmation);
+    });
     scope.on('agent/pre-step', async ({ agent, turn, signal }, next) => {
       const decision = await next();
       if (decision.kind === 'reject' || signal.aborted || decision.messages.length === 0) return decision;
       if (lastTurn.get(agent) === turn || scope.whalewingExperts.selectedFor(agent) !== 'manager') return decision;
       lastTurn.set(agent, turn);
-      const text = await book.digest().catch(() => '');
-      if (!text) return decision;
-      return { ...decision, messages: [...decision.messages, createUserMessage({ source: { kind: 'whalewing-dispatch' }, content: [{ type: 'text', text }] })] };
+      await confirming.get(agent.session);
+      let digest;
+      try { digest = await book.digest(agent.session.id); }
+      catch (error) {
+        if (!lifetime.signal.aborted) scope.logger.warn('派工摘要读取失败，下轮重试：%s', error.message);
+        return decision;
+      }
+      if (!digest.text || signal.aborted || lifetime.signal.aborted || scope.whalewingExperts.selectedFor(agent) !== 'manager') return decision;
+      const message = createUserMessage({ source: { kind: 'whalewing-dispatch' }, content: [{ type: 'text', text: digest.text }] });
+      if (digest.receipt.length) pending.set(agent.session, { agent, turn, messageId: message.id, text: digest.text, receipt: digest.receipt, admitted: false, replied: false });
+      return { ...decision, messages: [...decision.messages, message] };
     });
   });
   applyManagerTool(ctx, resultTool, 'whalewing handoff result');

@@ -155,7 +155,7 @@ function registerExpertEditView(ctx, kit, api) {
         h('button', { type: 'button', className: 'ww-icon-button', onClick: () => api.showExperts() }, text('view'))));
   }
   ctx.slots.inject('tool.call.toolview', () => ctx.slots.register({ name: 'tool.call.toolview', key: 'whalewing_expert_edit' }, ExpertEditRow));
-  // 给专家加定时任务的记录：加给了谁、叫什么，带“到定时任务看看”。
+  // 给专家加定时任务的记录：加给了谁、叫什么，带“到自动化任务看看”（指向 DSH 原生自动化任务）。
   function ExpertScheduleRow(props) {
     const block = props.block ?? {};
     const settled = 'kind' in block;
@@ -167,10 +167,11 @@ function registerExpertEditView(ctx, kit, api) {
       const reason = firstLine(result).replace(/^\w*Error:\s*/, '');
       return h('div', { className: 'ww-muted', 'data-tool': 'whalewing_expert_schedule', 'data-state': 'error' }, text('scheduleError', { message: reason || ctx.locale.resolveText(handoffText.errorUnknown) }));
     }
+    const target = { sessionId: meta.sessionId, id: meta.taskId, title: meta.title };
     return h('div', { className: 'ww-handoff', 'data-tool': 'whalewing_expert_schedule', 'data-state': 'done' }, h('style', null, handoffCss),
       h('div', { className: 'ww-row' },
         h('span', null, text('scheduleDone', { name: meta.expertName, title: meta.title })),
-        h('button', { type: 'button', className: 'ww-icon-button', onClick: () => api.showAutomation() }, text('scheduleView'))));
+        h('button', { type: 'button', className: 'ww-icon-button', onClick: () => api.showAutomation(target) }, text('scheduleView'))));
   }
   ctx.slots.inject('tool.call.toolview', () => ctx.slots.register({ name: 'tool.call.toolview', key: 'whalewing_expert_schedule' }, ExpertScheduleRow));
 }

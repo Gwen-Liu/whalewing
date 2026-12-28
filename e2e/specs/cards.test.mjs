@@ -853,8 +853,9 @@ test('还没有技巧日报时：首页技巧卡说明随每日资讯整理，�
   const store = newsStore(blank), before = await sha256(store);
   await withPage(browser, t, async ({ page, errors, external }) => {
     await openCards(page, blank);
+    await newsPane(page).locator('.ww-read-today[data-kind="none"]').waitFor();
     const card = tipCard(page);
-    assert.match(await textOf(card), /今天的技巧 08:00 后整理好.*AI 使用技巧随每日资讯一起整理，DSH 需要开着/);
+    assert.match(await textOf(card), /今天的技巧按「每天 08:00」随每日资讯整理.*AI 使用技巧随每日资讯一起整理，DSH 需要开着（按北京时间 08:00 分期）/);
     await card.getByRole('button', { name: '往期' }).click();
     const history = page.locator('section.ww-tips');
     await history.locator('.ww-tips-blank').waitFor();
@@ -884,10 +885,11 @@ test('反例：某个领域本期没有日报时，首页仍显示它的上一�
 });
 
 // 需求§每日资讯（失败时保留上一期）；界面文案（还没有日报时的说明）
-test('还没有任何日报时，每日资讯写明“今日日报尚未生成”', async t => {
+test('还没有任何日报时，每日资讯写明“今日日报尚未生成”并展示真实计划与 08:00 分期', async t => {
   await withPage(browser, t, async ({ page, errors, external }) => {
     await openCards(page, blank);
-    assert.equal(await textOf(newsPane(page).locator('.ww-read-blank')), '今日日报尚未生成。每天北京时间 08:00 整理，DSH 需要开着。');
+    await newsPane(page).locator('.ww-read-today[data-kind="none"]').waitFor();
+    assert.equal(await textOf(newsPane(page).locator('.ww-read-blank')), '今日日报尚未生成。当前按「每天 08:00」自动整理，DSH 需要开着（资讯按北京时间 08:00 分期）。');
     assert.equal(await newsPane(page).locator('.ww-read-lead, .ww-read-q').count(), 0);
     assert.match(await textOf(homeHead(page).locator('p')), /^今天这一期还没出/);
     assert.deepEqual(external, []); assert.deepEqual(errors, []);

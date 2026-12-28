@@ -147,7 +147,24 @@ export function createHostBridge(ctx, t, explainError) {
     subscribeTheme: callback => ctx.on('theme/change', callback), retain: id => ctx.sessions.retain(id, { source: 'whalewingAssistant' }),
     presentAssistant: id => { const sidebar = ctx.get('sidebarRight'); if (typeof sidebar?.presentSession !== 'function') return null; return sidebar.presentSession('whalewing', id); },
     modes: async () => unwrap(await ctx.remote.agentPresets.list()).presets.map(preset => ({ ...preset, name: preset.name === undefined && Object.hasOwn(presetNameKeys, preset.id) ? presetText(presetNameKeys[preset.id]) : preset.name ?? preset.id })),
-    openPlugins: () => ctx.layout.selectPanel('plugins'), open: id => ctx.uiWorkspace.openSession(id),
+    openPlugins: () => ctx.layout.selectPanel('plugins'),
+    /** 去 DSH 原生「自动化任务」管理：当前已在目标任务会话时优先在右栏打开对应任务详情，否则打开「自动化任务」列表并提示要找哪一条。 */
+    openSchedules: task => {
+      const sidebar = ctx.get('sidebarRight'), tabs = ctx.get('sidebarRightTabs');
+      if (task?.sessionId && task?.id && typeof sidebar?.openTab === 'function' && sidebar.mounted?.getSnapshot?.() === task.sessionId && tabs?.get?.('scheduleTask')) {
+        sidebar.openTab('scheduleTask', { params: { sessionId: task.sessionId, id: task.id } });
+        return 'detail';
+      }
+      const layout = ctx.get('layout') || ctx.layout;
+      if (typeof layout?.selectPanel === 'function') {
+        layout.selectPanel('schedules');
+        if (task?.title) notifyGlobal(t('nativeScheduleOpened', { title: task.title }), { kind: 'info' });
+        return 'list';
+      }
+      notifyGlobal(task?.title ? t('nativeScheduleManualNamed', { title: task.title }) : t('nativeScheduleManual'), { kind: 'info' });
+      return 'manual';
+    },
+    open: id => ctx.uiWorkspace.openSession(id),
     workspaces: () => ctx.workspaces.list.getSnapshot(), subscribeWorkspaces: fn => ctx.workspaces.list.subscribe(fn),
     archivedSessions: () => { try { return ctx.workspaces?.list?.getSnapshot?.()?.archivedSessionIds ?? []; } catch { /* 工作区列表未就绪时按无归档会话处理 */ return []; } },
   };

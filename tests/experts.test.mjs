@@ -1190,6 +1190,10 @@ test('定时任务会话挂到专家名下：用正式命令选专家、标题�
   await assert.rejects(automation.bindExpert(task.id, 'manager', '不该挂'), { code: 'AUTOMATION_EXPERT' });
   await automation.bindExpert(task.id, 'research', '每天看 DSH 新版本');
   assert.equal(h.state(task).view.expertId, 'research');
+  // 回归 B7：已挂在研究专家名下的任务会话，服务端拒绝改挂给研发专家；同一专家允许幂等恢复。
+  await assert.rejects(automation.bindExpert(task.id, 'development', '误改专家'), { code: 'AUTOMATION_EXPERT' });
+  assert.equal(h.state(task).view.expertId, 'research');
+  await automation.bindExpert(task.id, 'research', '每天看 DSH 新版本');
   assert.equal(h.ctx.whalewingExperts.selectedFor(task), 'research');
   const listed = (await h.ctx.sessionController.list({})).items?.find?.(item => item.sessionId === task.id) ?? null;
   if (listed?.title !== undefined) assert.equal(listed.title, '研究专家 · 每天看 DSH 新版本');

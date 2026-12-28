@@ -6,7 +6,7 @@ import { createSortable } from '../sortable.js';
  * 页头只放钉住的常用页签，其余功能都在“全部功能”里按分组排；钉了哪些、怎么排记在这台电脑上。
  * 这里只有排法、查找和界面：有哪些页签、现在在哪一页仍由外壳服务（workbench.js）说了算。
  */
-export const DEFAULT_PINS = ['experts', 'knowledge', 'skills', 'automation', 'toolbox'];
+export const DEFAULT_PINS = ['experts', 'knowledge', 'skills', 'toolbox'];
 /** 扩展没写分组时单独一组，排在内置分组后面。 */
 export const EXTENSION_GROUP = 'extension';
 export const pinsKey = 'whalewing.header.pins.v1';

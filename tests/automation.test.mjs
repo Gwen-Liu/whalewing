@@ -1,4 +1,5 @@
 import Cards from '../features/cards/host.js';
+import AutomationHost from '../features/automation/host.js';
 import { sessionSchedule } from '../src/schedule-compat.js';
 import { LockedDomain } from '../src/host/locked-domain.js';
 import { newsContract } from '../features/cards/contract.js';
@@ -402,6 +403,70 @@ test('初始化复用已暂停或已结束资讯计划，服务缺失不分配�
   const h = fixture(); h.dependencies.schedule = () => undefined;
   h.cards.newsOwner = async () => assert.fail('服务缺失不打开持久域');
   assert.equal((await h.cards.initializeNews()).available, false);
+});
+
+test('宿主默认资讯恢复在工作区关联后、写入认领前复核最新目录，关联期间出现冲突或服务不可用均零认领零提交', async () => {
+  const cases = [
+    { name: 'issues', code: 'AUTOMATION_IDENTITY', mutate: h => { h.records.push({ id: 'broken', sessionId: 'broken-s', status: 'active', prompt: 'x' }); h.dependencies.projections = async id => id === 'broken-s' ? (() => { throw new Error('日志未核实'); })() : { asOfSeq: 0, values: { whalewingAutomation: null, whalewingWorkbench: false } }; } },
+    { name: 'inactive', code: 'SCHEDULE_EXISTS', mutate: h => { h.purposes.set('other-news', 'news'); h.records.push({ id: 'old-n', sessionId: 'other-news', status: 'inactive', prompt: '已有' }); } },
+    { name: 'active', code: 'SCHEDULE_EXISTS', mutate: h => { h.purposes.set('other-news', 'news'); h.records.push({ id: 'act-n', sessionId: 'other-news', status: 'active', prompt: '已有' }); } },
+    { name: 'paused', code: 'SCHEDULE_EXISTS', mutate: h => { h.purposes.set('other-news', 'news'); h.records.push({ id: 'pau-n', sessionId: 'other-news', status: 'paused', prompt: '已有' }); } },
+    { name: 'unavailable', code: 'SCHEDULE_DISABLED', mutate: h => { h.dependencies.schedule = () => undefined; } },
+  ];
+  for (const item of cases) {
+    const h = fixture();
+    const pendingId = 'whalewing-news-recover-1';
+    const values = new Map([['default-news', { sessionId: pendingId }]]);
+    h.news.lifecycleTable = { get: k => values.get(k), put: async (k, v) => values.set(k, v) };
+    let specSubmitCalls = 0, manageCreateCalls = 0;
+    h.news.withScheduleSpec = async (_, submit) => {
+      specSubmitCalls += 1;
+      return submit({ title: '每日资讯', prompt: '资讯', daily: { time: '08:00:00', time_zone: 'Asia/Shanghai' } });
+    };
+    const origManageSchedules = h.cards.manageSchedules.bind(h.cards);
+    h.cards.manageSchedules = async (raw, sig, opts) => {
+      if (raw?.action === 'create') manageCreateCalls += 1;
+      return origManageSchedules(raw, sig, opts);
+    };
+    const attached = [];
+    let claimCalls = 0;
+    const workspace = {
+      id: 'ws-tasks', path: '/tasks', sessionIds: attached,
+      async attachSession(id) {
+        attached.push(id);
+        // 在工作区关联完成后立即注入最新目录冲突/不可用。
+        item.mutate(h);
+      },
+    };
+    const fakeAgent = { session: { id: pendingId, header: { cwd: '/tasks' } } };
+    const automationHost = Object.assign(Object.create(AutomationHost.prototype), {
+      automation: h.owner,
+      host: { automationClaim: async () => ({ purpose: null, owner: null }) },
+      taskWorkspace: async () => workspace,
+      taskDirectory: async () => '/tasks',
+      ctx: {
+        get: name => {
+          if (name === 'sessionController') return {
+            projections: async () => ({ asOfSeq: 0, values: { whalewingAutomation: null } }),
+            resolveAgent: async () => ({ agent: fakeAgent }),
+          };
+          if (name === 'workspaceRegistry') return { archivedSessionIds: [] };
+          if (name === 'agents') return new Map([[pendingId, fakeAgent]]);
+          if (name === 'commands') return {
+            execute: async () => { claimCalls += 1; return { result: { kind: 'success', text: JSON.stringify({ action: 'automation_claim', purpose: 'news' }) } }; },
+          };
+          return undefined;
+        },
+      },
+    });
+    h.cards.ctx = { get: name => name === 'schedule' ? h.dependencies.schedule() : undefined, whalewingAutomation: automationHost };
+    await assert.rejects(h.cards.initializeNews(), { code: item.code }, `${item.name} 应在认领前按 ${item.code} 拦截`);
+    assert.equal(claimCalls, 0, `${item.name} 绝不得发起用途认领`);
+    assert.equal(manageCreateCalls, 0, `${item.name} 绝不得调用 manageSchedules(create)`);
+    assert.equal(specSubmitCalls, 0, `${item.name} 绝不得进入 withScheduleSpec 准备创建提交`);
+    assert.equal(h.calls.filter(c => c === 'create').length, 0, `${item.name} 绝不得触达原生 schedule.create`);
+    assert.deepEqual(values.get('default-news'), { sessionId: pendingId }, `${item.name} 原待恢复记录保留`);
+  }
 });
 
 test('暂停恢复消费原生CAS并保留同ID与历史，暂停任务可读可编辑', async () => {

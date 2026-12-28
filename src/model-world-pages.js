@@ -26,8 +26,12 @@ export const worldCount = value => value >= 1e8 ? `${(value / 1e8).toFixed(2)} �
 export const worldMoney = (amount, currency) => `${currency === 'CNY' ? '¥' : '$'}${amount < 1 ? amount.toFixed(2) : amount < 100 ? amount.toFixed(1) : Math.round(amount).toLocaleString('en-US')}`;
 /** 一段时间的花费：人民币和美元分开合计，不换算；没有官网价的不计入。 */
 export function worldSpend(rows, worldOf) {
-  const sums = { CNY: 0, USD: 0 }, list = rows.map(row => { const world = worldOf(row), cost = world ? usageCost(world, row) : null; if (cost) sums[cost.currency] += cost.amount; return { ...row, world, cost }; });
-  const parts = Object.entries(sums).filter(([, amount]) => amount > 0).map(([currency, amount]) => worldMoney(amount, currency));
+  const sums = { CNY: 0, USD: 0 }, priced = new Set(), list = rows.map(row => {
+    const world = worldOf(row), cost = world ? usageCost(world, row) : null;
+    if (cost) { sums[cost.currency] += cost.amount; priced.add(cost.currency); }
+    return { ...row, world, cost };
+  });
+  const parts = Object.entries(sums).filter(([currency]) => priced.has(currency)).map(([currency, amount]) => worldMoney(amount, currency));
   return { rows: list, text: parts.length ? parts.join(' + ') : '—' };
 }
 /** 新模型按月分组，新的在前；缺日期的不列。 */
@@ -139,11 +143,11 @@ export function createModelWorldPages(React, kit) {
     const [tab, setTab] = useState('mine'), [rank, setRank] = useState({ board: 'overall', query: '', vendorId: '', onlyMine: false, view: 'table', direction: 'desc', page: 0, allPlans: false });
     const [chosenVersion, setChosenVersion] = useState(null);
     const [picks, setPicks] = useState([]), [dialog, setDialog] = useState(null), [viewer, setViewer] = useState(null), [keyWindow, setKeyWindow] = useState(false);
-    const [period, setPeriod] = useState('month'), [hidden, setHidden] = useState({}), [showAll, setShowAll] = useState(false);
+    const [period, setPeriod] = useState('month'), [usageError, setUsageError] = useState(false), [hidden, setHidden] = useState({}), [showAll, setShowAll] = useState(false);
     const [fresh, setFresh] = useState([]), [newFilter, setNewFilter] = useState('all'), [older, setOlder] = useState(false), [onlyMet, setOnlyMet] = useState(false);
     const [duel, setDuel] = useState({ slots: [null, null], active: 0, query: '', filter: '' });
     const [probe, setProbe] = useState({ who: null, what: ['pelican', 'candy', 'carwash'], classic: false, run: null, view: null, live: false });
-    const mounted = useRef(true), request = useRef(null), probing = useRef(null), trigger = useRef(null), fallback = useRef(null), cache = useRef({ mine: null, models: null, items: [] }), projection = useRef({ world: null, version: null, models: noModels });
+    const mounted = useRef(true), request = useRef(null), usageRequest = useRef(0), probing = useRef(null), trigger = useRef(null), fallback = useRef(null), cache = useRef({ mine: null, models: null, items: [] }), projection = useRef({ world: null, version: null, models: noModels });
 
     const latestVersion = world?.index?.version, previousVersion = world?.index?.previous?.version;
     // 用版本号而非“第几代”保存选择：刷新后旧版若已退出两代范围，不会误指新数据。
@@ -170,7 +174,7 @@ export function createModelWorldPages(React, kit) {
     const vendorName = model => { const vendor = world?.vendors.find(item => item.id === model.vendorId); return vendor?.nameZh || vendor?.name || model.vendorId; };
     const roleTitle = id => { const vendorId = roleVendor(id), vendor = world?.vendors.find(item => item.id === vendorId) ?? modelWorldVendors.find(item => item.id === vendorId); return roleName(id, vendorId, vendor?.nameZh || vendor?.name || vendorId); };
     // 员工配好的型号对到模型世界：目录或模型数据变了才重算。
-    if (cache.current.mine !== mine || cache.current.models !== models) cache.current = { mine, models, items: mine?.groups && world?.available ? mineItems(mine, models) : [] };
+    if (cache.current.mine !== mine || cache.current.models !== models) cache.current = { mine, models, items: mine?.groups ? mineItems(mine, models) : [] };
     // chatItems：能对话的那些；生图模型只在“我的模型”里列出来，测智和对决不用它。
     const items = cache.current.items, chatItems = items.filter(item => !item.image), imageCount = items.length - chatItems.length, mineIds = new Set(items.filter(item => item.world).map(item => item.world.id)), itemOf = model => items.find(item => item.world?.id === model.id) ?? null;
     const usedRows = (mine?.used ?? []).map(row => ({ ...row, world: usedWorld(row, items, models) }));
@@ -207,7 +211,17 @@ export function createModelWorldPages(React, kit) {
         setMine(catalog); setUsage(spent); setRuns(history.runs);
       } catch (error) { if (mounted.current) { setMine({ failed: error?.message || c.loadFailed, groups: [], used: [], mapping: {}, supported: {}, issues: [], defaultModel: null }); } }
     };
-    const loadUsage = async key => { setPeriod(key); try { const value = await api.deskRequest({ action: 'usage', days: periodDays(key) }); if (mounted.current) setUsage(value); } catch (error) { fail(error, () => loadUsage(key)); } };
+    // 切换周期后旧用量不再对应当前标题；迟到的旧请求不能覆盖用户最后选择的周期。
+    const loadUsage = async key => {
+      const serial = ++usageRequest.current;
+      setPeriod(key); setUsage(null); setUsageError(false);
+      try {
+        const value = await api.deskRequest({ action: 'usage', days: periodDays(key) });
+        if (mounted.current && usageRequest.current === serial) setUsage(value);
+      } catch (error) {
+        if (mounted.current && usageRequest.current === serial) { setUsageError(true); fail(error, () => loadUsage(key)); }
+      }
+    };
     useEffect(() => { mounted.current = true; loadWorld(); loadMine(); return () => { mounted.current = false; request.current?.abort(); probing.current?.abort(); }; }, []);
 
     const open = (value, element) => { if (element) trigger.current = element; setDialog(value); };
@@ -250,13 +264,13 @@ export function createModelWorldPages(React, kit) {
           // 条长仍等于分数（2026-11-17 用户定）；竖线标出榜首的分数作参照（2026-11-18）。
           h('i', topOverall ? { 'data-top': true, title: `${world.rating?.overall ?? '—'} 分，榜首 ${topOverall} 分`, style: { '--ww-mw-top': `${Math.min(100, topOverall)}%` } } : null, h('b', { style: { width: `${Math.min(100, world.rating?.overall ?? 0)}%` } }), topOverall && h('u', { 'aria-hidden': true })), h('span', null, world.rating?.overall ?? '—')),
           ...dims.map(([key, dimension]) => h('div', { key, className: 'ww-mw-dim' }, h('span', null, dimension.name), h('i', null, h('b', { style: { width: `${world.rating?.[key] ?? 0}%` } })), h('span', null, world.rating?.[key] ?? '—'))))
-          : h('p', { className: 'ww-mw-hint' }, '没对上模型世界的型号，看不到成绩和价格。可以手动指一个。'),
+          : h('p', { className: 'ww-mw-hint' }, models.length ? '没对上模型世界的型号，看不到成绩和价格。可以手动指一个。' : '还没有评测和价格数据，可点“更新数据”获取。'),
         h('small', { className: 'ww-mw-meta' }, [world && (priceOf(world) ? `官网价 ${priceOf(world)}` : '官网价未公布'), world && !item.exact && !item.mapped && `按名字对到 ${world.name}`, item.mapped && '手动对应', usedRow ? `用过 ${worldCount(usedRow.tokens)} tokens` : '还没用过'].filter(Boolean).join(' · ')),
         h('footer', null, mine.supported.selectModel && button([icon(icons.chat), '开个对话'], () => openChat(item)), world && pickButton(world, false), h('span', { className: 'ww-mw-grow' }),
-          h(ActionMenu, { label: `${item.name} 的更多操作`, iconOnly: true },
+          (mine.supported.setDefault || models.length > 0) && h(ActionMenu, { label: `${item.name} 的更多操作`, iconOnly: true },
             world && button(c.detail, event => detail(world, event)), world && mine.supported.probe && button('测一测它', () => toProbe([item.key])),
             mine.supported.setDefault && button(item.isDefault ? '已是默认模型' : '设成默认模型', () => open({ kind: 'default', key: item.key }), { disabled: item.isDefault }),
-            button(item.mapped ? '改手动对应' : world ? '对得不对？手动对应' : '手动对应', () => open({ kind: 'map', key: item.key })))));
+            models.length > 0 && button(item.mapped ? '改手动对应' : world ? '对得不对？手动对应' : '手动对应', () => open({ kind: 'map', key: item.key })))));
     };
     const minePage = () => {
       if (!mine) return h('div', { className: 'ww-mw-skeleton', role: 'progressbar', 'aria-label': '我的模型' });
@@ -265,13 +279,18 @@ export function createModelWorldPages(React, kit) {
       if (!items.length) return empty('还没在 DSH 里配模型', '在 DSH 的设置里加好模型后，这里会列出你能用的每个模型：实力排第几、官网价多少、这个月用了多少，有更划算的换法也会提醒你。', button('先看实力榜', () => setTab('rank')));
       const order = item => (item.isDefault ? 0 : 1) * 1e18 + (item.image ? 1e17 : 0) -(usedRows.find(row => row.provider === item.provider && row.model === item.model)?.tokens ?? 0) - (item.world?.rating?.overall ?? 0);
       const sorted = [...items].sort((a, b) => order(a) - order(b)), shown = showAll ? sorted : sorted.slice(0, 12), spent = spentOf();
+      const unpriced = spent.rows.filter(row => !row.cost), unpricedTokens = unpriced.reduce((sum, row) => sum + usageTokens(row), 0);
+      // 宿主最多返回 2000 条型号明细；天数合计仍包含未列出的明细。
+      const unlistedTokens = Math.max(0, usageTokens(spent.total) - spent.rows.reduce((sum, row) => sum + usageTokens(row), 0));
+      const partial = unpriced.length > 0 || unlistedTokens > 0 || usage?.backfilled === false;
+      const spendLabel = !usage || !spent.rows.some(row => row.cost) ? '暂无可估算金额' : partial ? '可估算部分' : '大约花了';
       const tips = mineAdvice(items, models, today).filter(tip => !hidden[tip.id]).slice(0, 3);
-      const tipText = tip => { const model = byId.get(tip.model); return tip.kind === 'pricier' ? [`${model.name} 不比 ${byId.get(tip.instead).name} 强，官网价却是它的 ${tip.times} 倍`, '同一家里你已经配了更划算的那个，这类活可以换过去。'] : tip.kind === 'newer' ? [`${vendorName(model)}出了新型号 ${model.name}`, `${model.releaseDate} 发布${model.rating?.overall != null ? `，综合 ${model.rating.overall}` : '，还没有评测成绩'}${priceOf(model) ? `，官网价 ${priceOf(model)}` : ''}。`] : [`${model.name} 开「${worldEffortText(tip.effort, c)}」就够`, `成绩 ${tip.index}，最强档「${worldEffortText(tip.top, c)}」是 ${tip.topIndex}，消耗少 ${tip.saving}%。`]; };
+      const tipText = tip => { const model = byId.get(tip.model); return tip.kind === 'pricier' ? [`${model.name} 的输出价格是 ${byId.get(tip.instead).name} 的 ${tip.times} 倍`, '另一个型号的综合评分不低于它；实际花费和任务效果取决于输入、输出及具体任务。'] : tip.kind === 'newer' ? [`${vendorName(model)}出了新型号 ${model.name}`, `${model.releaseDate} 发布${model.rating?.overall != null ? `，综合 ${model.rating.overall}` : '，还没有评测成绩'}${priceOf(model) ? `，官网价 ${priceOf(model)}` : ''}。`] : [`${model.name} 开「${worldEffortText(tip.effort, c)}」就够`, `成绩 ${tip.index}，最强档「${worldEffortText(tip.top, c)}」是 ${tip.topIndex}，消耗少 ${tip.saving}%。`]; };
       const peak = Math.max(1, ...spent.days.map(day => usageTokens(day))), top = Math.max(1, ...spent.rows.map(row => usageTokens(row)));
       const def = items.find(item => item.isDefault);
       return h(React.Fragment, null,
         h('div', { className: 'ww-mw-overview' }, h('div', { className: 'ww-mw-grow' }, h('strong', null, `你在 DSH 里配了 ${imageCount ? `${chatItems.length} 个对话模型、${imageCount} 个生图模型` : `${chatItems.length} 个模型`}，${items.filter(item => item.world).length} 个对上了模型世界`), h('small', null, `默认模型：${def ? def.world?.name ?? def.name : '—'} · 模型列表来自 DSH 设置，这里只读`)),
-          h('div', { className: 'ww-mw-stat' }, h('small', null, `${periods[period]}用了`), h('strong', null, worldCount(usageTokens(spent.total)))), h('div', { className: 'ww-mw-stat' }, h('small', null, '大约花了'), h('strong', null, spent.text))),
+          h('div', { className: 'ww-mw-stat' }, h('small', null, `${periods[period]}用了`), h('strong', null, usage ? worldCount(usageTokens(spent.total)) : '—')), h('div', { className: 'ww-mw-stat' }, h('small', null, spendLabel), h('strong', null, spent.text))),
         mine.issues.length > 0 && h('p', { className: 'ww-mw-hint', role: 'status' }, `有 ${mine.issues.length} 个渠道没读出来：${mine.issues[0]}`),
         section('我在用的', `默认模型在前，用得多的在前${topOverall ? ` · 综合条上的竖线是榜首 ${topOverall} 分` : ''}`, null, h('div', { className: 'ww-mw-mygrid' }, ...shown.map(myCard)), sorted.length > shown.length && button(`显示全部 ${sorted.length} 个`, () => setShowAll(true))),
         tips.length > 0 && section('可以试试', '只从你已经配好的模型里看', null, h('div', { className: 'ww-mw-tips' }, ...tips.map(tip => { const [title, text] = tipText(tip), model = byId.get(tip.model), other = tip.instead && byId.get(tip.instead);
@@ -280,10 +299,13 @@ export function createModelWorldPages(React, kit) {
             h('button', { type: 'button', className: 'ww-mw-iconbtn', 'aria-label': '不再提示这一条', title: '不再提示', onClick: () => setHidden(previous => ({ ...previous, [tip.id]: true })) }, icon(icons.close))); }))),
         section('花了多少', spent.days[0] && `${spent.days[0].day.slice(5)} 至今`, h('div', { className: 'ww-mw-boards', role: 'group', 'aria-label': '时间' }, ...Object.entries(periods).map(([key, label]) => chip(label, period === key, () => loadUsage(key), { key }))),
           h('div', { className: 'ww-mw-spend' },
-            h('div', { className: 'ww-mw-spend-sum' }, h('small', null, '大约花了'), h('strong', null, spent.text), h('small', null, `${worldCount(usageTokens(spent.total))} tokens · ${spent.total.calls.toLocaleString('en-US')} 次调用`),
+            h('div', { className: 'ww-mw-spend-sum' }, h('small', null, spendLabel), h('strong', null, spent.text), usage && h('small', null, `${worldCount(usageTokens(spent.total))} tokens · ${spent.total.calls.toLocaleString('en-US')} 次调用`),
               h('div', { className: 'ww-mw-daybars', role: 'img', 'aria-label': '每天用量' }, ...spent.days.map(day => h('i', { key: day.day, title: `${day.day.slice(5)}：${worldCount(usageTokens(day))} tokens`, style: { height: `${Math.max(2, usageTokens(day) / peak * 100)}%` } }))),
-              h('p', { className: 'ww-mw-hint' }, `用量来自 DSH 的会话记录，只在这台电脑上算；${usage?.since ? `${usage.since} 起逐次记账，之前的按每个会话的总数补记到它最后活动那天。` : ''}花费按官网价估算，转发站、包月套餐以账单为准；人民币和美元分开记，不换算。`)),
-            h('div', { className: 'ww-mw-spend-list' }, spent.rows.length === 0 ? h('p', { className: 'ww-mw-hint' }, '这段时间还没有用量。') : spent.rows.map(row => h('div', { key: `${row.provider}\n${row.model}`, className: 'ww-mw-spend-row' }, mini(row.world),
+              unpriced.length > 0 && h('p', { className: 'ww-mw-hint', role: 'status' }, `${unpriced.length} 条型号用量没有可用价格，${worldCount(unpricedTokens)} tokens 未估价。`),
+              unlistedTokens > 0 && h('p', { className: 'ww-mw-hint', role: 'status' }, `${worldCount(unlistedTokens)} tokens 的型号明细未列出，未估价。`),
+              usage?.backfilled === false && h('div', { className: 'ww-mw-hint', role: 'status' }, '历史用量尚未补齐；已记下的用量仍可查看。', button('重试补记', () => loadUsage(period))),
+              h('p', { className: 'ww-mw-hint' }, `用量来自 DSH 的会话记录，只在这台电脑上算；${usage?.since ? `${usage.since} 起逐次记账。${usage.backfilled ? '之前按每个会话的总数补记到最后活动那天及最后使用的模型，切换过模型的会话只能近似归属。' : ''}` : ''}花费按官网价估算，转发站、包月套餐以账单为准；人民币和美元分开记，不换算。`)),
+            h('div', { className: 'ww-mw-spend-list' }, !usage ? h('p', { className: 'ww-mw-hint', role: 'status' }, usageError ? '用量暂时没读出来。' : '正在读取用量…', usageError && button('重新读取用量', () => loadUsage(period))) : spent.rows.length === 0 ? h('p', { className: 'ww-mw-hint' }, usage.backfilled ? '这段时间还没有用量。' : '当前没有已记下的用量。') : spent.rows.map(row => h('div', { key: `${row.provider}\n${row.model}`, className: 'ww-mw-spend-row' }, mini(row.world),
               h('div', { className: 'ww-mw-grow' }, h('strong', null, row.world?.name ?? row.model), h('small', null, `${row.provider} · ${worldCount(usageTokens(row))} tokens · 缓存命中 ${Math.round(row.cacheReadTokens / Math.max(1, usageTokens(row)) * 100)}%`), h('i', { className: 'ww-mw-meter' }, h('b', { style: { width: `${usageTokens(row) / top * 100}%` } }))),
               h('span', null, `${row.calls.toLocaleString('en-US')} 次`), h('strong', null, row.cost ? worldMoney(row.cost.amount, row.cost.currency) : '—')))))));
     };

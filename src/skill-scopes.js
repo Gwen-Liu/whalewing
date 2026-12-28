@@ -1,8 +1,9 @@
 import * as fs from 'node:fs/promises';
 import path from 'node:path';
+import { resolveAgentsHome, resolveDshHome } from '@deepseek-ai/dsh-home-paths';
 import { FileSystemSkillProvider } from '@deepseek-ai/dsh-skill-filesystem';
 import { abort, fail } from './vault.js';
-import { localSkillContext } from './skill-roots.js';
+import { localSkillContext, safeSkillDiscoveryFs } from './skill-roots.js';
 
 // DSH 自己还会从两处发现技能，鲸翼的“个人”（~/.dsh/skills）之外要一起列出来（2026-11-09 用户要的“按项目分类”，照 Codex）：
 // ① 共用目录 ~/.agents/skills（DSH、Codex 等 AI 工具共读；可用 DSH_AGENTS_HOME 改位置）；
@@ -31,13 +32,19 @@ export async function listScopedSkills(ctx, { dshHome, agentsHome, workspaces, s
   abort(signal);
   const lifecycle = new AbortController();
   const config = { providerName: 'whalewing-scopes', includeDefaultRoots: true, ...(dshHome ? { dshHome } : {}), ...(agentsHome ? { agentsHome } : {}), watch: false, watchFollowSymlinks: false };
-  const provider = createProvider ? createProvider(config, lifecycle.signal) : new FileSystemSkillProvider(localSkillContext(ctx), { signal: lifecycle.signal, invalidate() {} }, config);
+  // 共用与项目技能查询跳过个人目录 ~/.dsh/skills，避免跟随个人目录联接读取外部正文；首次扫完共用目录后，后续项目查询也跳过默认共用根避免重复读取。
+  const userDshSkillsRoot = path.join(resolveDshHome(dshHome), 'skills');
+  const userAgentsSkillsRoot = path.join(resolveAgentsHome(agentsHome), 'skills');
+  const skipRoots = [userDshSkillsRoot];
+  const scopedCtx = localSkillContext(ctx, safeSkillDiscoveryFs(() => ctx.get?.('fs'), { skipRoots }));
+  const provider = createProvider ? createProvider(config, lifecycle.signal) : new FileSystemSkillProvider(scopedCtx, { signal: lifecycle.signal, invalidate() {} }, config);
   const candidatesOf = value => Array.isArray(value) ? value : value?.candidates ?? [];
   const entry = candidate => ({ name: String(candidate.name), description: String(candidate.description ?? ''), path: path.resolve(candidate.locator?.path ?? candidate.path ?? '') });
   const scopes = [], allowed = new Set();
   try {
     const shared = candidatesOf(await provider.list({ signal })).filter(candidate => candidate.source === 'user-agents').map(entry);
     if (shared.length) scopes.push({ id: 'agents', kind: 'agents', label: '共用', root: provider.agentsHome ? path.join(provider.agentsHome, 'skills') : path.dirname(path.dirname(shared[0].path)), skills: shared });
+    skipRoots.push(userAgentsSkillsRoot);
     const projects = new Map();
     for (const workspace of workspaces) {
       abort(signal);

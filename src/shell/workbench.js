@@ -159,7 +159,8 @@ export function createWorkbenchService(ctx, { bridge, clients, workbenchSession,
           const scopedNotify = (text, options = {}) => {
             if (owner.revoked) return;
             const action = options.action && { ...options.action, run: (...args) => { if (!owner.revoked) return options.action.run(...args); } };
-            noticeOwner = owner; notify(text, { ...options, action });
+            notify(text, { ...options, action });
+            noticeOwner = owner;
           };
           scopes.set(id, Object.assign(Object.create(service), {
             owner, operation: owner.operation, notify: scopedNotify,
@@ -275,6 +276,7 @@ export function createWorkbenchService(ctx, { bridge, clients, workbenchSession,
         entry.resolve(refresh(id, { entering: true, ...(entry.remount ? { remount: true } : {}) }));
         if (entry.warning) notify(entry.warning, { kind: 'info' });
       },
+      clearNoticeOwner() { noticeOwner = null; },
       mount() {
         mounted = true; leftTab = null;
         if (closedWhileAway) { notify(`「${closedWhileAway}」已关闭`, { kind: 'info' }); closedWhileAway = null; }

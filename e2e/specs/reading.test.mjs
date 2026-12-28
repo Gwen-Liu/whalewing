@@ -6,6 +6,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { startDsh, removeTree } from '../support/dsh.mjs';
 import { launchBrowser, withPage, openWhaleWing, openTab, scratchFiles, textOf, toast, modal, dialogButton, isCentered } from '../support/browser.mjs';
+import { bookNote, bookNotePath } from '../../features/cards/library/reading.js';
 import { newsWindow } from '../../features/cards/news.js';
 import { beijingDate } from '../../features/cards/tip-index.js';
 import { usageOfDay } from '../../features/cards/usage-tips.js';
@@ -374,6 +375,9 @@ test('划线：阅读器里选中一句话点“划线并写一句”，这句�
     const list = reader(page).locator('.ww-book-marks');
     assert.equal(await list.locator('blockquote').innerText(), picked);
     assert.equal(await textOf(list.locator('.ww-read-mine')), '我写的：读书时先看这一段在说什么');
+    await list.getByRole('button', { name: '来源笔记' }).click();
+    await toast(page, `你写的话记在知识积累的《书籍 - ${bookTitle}》里`, 'info').waitFor();
+    await closeToasts(page);
     // 反例：和已有的划线重叠时不收，说明先取消原来那条。
     await selectText(page, '起点第 1 段', 12, 16);
     await bar.getByRole('button', { name: '划线', exact: true }).click();
@@ -399,6 +403,40 @@ test('划线：阅读器里选中一句话点“划线并写一句”，这句�
 });
 
 // 需求§接着读与书架·划线（点已有的划线浮出“写一句 / 取消划线”）、回顾（到期的一次显示一条；看过了今天不再出现；去原文定位到那一句）
+test('同名书：已有旧笔记时另存，划线面板显示真正写入的文件名', async t => {
+  resetShelf(); writeReading();
+  await withPage(browser, t, async ({ page, errors, shot }) => {
+    await openReading(page);
+    const row = await importAndOpen(page);
+    const plain = path.join(dsh.vault, bookNotePath(bookTitle));
+    const original = bookNote({ title: bookTitle, date: today }) + '\n我手写的旧版批注\n';
+    fs.mkdirSync(path.dirname(plain), { recursive: true });
+    fs.writeFileSync(plain, original);
+    await row.locator('.ww-read-bookopen').click();
+    await reader(page).locator('.ww-rendered p').first().waitFor();
+    await selectText(page, '起点第 1 段', 8, 16);
+    const bar = reader(page).locator('.ww-book-selbar');
+    await bar.getByRole('button', { name: '划线并写一句' }).click();
+    const input = bar.getByPlaceholder('用自己的话写一句');
+    await input.fill('仅属于新版本');
+    await input.press('Enter');
+    await toast(page, '同名旧笔记保留原样', 'success').waitFor();
+    const separate = bookNotePath(bookTitle, readReading().highlights[0].book);
+    assert.notEqual(path.join(dsh.vault, separate), plain);
+    assert.match(fs.readFileSync(path.join(dsh.vault, separate), 'utf8'), /：仅属于新版本/);
+    assert.equal(fs.readFileSync(plain, 'utf8'), original);
+    await closeToasts(page);
+    await reader(page).getByRole('button', { name: '划线 1 条' }).click();
+    await reader(page).getByRole('button', { name: '来源笔记' }).click();
+    const location = toast(page, `你写的话记在知识积累的《${path.basename(separate, '.md')}》里`, 'info');
+    await location.waitFor();
+    await location.evaluate(element => Promise.all(element.getAnimations().map(animation => animation.finished)));
+    assert.ok(await location.getByRole('button', { name: '去知识积累看' }).isVisible());
+    t.diagnostic(`截图：${await shot('同名书来源笔记')}`);
+    assert.deepEqual(errors, []);
+  });
+});
+
 test('回顾：两天前划的线今天到期，首页显示原文和出处；“去原文”打开阅读器并画着这条线，点它能取消；“看过了”之后今天不再出现', async t => {
   resetShelf(); writeReading();
   await withPage(browser, t, async ({ page, errors, shot }) => {

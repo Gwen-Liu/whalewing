@@ -65,6 +65,10 @@ test('改、暂停、恢复先比对员工看到的记录，再带版本时间�
   assert.equal(paused.updated, true);
   assert.deepEqual(service.calls.at(-1), ['edit', { id: 'own', action: 'update', patch: { active: false }, expectedUpdatedAt: '2026-11-06T00:00:00.000Z' }, 'own']);
   assert.equal((await schedule.catalog())[0].status, 'paused');
+  // 回归 B10：update 传入 expectedStatus 时，若原生任务仅从 active 变为 paused，写入前即返回 schedule_conflict，绝不调用原生 edit。
+  const callsBeforeConflict = service.calls.length;
+  assert.equal((await schedule.update({ sessionId: 'own', id: 'own', expected, expectedStatus: 'active', title: '不该写入' })).code, 'schedule_conflict');
+  assert.equal(service.calls.length, callsBeforeConflict, '状态冲突时不得调用原生 edit');
   assert.equal((await schedule.resume({ sessionId: 'own', id: 'own', expected, expectedStatus: 'active' })).code, 'schedule_conflict', '状态和员工看到的不一样时不改');
   assert.equal((await schedule.resume({ sessionId: 'own', id: 'own', expected, expectedStatus: 'paused' })).updated, true);
   const renamed = await schedule.update({ sessionId: 'own', id: 'own', expected, title: '新名字' });

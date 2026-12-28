@@ -151,14 +151,22 @@ export class PackMarket {
     const market = { id: `github:${repo.toLowerCase()}`, title: repo, kind: 'github', repo, removable: true };
     const { entries, title } = await this.catalog(market, true, signal);
     if (!entries.length) fail('PACK_INPUT', '这个仓库的市场清单里一个包也没有');
-    await this.files.locked(() => this.files.atomic(marketsFile, `${JSON.stringify([...list.map(item => ({ repo: item.repo, title: item.title })), { repo, title: title || repo }], null, 2)}\n`, signal), signal);
+    // 网络检查可能耗时，写入时必须用锁内的新清单，不能覆盖其他窗口刚完成的修改。
+    await this.files.locked(async () => {
+      const current = await this.userMarkets();
+      if ([...builtinMarkets, ...current].some(item => item.repo?.toLowerCase() === repo.toLowerCase())) fail('PACK_INPUT', '这个市场已经在了');
+      if (current.length >= 20) fail('PACK_INPUT', '最多加 20 个市场');
+      await this.files.atomic(marketsFile, `${JSON.stringify([...current.map(item => ({ repo: item.repo, title: item.title })), { repo, title: title || repo }], null, 2)}\n`, signal);
+    }, signal);
     return this.home(false, signal);
   }
 
   async removeMarket(id, signal) {
-    const list = await this.userMarkets();
-    if (!list.some(market => market.id === id)) fail('PACK_INPUT', '只能移除你自己加的市场');
-    await this.files.locked(() => this.files.atomic(marketsFile, `${JSON.stringify(list.filter(market => market.id !== id).map(item => ({ repo: item.repo, title: item.title })), null, 2)}\n`, signal), signal);
+    await this.files.locked(async () => {
+      const list = await this.userMarkets();
+      if (!list.some(market => market.id === id)) fail('PACK_INPUT', '只能移除你自己加的市场');
+      await this.files.atomic(marketsFile, `${JSON.stringify(list.filter(market => market.id !== id).map(item => ({ repo: item.repo, title: item.title })), null, 2)}\n`, signal);
+    }, signal);
     this.cache.delete(id);
     return this.home(false, signal);
   }

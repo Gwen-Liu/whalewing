@@ -23,7 +23,7 @@ import { checkUpdate } from './src/update-check.js';
 import { sessionSchedule } from './src/schedule-compat.js';
 import { evaluatePluginCompatibility, getDshRuntimeVersion } from '@deepseek-ai/dsh-app-boot';
 import { apply as installSkills } from './src/skill-provider.js';
-import { isInside } from './src/skill-roots.js';
+import { isInside, localSkillContext, safeSkillDiscoveryFs } from './src/skill-roots.js';
 import { listScopedSkills, readScopedSkill } from './src/skill-scopes.js';
 import { parts } from './features/index.js';
 import * as Experts from './features/experts/host.js';
@@ -85,7 +85,7 @@ export default class Whalewing extends Service {
     this.core = new WhalewingCore(root, {
       skillsRoot: path.join(this.dshHome, 'skills'),
       snapshot: signal => ctx.skills.snapshot({ signal }),
-      projectSkills: signal => this.projectSkills(signal),
+      projectSkills: (signal, options) => this.projectSkills(signal, options),
       readSession: id => ctx.sessionQuery.readSession(id),
       listSessions: signal => ctx.sessionQuery.listSessions(signal),
       listWorkspaces: signal => this.listWorkspaces(signal),
@@ -380,7 +380,7 @@ export default class Whalewing extends Service {
     return directory;
   }
 
-  async projectSkills(signal) {
+  async projectSkills(signal, options) {
     signal ??= this.core.closing.signal;
     abort(signal);
     const lifecycle = new AbortController(), cancelled = Promise.withResolvers();
@@ -388,7 +388,10 @@ export default class Whalewing extends Service {
     signal.addEventListener('abort', cancel, { once: true });
     let provider;
     try {
-      provider = new FileSystemSkillProvider(this.ctx, { signal: lifecycle.signal, invalidate() {} }, {
+      const projectionCtx = localSkillContext(this.ctx, safeSkillDiscoveryFs(() => this.ctx.get?.('fs'), {
+        root: this.skills.root, allowed: options?.allowed, maxReadBytes: options?.maxReadBytes,
+      }));
+      provider = new FileSystemSkillProvider(projectionCtx, { signal: lifecycle.signal, invalidate() {} }, {
         providerName: 'whalewing-library-candidates', includeDefaultRoots: false, customSkillDirs: [this.skills.root], watch: false, watchFollowSymlinks: false,
       });
       // 目标版 list 的内部 FS 读取未传递取消；只终止本请求等待，race 同时观察迟到拒绝。

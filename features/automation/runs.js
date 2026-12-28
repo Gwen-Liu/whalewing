@@ -13,7 +13,15 @@ const endings = { completed: 'completed', error: 'error', aborted: 'interrupted'
 
 // 出错时记下 DSH 给的原因（2026-11-18：原来页面只写“出错”两个字，员工不知道怎么办）。
 const failure = z.object({ code: z.string(), message: z.string(), status: z.number().optional() });
-const run = z.object({ messageId: z.string(), receivedAt: z.number(), seq: z.number(), state: z.enum(runStatuses), error: failure.optional() });
+const run = z.object({
+  messageId: z.string(),
+  receivedAt: z.number(),
+  seq: z.number(),
+  state: z.enum(runStatuses),
+  startedSeq: z.number().optional(),
+  endedSeq: z.number().optional(),
+  error: failure.optional(),
+});
 
 /** turn/end 里的出错原因，整理成短的一份：只留代码、原文（截到 300 字）和 HTTP 状态。 */
 function failureOf(reason) {
@@ -25,14 +33,20 @@ function failureOf(reason) {
 const queue = z.object({ 'next-turn': z.array(z.string()), 'next-step': z.array(z.string()) });
 const isSchedule = isScheduledDelivery;
 
-function update(runs, pick, next, error) {
+function update(runs, pick, next, patch) {
   let changed = false;
   const result = runs.map(row => {
-    const state = pick(row) ? next(row) : row.state;
-    if (state === row.state) return row;
+    if (!pick(row)) return row;
+    const state = next(row);
+    const fields = typeof patch === 'function' ? patch(row, state) : patch;
+    if (state === row.state && !fields) return row;
     changed = true;
     const { error: _old, ...rest } = row;
-    return { ...rest, state, ...(state === 'error' && error ? { error } : {}) };
+    const merged = { ...rest, state, ...(fields || {}) };
+    if (merged.startedSeq === undefined) delete merged.startedSeq;
+    if (merged.endedSeq === undefined) delete merged.endedSeq;
+    if (merged.error === undefined) delete merged.error;
+    return merged;
   });
   return changed ? result : runs;
 }
@@ -47,11 +61,19 @@ function splice(state, event) {
     removed = list.slice(start, start + removedCount).filter(Boolean);
     lists = { ...lists, [target]: list.toSpliced(start, removedCount, ...inserted.map(message => isSchedule(message) ? message.id : '')) };
   }
-  if (removed.length) runs = update(runs, row => removed.includes(row.messageId) && row.state === 'waiting', () => outcome === 'canceled' ? 'skipped' : 'running');
+  if (removed.length) {
+    const seq = Number.isSafeInteger(event.seq) ? event.seq : undefined;
+    runs = update(
+      runs,
+      row => removed.includes(row.messageId) && row.state === 'waiting',
+      () => outcome === 'canceled' ? 'skipped' : 'running',
+      outcome === 'canceled' ? { startedSeq: undefined, endedSeq: seq } : { startedSeq: seq, endedSeq: undefined },
+    );
+  }
   for (const message of inserted.filter(isSchedule)) {
     const known = runs.find(row => row.messageId === message.id);
     // 同一消息被退回收件箱（如插件处理失败后归还）时回到排队，不重复记一次运行。
-    if (known) runs = update(runs, row => row === known && pendingStates.has(row.state), () => 'waiting');
+    if (known) runs = update(runs, row => row === known && pendingStates.has(row.state), () => 'waiting', { startedSeq: undefined, endedSeq: undefined });
     else runs = [...runs, { messageId: message.id, receivedAt: Number.isFinite(event.time) ? event.time : 0, seq: event.seq, state: 'waiting' }].slice(-keep);
   }
   return lists === state.queue && runs === state.runs ? state : { queue: lists, runs };
@@ -62,15 +84,23 @@ function step(state, event) {
     case 'agent/inbox/spliced': return splice(state, event);
     case 'turn/end': {
       const ending = endings[event.data?.reason?.kind] ?? 'unknown';
+      const err = failureOf(event.data?.reason);
+      const endedSeq = Number.isSafeInteger(event.seq) ? event.seq : undefined;
       // 镜像失效后无法确定哪些排队消息被这一轮领取，只把它们改成未知。
-      const runs = update(state.runs, row => row.state === 'running' || !state.queue && row.state === 'waiting', row => row.state === 'running' ? ending : 'unknown', failureOf(event.data?.reason));
+      const runs = update(
+        state.runs,
+        row => row.state === 'running' || !state.queue && row.state === 'waiting',
+        row => row.state === 'running' ? ending : 'unknown',
+        (_row, nextState) => ({ endedSeq, ...(nextState === 'error' && err ? { error: err } : {}) }),
+      );
       return runs === state.runs ? state : { ...state, runs };
     }
     case 'command/done': {
       // 运行门写下的跳过说明（资讯、扩展任务）指向送达这条消息的事件序号；其它命令不改变运行结果。
       const data = event.data;
       if (data?.kind !== 'success' || !skippedNotices.has(data.text) || !Number.isSafeInteger(data.sourceEventSeq)) return state;
-      const runs = update(state.runs, row => row.seq === data.sourceEventSeq && pendingStates.has(row.state), () => 'skipped');
+      const endedSeq = Number.isSafeInteger(event.seq) ? event.seq : undefined;
+      const runs = update(state.runs, row => row.seq === data.sourceEventSeq && pendingStates.has(row.state), () => 'skipped', { endedSeq });
       return runs === state.runs ? state : { ...state, runs };
     }
     default: return state;
@@ -79,8 +109,8 @@ function step(state, event) {
 
 /** 从会话日志折叠每次定时送达的结果；所有会话都会经过这里，所以只认定时消息、任何异常都保持原状态。 */
 export const runsProjection = {
-  // 2：运行记录带上出错原因；换版本让旧记录从会话日志重算一遍，以前出错的那几次也能补上原因。
-  key: runsKey, stateVersion: 2,
+  // 3：记录每轮实际领取与结束序号（startedSeq/endedSeq），避免同会话交错排队时把别轮回复归错任务。
+  key: runsKey, stateVersion: 3,
   stateSchema: z.object({ queue: queue.nullable(), runs: z.array(run) }),
   init: () => ({ queue: { 'next-turn': [], 'next-step': [] }, runs: [] }),
   apply(state, event) {

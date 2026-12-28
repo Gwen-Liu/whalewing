@@ -81,15 +81,30 @@ test('小鲸写“第 2 张工作表”就能指到那一张：真的功能项�
   await assert.rejects(exec.run('excel-clean', [next], { sheetName: '第 9 张工作表' }), /请先读取并选择工作表/);
 });
 
+test('按 Excel 原表行号只读取授权的单元格：表头算第一行，保留空行，不附加范围外的表头或相邻记录', async () => {
+  const book = new ExcelJS.Workbook(), sheet = book.addWorksheet('未公开的表名');
+  sheet.addRows([['颜色', '代码'], ['蓝色', 'BLUE7421'], ['绿色', 'GREEN7382'], [], ['黄色', 'YELLOW7613']]);
+  const file = new File([await book.xlsx.writeBuffer()], '样本.xlsx');
+  const exec = createExecutor({ runWorker: request => runUtility(request) });
+  const read = rows => exec.read(file, 'xlsx', { sheet: '第 1 张工作表', rows });
+  assert.deepEqual(await read('2'), { text: '工作表「第 1 张工作表」共 5 行，下面是第 2 行\n蓝色\tBLUE7421', truncated: false });
+  assert.equal((await read('1')).text.split('\n').slice(1).join('\n'), '颜色\t代码');
+  assert.equal((await read('3-5')).text.split('\n').slice(1).join('\n'), '绿色\tGREEN7382\n\t\n黄色\tYELLOW7613');
+  assert.doesNotMatch((await read('4')).text, /蓝色|绿色|黄色|未公开的表名/);
+  assert.match((await read('5-20')).text, /第 5 行\n黄色\tYELLOW7613$/);
+  await assert.rejects(read('6'), /超出.*范围/);
+  for (const invalid of ['0', '3-2', '2,4', '-1', '1.5', '9007199254740992']) await assert.rejects(read(invalid), /范围无效/);
+});
+
 test('只看表头：Excel 和 CSV 都只给第一行，不带数据；工作表名照小鲸自己写的说，不把没告诉过它的带出去', async () => {
   const book = new ExcelJS.Workbook();
   for (const name of ['员工甲', '员工乙']) { const sheet = book.addWorksheet(name); sheet.addRow(['姓名', '工资']); sheet.addRow([name, '88888']); }
   const exec = createExecutor({ runWorker: request => runUtility(request) });
   const file = new File([await book.xlsx.writeBuffer()], '拆开.xlsx');
-  assert.deepEqual(await exec.read(file, 'xlsx', { sheet: '第 2 张工作表', rows: 'header' }), { text: '工作表「第 2 张工作表」共 1 行，只看了表头\n姓名\t工资', truncated: false });
-  assert.equal((await exec.read(file, 'xlsx', { rows: 'header' })).text, '第一张工作表共 1 行，只看了表头\n姓名\t工资');
+  assert.deepEqual(await exec.read(file, 'xlsx', { sheet: '第 2 张工作表', rows: 'header' }), { text: '工作表「第 2 张工作表」数据 1 行，只看了表头\n姓名\t工资', truncated: false });
+  assert.equal((await exec.read(file, 'xlsx', { rows: 'header' })).text, '第一张工作表数据 1 行，只看了表头\n姓名\t工资');
   await assert.rejects(exec.read(file, 'xlsx', { sheet: '没有', rows: 'header' }), /找不到这张工作表/);
-  assert.equal((await exec.read(new File(['姓名,工资\n员工甲,88888\n'], 'a.csv'), 'csv', { rows: 'header' })).text, '共 1 行，只看了表头\n姓名\t工资');
+  assert.equal((await exec.read(new File(['姓名,工资\n员工甲,88888\n'], 'a.csv'), 'csv', { rows: 'header' })).text, '数据 1 行，只看了表头\n姓名\t工资');
 });
 
 test('CSV 的表头：放进来的照写，转成 Excel 以后也认得；没写表头、第一行就是数据的不给；做出来的 CSV 没见过的列只给个数', async () => {

@@ -6,7 +6,7 @@ const defaults = { command: '', args: [], env: {}, cwd: '', url: '', headers: {}
 
 export function table() {
   const rows = new Map();
-  return { rows, get: key => rows.get(key), entries: () => rows.entries(), put: async (key, value) => { rows.set(key, structuredClone(value)); }, delete: async key => { rows.delete(key); } };
+  return { rows, get: key => rows.get(key), entries: () => rows.entries(), put: async (key, value) => { rows.set(key, structuredClone(value)); }, update: async (key, fn) => { if (!rows.has(key)) throw new Error('missing-key'); const next = fn(rows.get(key)); rows.set(key, structuredClone(next)); return next; }, delete: async key => { rows.delete(key); } };
 }
 
 export function fakeDsh({ base = {}, user = {}, statics = [], credentialValues = {}, records = {} } = {}) {
@@ -18,9 +18,10 @@ export function fakeDsh({ base = {}, user = {}, statics = [], credentialValues =
       if (ns !== 'mcp-manager') throw new Error(`No configurable plugin entry "${ns}"`);
       if (revision !== undefined && revision !== state.revision) throw Object.assign(new Error('changed since it was read'), { name: 'SettingsConflictError', code: 'SETTINGS_CONFLICT' });
       for (const op of ops) {
-        const [, name, field] = op.path;
+        const [, name, field, key] = op.path;
         if (registered.has(name)) throw new Error(`servers.${name}: a plugin already registers this server name — rename the entry key`);
-        if (op.op === 'set' && field) state.user[name] = { ...(state.user[name] ?? state.base[name]), [field]: op.value };
+        if (op.op === 'set' && field && key !== undefined) state.user[name] = { ...(state.user[name] ?? state.base[name]), [field]: { ...(state.user[name] ?? state.base[name])?.[field], [key]: op.value } };
+        else if (op.op === 'set' && field) state.user[name] = { ...(state.user[name] ?? state.base[name]), [field]: op.value };
         else if (op.op === 'set') state.user[name] = structuredClone(op.value);
         else delete state.user[name];
       }

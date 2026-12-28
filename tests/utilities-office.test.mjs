@@ -5,6 +5,8 @@ import { readFile } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
 import { createContext, runInContext } from 'node:vm';
 import { runUtility } from '../src/utilities/worker.js';
+import { createExecutor } from '../src/utilities/workshop-exec.js';
+import { recipeOf, stepCall } from '../src/utilities/recipes.js';
 import { utilityCatalog, utilityTools } from '../src/utilities/catalog.js';
 import { pageSelection, pageLayout, compressPdf, fontCodePoints } from '../src/utilities/pdf.js';
 import { subsetCodePoints } from '../scripts/noto-subset.mjs';
@@ -210,6 +212,93 @@ test('按关键列关联：读表头、左关联与内关联、重复关键值�
   await assert.rejects(runUtility({ tool: 'excel-join', files, options: { ...base, joinColumns: ['编号'] } }), /关键列/);
   await assert.rejects(runUtility({ tool: 'excel-join', files, options: { ...base, leftKey: '不存在' } }), /现有的关键列/);
   await assert.rejects(runUtility({ tool: 'excel-join', files: [...files, file('c.xlsx', main)], options: base }), /1–2 个文件/);
+});
+
+test('表格关联数值比较保留任意长度和精度，只把合法十进制按数值归一', async () => {
+  const main = await excel('主', [
+    ['编号', '备注'],
+    ['9007199254740993', '大整数不相等'], ['9007199254740992', '大整数相等'],
+    ['1.00000000000000001', '高精度不相等'], ['1.00000000000000002', '高精度相等'],
+    ['001', '前导零'], ['-000.00', '负零'], ['+001,234.5000', '合法千分组'],
+    ['1,23', '错误千分组'], ['4,56', '完全相同的非数字'], [' Ab9 ', '文字忽略大小写'],
+    ['1e+21', '科学计数法原文'], ['-0.0000001', '正负不相等'], ['0.0000001', '正数相等'],
+  ]);
+  const lookup = await excel('查', [
+    ['编号', '归属'], ['9007199254740992', '整数尾2'], ['1.00000000000000002', '精度尾2'],
+    ['1', '一'], ['0', '零'], ['1234.5', '千分组'], ['123', '正常123'], ['4,56', '文本'],
+    ['ab9', '字母'], ['1000000000000000000000', '大数'], ['0.0000001', '正小数'],
+  ]);
+  const files = [file('主.xlsx', main), file('查.xlsx', lookup)];
+  const options = { leftTable: '0/0', rightTable: '1/0', leftKey: '编号', rightKey: '编号', joinColumns: ['归属'], joinType: 'left', numericKey: true, ignoreCase: true };
+  const result = await runUtility({ tool: 'excel-join', files, options });
+  assert.match(result.summary, /主表 13 行，匹配 8 行，未匹配 5 行/);
+  const rows = (await sheetRows(result.files[0].bytes))['关联结果'];
+  assert.deepEqual(rows.map(row => [row[0], row[2] ?? '']), [
+    ['编号', '归属'], ['9007199254740993', ''], ['9007199254740992', '整数尾2'],
+    ['1.00000000000000001', ''], ['1.00000000000000002', '精度尾2'],
+    ['001', '一'], ['-000.00', '零'], ['+001,234.5000', '千分组'],
+    ['1,23', ''], ['4,56', '文本'], [' Ab9 ', '字母'], ['1e+21', ''],
+    ['-0.0000001', ''], ['0.0000001', '正小数'],
+  ]);
+  const strict = await runUtility({ tool: 'excel-join', files, options: { ...options, numericKey: false } });
+  const exact = (await sheetRows(strict.files[0].bytes))['关联结果'];
+  assert.equal(exact[5][2] ?? '', '', '关闭数字比较时 001 不等于 1');
+  assert.equal(exact[6][2] ?? '', '', '关闭数字比较时负零不等于零');
+  assert.equal(exact[7][2] ?? '', '', '关闭数字比较时千分组不改写');
+});
+
+test('表格关联指定输入编号：未知或缺失时拒收，已保存的做法换文件后仍关联正确的两张表', async () => {
+  const main = file('主.xlsx', await excel('主表', [['编号', '事项'], ['001', '第一条']]));
+  const lookup = file('查.xlsx', await excel('查表', [['编号', '归属'], ['1', '正确来源']]));
+  const inputs = [main, lookup], ids = ['f1', 'f2'];
+  const options = { main: { file: 'f1', sheet: '主表' }, lookup: { file: 'f2', sheet: '查表' }, leftKey: '编号', rightKey: '编号', joinColumns: ['归属'], joinType: 'left', numericKey: true };
+  let requests = 0;
+  const exec = createExecutor({ runWorker: request => { requests++; return runUtility(request); } });
+  for (const [changed, pattern] of [
+    [{ ...options, main: { file: 'f999', sheet: '主表' } }, /主表文件编号不在本步骤输入中/],
+    [{ ...options, main: { sheet: '主表' } }, /主表文件编号不在本步骤输入中/],
+    [{ ...options, lookup: { file: 'f999', sheet: '查表' } }, /查找表文件编号不在本步骤输入中/],
+    [{ ...options, lookup: { sheet: '查表' } }, /查找表文件编号不在本步骤输入中/],
+  ]) {
+    await assert.rejects(exec.run('excel-join', inputs, changed, undefined, ids), pattern);
+    assert.equal(requests, 0, '无效的文件编号不读取表格');
+  }
+  await assert.rejects(exec.run('excel-join', inputs, options, undefined, ['f1', 'f1']), /主表文件编号不在本步骤输入中/);
+  assert.equal(requests, 0, '重复编号无法确定输入，不读取表格');
+  const initial = await exec.run('excel-join', inputs, options, undefined, ids);
+  assert.deepEqual((await sheetRows(initial.files[0].bytes))['关联结果'][1], ['001', '第一条', '正确来源']);
+
+  const combined = new ExcelJS.Workbook();
+  combined.addWorksheet('主表').addRows([['编号', '事项'], ['1', '同一文件']]);
+  combined.addWorksheet('查表').addRows([['编号', '归属'], ['001', '第二张表']]);
+  const sameFile = file('两张表.xlsx', await combined.xlsx.writeBuffer());
+  const oneFileResult = await exec.run('excel-join', [sameFile], { ...options, lookup: { file: 'f1', sheet: '查表' } }, undefined, ['f1']);
+  assert.deepEqual((await sheetRows(oneFileResult.files[0].bytes))['关联结果'][1], ['1', '同一文件', '第二张表']);
+
+  const turn = {
+    ask: { text: '关联两份名单' },
+    job: { files: new Map(ids.map((id, index) => [id, { name: inputs[index].name, meta: { type: 'xlsx' } }])) },
+    steps: [{ tool: 'excel-join', state: 'done', call: { inputs: ids, options }, result: { outputs: ['r1-1'] } }],
+  };
+  const recipe = recipeOf(turn);
+  const call = stepCall(recipe, 0, { slotIds: ['f3', 'f4'], outputs: [] });
+  assert.deepEqual(call.inputs, ['f3', 'f4']);
+  assert.equal(call.options.main.file, 'f3'); assert.equal(call.options.lookup.file, 'f4');
+  const nextMain = file('新主.xlsx', await excel('主表', [['编号', '事项'], ['2', '第二条']]));
+  const nextLookup = file('新查.xlsx', await excel('查表', [['编号', '归属'], ['002', '新的正确来源']]));
+  const replayed = await exec.run('excel-join', [nextMain, nextLookup], call.options, call.text, call.inputs);
+  assert.deepEqual((await sheetRows(replayed.files[0].bytes))['关联结果'][1], ['2', '第二条', '新的正确来源']);
+});
+
+test('表格关联比较超长小数时仍逐位区分，并正确去掉小数末尾的零', async () => {
+  const prefix = `1.${'0'.repeat(8000)}`;
+  const main = file('主.xlsx', await excel('主', [['编号'], [`${prefix}1`], [`${prefix}2`], ['1.25' + '0'.repeat(8000)]]));
+  const lookup = file('查.xlsx', await excel('查', [['编号', '归属'], [`${prefix}2`, '极小差异'], ['1.25', '去掉末尾零']]));
+  const options = { leftTable: '0/0', rightTable: '1/0', leftKey: '编号', rightKey: '编号', joinColumns: ['归属'], joinType: 'left', numericKey: true };
+  const result = await runUtility({ tool: 'excel-join', files: [main, lookup], options });
+  assert.match(result.summary, /主表 3 行，匹配 2 行，未匹配 1 行/);
+  const rows = (await sheetRows(result.files[0].bytes))['关联结果'];
+  assert.deepEqual(rows.map(row => row[1] ?? ''), ['归属', '', '极小差异', '去掉末尾零']);
 });
 
 test('按字段拆分：多个文件或多张工作表，空值归组、非法表名替换、超过 200 组拒收', async () => {

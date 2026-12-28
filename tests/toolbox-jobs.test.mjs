@@ -107,6 +107,7 @@ test('工具参数先校验：功能项要在目录里，文件写编号，读�
   assert.throws(() => toolboxRequest({ action: 'run', step: 1, tool: 'pdf-merge', inputs: ['f1'], options: [] }), /options 要写成对象/);
   assert.deepEqual(toolboxRequest({ action: 'run', step: 1, tool: 'qr-make', text: 'https://example.com' }), { step: 1, tool: 'qr-make', inputs: [], options: {}, text: 'https://example.com' });
   assert.throws(() => toolboxRequest({ action: 'read', file: 'f1' }), /reason/);
+  for (const rows of [null, false, 0, '']) assert.throws(() => toolboxRequest({ action: 'read', file: 'f1', reason: '核对', rows }), /rows不能为空/);
   assert.deepEqual(toolboxRequest({ action: 'read', file: 'r2-1', reason: '直接告诉我是哪几个人', rows: '1-20' }), { file: 'r2-1', reason: '直接告诉我是哪几个人', rows: '1-20' });
   assert.throws(() => toolboxRequest({ action: 'ask', question: '按哪列对？', choices: ['1', '2', '3', '4', '5', '6'] }), /最多 5 个/);
   assert.deepEqual(toolboxRequest({ action: 'finish', message: '合好了', results: ['r4-1'] }), { message: '合好了', results: ['r4-1'] });
@@ -228,7 +229,8 @@ test('交给小鲸：新的一单建会话、记标记、改标题，把员工�
 });
 
 test('页面执行器：小鲸写的 options 按 Worker 的要求整理，要框位置的先请员工框，关联按文件和工作表认表', async () => {
-  const { createExecutor, workerOptions, workerTool, rowRange, hasRegion } = await import('../src/utilities/workshop-exec.js');
+  const { createExecutor, workerOptions, workerTool, hasRegion } = await import('../src/utilities/workshop-exec.js');
+  const { rowRange } = await import('../src/utilities/read-gate.js');
   assert.equal(workerTool('image-format'), 'image');
   assert.equal(workerTool('table-convert', { conversion: 'csv-excel' }), 'csv-excel');
   assert.equal(workerTool('table-convert'), 'excel-csv');
@@ -247,7 +249,10 @@ test('页面执行器：小鲸写的 options 按 Worker 的要求整理，要框
     requests.push(request);
     if (request.tool === 'excel-headers') return { tables: [{ id: '0/0', label: '名单.xlsx · 报名', headers: ['工号'] }, { id: '1/0', label: '已交.xlsx · Sheet1', headers: ['工号'] }] };
     if (request.tool === 'excel-sheets') return { sheets: ['报名'] };
-    if (request.tool === 'excel-json') return { files: [{ bytes: new TextEncoder().encode(JSON.stringify([{ 工号: '1', 姓名: '甲' }, { 工号: '2', 姓名: '乙' }, { 工号: '3', 姓名: '丙' }])) }] };
+    if (request.tool === 'excel-read') {
+      assert.deepEqual(request.options, { sheet: undefined, rows: '2-3' });
+      return { total: 4, from: 1, to: 3, lines: ['1\t甲', '2\t乙'] };
+    }
     return { files: [], summary: 'ok' };
   } });
   assert.deepEqual(await exec.run('image-mosaic', [{}], {}), { needs: 'region' });
@@ -259,7 +264,7 @@ test('页面执行器：小鲸写的 options 按 Worker 的要求整理，要框
   await assert.rejects(exec.run('excel-join', [{}], { main: { file: 'f1', sheet: '没有' }, lookup: { file: 'f1' } }, undefined, ['f1']), /主表找不到/);
   await assert.rejects(exec.run('shell', [{}], {}), /没有「shell」这个功能项/);
   const read = await exec.read({}, 'xlsx', { rows: '2-3' });
-  assert.equal(read.text, '工作表「报名」共 3 行，下面是第 2 到 3 行\n工号\t姓名\n2\t乙\n3\t丙');
+  assert.equal(read.text, '第一张工作表共 4 行，下面是第 2 到 3 行\n1\t甲\n2\t乙');
   assert.equal(read.truncated, false);
   const text = await exec.read({ arrayBuffer: async () => new TextEncoder().encode('一\n二\n三').buffer }, 'txt', { rows: '1-2' });
   assert.deepEqual(text, { text: '一\n二', truncated: true });

@@ -71,10 +71,11 @@ test('交接新建专家任务：选好专家、设标题，批准后把交接�
   const first = task.session.snapshotEvents().find(event => event.type === 'user/message' && event.data.source.kind === 'user');
   assert.equal(first.data.content[0].text, result.meta.draft);
   // 小鲸下一轮开头带上“派出去的事”，做完的只说一次。
-  const digest = await h.ctx.whalewingDispatches.book.digest();
-  assert.match(digest, /【派出去的事 · 非用户原话】/);
-  assert.ok(digest.includes(`- 研发专家 · 修复登录报错（标识 ${sessionId}）：做完了。交付开头：done`), digest);
-  assert.equal(await h.ctx.whalewingDispatches.book.digest(), '');
+  const digest = await h.ctx.whalewingDispatches.book.digest(h.agent.session.id);
+  assert.match(digest.text, /【派出去的事 · 非用户原话】/);
+  assert.ok(digest.text.includes(`- 研发专家 · 修复登录报错（标识 ${sessionId}）：做完了。交付开头：done`), digest.text);
+  await h.ctx.whalewingDispatches.book.confirm(digest.receipt, new AbortController().signal);
+  assert.equal((await h.ctx.whalewingDispatches.book.digest(h.agent.session.id)).text, '');
   // 小鲸读完整交付。
   const read = await h.ctx.tools.execute({ calls: [{ id: 'result-test', name: 'whalewing_handoff_result', arguments: JSON.stringify({ sessionId }) }], agent: h.agent, signal: new AbortController().signal }).then(batch => batch.results[0].result);
   assert.equal(read.isError, false, JSON.stringify(read.content));

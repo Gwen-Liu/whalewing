@@ -1,4 +1,4 @@
-import { requireExactProjection } from '../../src/session-projection.js';
+import { requireExactProjection, isExactProjection } from '../../src/session-projection.js';
 import { observeAutomation, automationIdentity, automationClaim } from '../../src/identity.js';
 import { z } from 'zod';
 import { createHash } from 'node:crypto';
@@ -180,11 +180,19 @@ export class Automation {
   /** 用途和扩展任务的归属（`功能id/任务id`，其它用途是 null）。 */
   async claim(sessionId, signal, read = this.dependencies.projections) { return automationClaim(read, sessionId, signal); }
 
-  /** 页面目录在身份核验的同一次投影读取上附加上次运行；资讯等内部调用仍取原样目录，不把附加字段带进 expected。 */
+  /** 页面目录在身份核验的同一次投影读取上附加上次运行与自建任务的归属专家；资讯等内部调用仍取原样目录，不把附加字段带进 expected。 */
   async runCatalog(signal) {
     const seen = new Map();
     const catalog = await this.catalog(signal, seen);
-    const attach = task => task.lastDelivery ? { ...task, lastRun: { ...task.lastDelivery, ...runResult(seen.get(task.sessionId), task.lastDelivery.messageId) } } : task;
+    const attach = task => {
+      const projection = seen.get(task.sessionId);
+      const expertId = task.purpose === 'custom' && isExactProjection(projection) && typeof projection.values?.whalewingExpert?.expertId === 'string' && projection.values.whalewingExpert.expertId ? projection.values.whalewingExpert.expertId : undefined;
+      return {
+        ...task,
+        ...(task.lastDelivery ? { lastRun: { ...task.lastDelivery, ...runResult(projection, task.lastDelivery.messageId) } } : {}),
+        ...(expertId ? { expertId } : {}),
+      };
+    };
     return { ...catalog, tasks: catalog.tasks.map(attach), legacyTasks: catalog.legacyTasks.map(attach) };
   }
 
@@ -235,8 +243,9 @@ export class Automation {
   /**
    * options.internal：定时任务功能自己按扩展的登记建、改、删扩展任务时为真；员工从页面来的请求（Remote）没有这一项，
    * 扩展任务的名字、时间和说明员工不能改，扩展开着时也不能删（只能暂停）。
+   * options.forbidSessionRecovery：扩展原绑定任务已删除需重建时为真，绝不把同会话上另一条不同 ID 的任务当成已建任务接管。
    */
-  async manage(input, signal, { internal = false } = {}) {
+  async manage(input, signal, { internal = false, forbidSessionRecovery = false } = {}) {
     if (input.action === 'catalog') return this.runCatalog(signal);
     // 所有定时任务共用插件持有的执行目录，员工不选择、不填写。
     if (input.action === 'directory') return { directory: await this.dependencies.taskDirectory(signal) };
@@ -258,6 +267,7 @@ export class Automation {
         if (catalog.issues.length) fail('AUTOMATION_IDENTITY', '部分原计划身份尚未核实；先修复诊断，避免未知计划重复创建');
         const own = catalog.tasks.filter(task => task.sessionId === input.sessionId);
         if (own.length) {
+          if (forbidSessionRecovery) fail('AUTOMATION_CONFLICT', '原扩展任务已不在，该会话下存在其他定时任务，拒绝接管或覆盖');
           if (own.length !== 1) fail('AUTOMATION_CONFLICT', '原会话已有多个计划；请在宿主核对，不猜测恢复目标');
           return { task: own[0], recovered: true };
         }

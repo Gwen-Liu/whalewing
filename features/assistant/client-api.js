@@ -113,9 +113,9 @@ export function createAssistantClient(bridge, t, directory) {
     ensureAssistant, newAssistant, proposeDiscussion, mountAssistantInput, setAssistantContext, assistantContext: () => assistantContext,
     subscribeContext: listener => { contextListeners.add(listener); return () => contextListeners.delete(listener); },
     experts: directory.experts, subscribeExperts: directory.subscribeExperts, open: bridge.open, retain: bridge.retain,
-    // 建专家、改专家的卡片：回到鲸翼页面的专家团队。
+    // 建专家、改专家的卡片：回到鲸翼页面的专家团队；加定时任务的卡片：去 DSH 原生「自动化任务」。
     showExperts: () => bridge.showWorkbench?.('experts'),
-    showAutomation: () => bridge.showWorkbench?.('automation'),
+    showAutomation: task => bridge.openSchedules?.(task),
     // 派出去的任务、小鲸自己的详情：回到专家团队页，在中间那栏打开（2026-11-08 第三版）。
     showTask: id => { directory.requestTask?.(id); bridge.showWorkbench?.('experts'); },
     showExpertDetail: (id, tab) => { directory.requestDetail?.(id, tab); bridge.showWorkbench?.('experts'); },

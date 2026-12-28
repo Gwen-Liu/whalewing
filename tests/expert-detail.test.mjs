@@ -55,8 +55,20 @@ test('回归 X4/R3/F2：专家详情使用真实 useDiscard（取消保稿、延
   const notices = [];
   const kit = { React, Avatar: 'Avatar', useDiscard: ui.useDiscard };
   const ExpertDetail = createExpertDetail(kit);
-  const called = [], submitted = [];
+  const called = [], submitted = [], createdSchedules = [];
   let loadCount = 0, delayedLoad = null, failNextLoad = false, saveMode = 'conflict';
+  const automation = {
+    pendingAutomation: () => null,
+    automationCacheIssue: () => '',
+    lastRun: () => null,
+    experts: () => ({ experts: [{ id: 'development', name: '研发专家' }], deleted: [] }),
+    createAutomation: async (payload, resume, signal) => { createdSchedules.push({ payload, resume, aborted: Boolean(signal?.aborted) }); },
+    recoverAutomation: async () => ({ catalog: { available: true, tasks: [], legacyTasks: [], issues: [] }, pending: null }),
+    runAutomationNow: async () => ({ ran: true }),
+    automationRuns: async () => ({ runs: [] }),
+    openAutomation: async () => 'opened',
+    openNativeSchedules: () => {},
+  };
   const api = {
     subscribeSessions: () => () => {},
     sessionsSnapshot: () => ({ byId: {} }),
@@ -100,13 +112,12 @@ test('回归 X4/R3/F2：专家详情使用真实 useDiscard（取消保稿、延
     const tree = expand({
       type: ExpertDetail,
       props: {
-        api, expert: { id: 'development', name: '研发专家', description: '开发', skills: [] },
+        api, automation, expert: { id: 'development', name: '研发专家', description: '开发', skills: [] },
         t: k => k, notify: (message, options) => notices.push({ message, options }),
         onClose: () => called.push('close'),
         onEdit: () => called.push('edit'),
         onStart: () => called.push('start'),
         schedules: [],
-        onNewSchedule: () => called.push('schedule'),
         openSession: () => {},
         describeSchedule: () => '',
         initialTab: 'memory',
@@ -188,15 +199,40 @@ test('回归 X4/R3/F2：专家详情使用真实 useDiscard（取消保稿、延
   failNextLoad = false;
   assert.equal(flat(render()).find(n => n.type === 'textarea').props.value, '2026-11-08 规矩一\n2026-11-09 盘上最新\n草稿B');
 
-  // 4) 切到概况点开始新任务、切到定时任务点新建定时任务：均走真实放弃确认
+  // 4) B13：在记忆有未保存草稿时切到定时任务页使用真实内嵌表单，记忆与定时任务两个草稿互不丢失；放弃内嵌表单只清定时任务草稿、不丢记忆草稿；离开详情时弹真实放弃确认。
   flat(render()).find(n => n.type === 'textarea').props.onChange({ target: { value: '2026-11-08 规矩一\n再改一条草稿' } });
   btn(render(), 'expertDetailTab_overview').props.onClick();
   btn(render(), 'start').props.onClick();
   assert.deepEqual(called, []);
   btn(render(), '取消').props.onClick();
+
   btn(render(), 'expertDetailTab_schedule').props.onClick();
   flat(render()).find(n => n.type === 'button' && n.props.className?.includes('ww-add-inline')).props.onClick();
+  const form = () => flat(render()).find(n => n.type === 'section' && n.props.className?.includes('ww-kn-task-form'));
+  assert.ok(form(), '点击加定时任务直接在详情内展开生产内嵌表单');
+  flat(form()).find(n => n.type === 'input').props.onChange({ target: { value: '研发定时巡检' } });
+  flat(form()).find(n => n.type === 'textarea').props.onChange({ target: { value: '巡检待处理事项' } });
+
+  // 切回记忆页，记忆草稿仍在；再切回定时任务页，定时任务草稿也在。
+  btn(render(), 'expertDetailTab_memory').props.onClick();
+  assert.equal(flat(render()).find(n => n.type === 'textarea').props.value, '2026-11-08 规矩一\n再改一条草稿', '展开并填写定时任务草稿后不丢记忆草稿');
+  btn(render(), 'expertDetailTab_schedule').props.onClick();
+  assert.equal(flat(form()).find(n => n.type === 'input').props.value, '研发定时巡检', '切页回来看定时任务名称草稿仍在');
+  assert.equal(flat(form()).find(n => n.type === 'textarea').props.value, '巡检待处理事项', '切页回来看定时任务指令草稿仍在');
+
+  // 点内嵌表单「取消」→ 弹放弃确认，点取消保稿，点放弃修改只关闭定时任务表单，记忆草稿完好保留。
+  btn(form(), 'cancel').props.onClick();
+  btn(render(), '取消').props.onClick();
+  assert.equal(flat(form()).find(n => n.type === 'input').props.value, '研发定时巡检', '取消放弃后保留定时任务草稿');
+  btn(form(), 'cancel').props.onClick();
+  btn(render(), '放弃修改').props.onClick();
+  assert.equal(form(), undefined, '确认放弃后收起定时任务内嵌表单');
+  btn(render(), 'expertDetailTab_memory').props.onClick();
+  assert.equal(flat(render()).find(n => n.type === 'textarea').props.value, '2026-11-08 规矩一\n再改一条草稿', '放弃定时任务表单绝不丢失记忆草稿');
+  // 关闭详情仍受记忆草稿保护。
+  btn(render(), 'cancelEdit').props.onClick();
   assert.deepEqual(called, []);
   btn(render(), '放弃修改').props.onClick();
-  assert.deepEqual(called, ['schedule']);
+  assert.deepEqual(called, ['close']);
+  assert.equal(createdSchedules.length, 0);
 });

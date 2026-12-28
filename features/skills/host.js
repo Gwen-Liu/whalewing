@@ -68,6 +68,8 @@ export default class Skills extends Service {
     try {
       const input = contract.input.parse(raw);
       signal = AbortSignal.any([this.closing.signal, AbortSignal.timeout(this.host.vault.limits.operationMs), ...(signal ? [signal] : [])]);
+      // 显式刷新技能列表前先复用既有 whalewing/changed 通知失效技能发现缓存，保证刷新后页面状态与 DSH 实际调用同步恢复。
+      if (input.action === 'list' && input.refresh) this.ctx.emit('whalewing/changed');
       const operation = input.action === 'extensions' ? this.host.extensionSkills(signal)
         : input.action === 'extension_read' ? this.host.extensionSkill(input.feature, input.name, signal)
         : input.action === 'extension_save' ? this.host.saveExtensionSkill(input.feature, input.name, input.content, input.expectedHash, signal)

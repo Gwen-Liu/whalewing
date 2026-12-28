@@ -1,8 +1,9 @@
-// 定时任务：页面摘要、状态点与执行记录、新增与取消自建任务、时间规则说明、放弃草稿、每日记忆和每周思考的设置、每日资讯。
-// 任务绝不能真的到点运行：新建的任务定在一年后，用例结束前在界面上“取消计划”；不点每日记忆、每周思考的“确认创建计划”。
-// 每日记忆和每周思考默认打开：临时 DSH 带默认模型（没有 Key），启动后自动建好，定在凌晨 01:00 和周一 07:00，测试期间不到点；
-// 下面两条设置用例先取消它们，再看“未启用”的卡和重新设置。
-// 临时 DSH 没有历史运行，启动前按 DSH 的落盘格式放一条“只有送达回执、会话里查不到结果”的自建任务（见 schedules-fixture.mjs）。
+// 定时任务（2026-12-27 改版：取消鲸翼独立页签，通用管理统一用 DSH 原生「自动化任务」，业务专属能力留在知识积累、每日阅读、专家详情）：
+// - 每日记忆、每周思考、每日资讯默认自动建好，不隐藏 DSH 原生「自动化任务」入口；
+// - 知识积累「自动整理」抽屉：每日记忆与每周思考的状态/上次运行/处理范围/执行记录/打开空白原会话提示/跳转 DSH 管理，以及取消后重新设置并启用（不真正提交）；
+// - 每日阅读「阅读设置」：每日资讯固定每天 08:00 计划块、执行记录、打开空白会话提示、跳转 DSH 管理及在 DSH 原生暂停恢复；
+// - 专家详情「定时任务」子页：查看结果未知与补发时间的执行记录弹窗、新建一年后任务、表单校验、规则与之后三次时间预览、草稿放弃确认、在 DSH 原生删除后任务消失且会话保留。
+// 任务绝不能真的到点运行：新建的任务定在一年后，用例结束前在 DSH 原生页面删除；不提交每日记忆/每周思考重建。
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
@@ -10,11 +11,12 @@ import path from 'node:path';
 import { randomUUID } from 'node:crypto';
 import { startDsh } from '../support/dsh.mjs';
 import { launchBrowser, withPage, openWhaleWing, openTab, toast, modal, dialogButton, isCentered, isRed } from '../support/browser.mjs';
-import { seedDeliveredTask, storedTasks, storedWorkspaces, beijingParts, beijingTime, nextClockRuns, shortBeijing, fullBeijing } from '../support/schedules-fixture.mjs';
+import { seedDeliveredTask, seedUpgradeProfile, storedTasks, storedWorkspaces, beijingParts, beijingTime, nextClockRuns, shortBeijing } from '../support/schedules-fixture.mjs';
 
 let dsh, browser, seeded;
 before(async () => {
-  dsh = await startDsh({ seed: dirs => { seeded = seedDeliveredTask(dirs); } }); browser = await launchBrowser();
+  dsh = await startDsh({ seed: dirs => { seeded = seedDeliveredTask(dirs, { expertId: 'development', expertName: '研发专家' }); } });
+  browser = await launchBrowser();
   // 每日资讯、每日记忆、每周思考都在 DSH 启动后自动建，等三个都写到磁盘再开始。
   const titles = () => storedTasks(dsh.home).map(task => task.record.title), deadline = Date.now() + 60_000;
   while (!['每日资讯', '每日记忆', '每周思考'].every(title => titles().includes(title))) {
@@ -25,552 +27,496 @@ before(async () => {
 after(async () => { await browser?.close(); await dsh?.stop(); });
 
 const day = 24 * 3600_000;
-const summary = page => page.locator('.ww-schedules .ww-pagehead p');
-const escape = text => text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-// 任务名前面是状态点（✓、×、! 或空心圈），按名字结尾匹配。
-const row = (page, title) => page.locator('.ww-task-row').filter({ has: page.locator('.ww-task-select > span', { hasText: new RegExp(`^[✓×!]?${escape(title)}$`) }) });
-/** 页面上看得见的、文字正好是 text 的元素（切到 DSH 原生页面时鲸翼的元素可能还在但看不见）。 */
 const visibleText = (page, text) => page.getByText(text, { exact: true }).locator('visible=true');
-const detail = page => page.locator('.ww-task-detail');
-const taskEditor = page => page.locator('.ww-task-editor');
 const activeTasks = () => storedTasks(dsh.home).filter(task => task.status === 'active');
 const newsTask = () => storedTasks(dsh.home).find(task => task.record.title === '每日资讯');
-
-async function openSchedules(page) {
-  await openWhaleWing(page, dsh.url);
-  await schedulesLoaded(page);
-}
-/** 切到定时任务页并等任务目录读完（读完之前页头先写“0 个任务”；每日资讯总在列表里）。 */
-async function schedulesLoaded(page) {
-  await openTab(page, '定时任务');
-  await row(page, '每日资讯').waitFor();
-}
-async function selectTask(page, title) {
-  await row(page, title).locator('.ww-task-select').click();
-  await detail(page).locator('h2', { hasText: title }).waitFor();
-}
-/** 任务行的“…”菜单。 */
-async function taskMenu(page, title) {
-  await row(page, title).getByRole('button', { name: '任务操作' }).click();
-  const menu = row(page, title).getByRole('dialog', { name: '任务操作' });
-  await menu.waitFor();
-  return menu;
-}
-/** 放弃编辑器里的任务草稿（居中确认后）。 */
-async function discardTaskDraft(page) {
-  await taskEditor(page).getByRole('button', { name: '放弃任务草稿' }).click();
-  const dialog = modal(page, '放弃任务草稿');
-  await dialogButton(dialog, '放弃任务草稿').click();
-  await dialog.waitFor({ state: 'detached' });
-  await taskEditor(page).waitFor({ state: 'detached' });
-}
+const uniqueTitle = label => `鲸翼测试-${label}-${randomUUID().slice(0, 4)}`;
+const listedRuns = text => [...(text.split('之后三次：')[1] ?? '').matchAll(/(\d{1,2})\/(\d{1,2}) (\d{2}):(\d{2})/g)].map(match => match.slice(1).map(Number));
+const asParts = time => { const p = beijingParts(time); return [p.month, p.day, p.hour, p.minute]; };
 
 /** 一年后北京时间 03:00（避开 00:05–00:25 和 07:50–08:10），给“指定时间一次”用。 */
 function aYearLater() {
   const p = beijingParts(Date.now() + 365 * day), pad = value => String(value).padStart(2, '0');
   return { iso: `${p.year}-${pad(p.month)}-${pad(p.day)}T03:00:00+08:00`, time: beijingTime(p.year, p.month, p.day, 3, 0), parts: p };
 }
-/** 在界面上新建一条一年后运行一次的自建任务，等它出现在列表里。 */
-async function createTask(page, title, prompt = '测试任务，定在一年后，用例结束前取消，不会到点运行') {
-  const at = aYearLater();
-  await page.getByRole('button', { name: '新增定时任务' }).click();
-  const form = taskEditor(page);
-  await form.getByRole('textbox', { name: '任务名称' }).fill(title);
-  await form.getByRole('textbox', { name: '工作指令' }).fill(prompt);
-  await form.getByRole('combobox', { name: '时间规则' }).selectOption('at');
-  await form.getByRole('textbox', { name: '时间（含时区的 ISO 日期）' }).fill(at.iso);
-  await form.getByRole('button', { name: '确认创建计划' }).click();
-  await toast(page, '定时任务已保存', 'success').waitFor();
-  await row(page, title).waitFor();
-  return { ...at, prompt };
-}
-/** 在界面上取消计划（居中确认），等它从列表里消失。 */
-async function cancelTask(page, title) {
-  await (await taskMenu(page, title)).getByRole('button', { name: '取消计划' }).click();
-  const dialog = modal(page, '取消计划');
-  await dialogButton(dialog, '取消计划').click();
-  await toast(page, '已取消这个定时任务', 'success').waitFor();
-  await row(page, title).waitFor({ state: 'detached' });
-}
-/** 点侧栏的“自动化任务”切到 DSH 原生任务页，等鲸翼页面收起、原生列表出来。 */
-async function openNativeSchedules(page) {
-  await page.getByRole('button', { name: '自动化任务' }).first().click();
-  await page.locator('.ww-schedules').waitFor({ state: 'hidden' });
-  await visibleText(page, '每日资讯').first().waitFor();
-}
-const uniqueTitle = label => `鲸翼测试-${label}-${randomUUID().slice(0, 4)}`;
-/** 规则说明“之后三次：”后面列出的时刻，解析成 [月, 日, 时, 分]。 */
-const listedRuns = text => [...(text.split('之后三次：')[1] ?? '').matchAll(/(\d{1,2})\/(\d{1,2}) (\d{2}):(\d{2})/g)].map(match => match.slice(1).map(Number));
-const asParts = time => { const p = beijingParts(time); return [p.month, p.day, p.hour, p.minute]; };
 
-// ===================== 页面、状态点、执行记录 =====================
+/** 切到 DSH 原生「自动化任务」面板并等待列表加载。 */
+async function openNativeSchedules(page, expectTitle = '每日资讯') {
+  await page.getByRole('button', { name: '自动化任务', exact: true }).first().click();
+  await visibleText(page, expectTitle).first().waitFor();
+}
 
-// 需求§定时任务（看得到结果：页头写几个任务、下一次是哪个、几个上次没完成；列表每个任务前一个状态点；详情是“下次时间”“上次运行”两张小卡，上次运行写结果、计划时间和是否补发）；需求§定时任务（每日资讯：每日阅读开启时默认初始化，每天北京时间 08:00；每日记忆、每周思考默认打开，2026-11-02）
-test('页头一句写任务数和下一次，每日记忆、每周思考默认已打开、没有未启用的卡，详情是“下次时间”“上次运行”两张小卡', async t => {
+/** 在 DSH 原生「自动化任务」页面删除一条任务；verifyCancel 为真时先验证点取消保留任务与下次时间。 */
+async function deleteInNativeSchedules(page, title, { verifyCancel = false } = {}) {
+  await openNativeSchedules(page, title);
+  await visibleText(page, title).first().click();
+  if (verifyCancel) {
+    const before = storedTasks(dsh.home).find(task => task.record.title === title);
+    assert.ok(before, `取消删除前存在「${title}」`);
+    await page.getByRole('button', { name: '自动化任务操作', exact: true }).first().click();
+    await page.getByRole('menuitem', { name: '删除任务' }).or(page.getByRole('button', { name: '删除任务' })).first().click();
+    await page.getByRole('button', { name: '确认删除', exact: true }).waitFor();
+    await page.getByRole('button', { name: '取消', exact: true }).last().click();
+    await page.getByRole('button', { name: '确认删除', exact: true }).waitFor({ state: 'hidden' });
+    const afterCancel = storedTasks(dsh.home).find(task => task.record.title === title);
+    assert.deepEqual(afterCancel, before, `点取消后原任务「${title}」的完整记录、ID、会话与下次时间均原样保留`);
+  }
+  await page.getByRole('button', { name: '自动化任务操作', exact: true }).first().click();
+  await page.getByRole('menuitem', { name: '删除任务' }).or(page.getByRole('button', { name: '删除任务' })).first().click();
+  await page.getByRole('button', { name: '确认删除', exact: true }).click();
+  const deadline = Date.now() + 10_000;
+  while (storedTasks(dsh.home).some(task => task.record.title === title) && Date.now() < deadline) {
+    await new Promise(resolve => setTimeout(resolve, 150));
+  }
+  assert.equal(storedTasks(dsh.home).some(task => task.record.title === title), false, `原生删除后磁盘不再有「${title}」`);
+}
+
+/** 打开知识积累页的「自动整理」右侧抽屉。 */
+async function openKnowledgeTaskDrawer(page) {
+  await openWhaleWing(page, dsh.url, { assistant: 'float' });
+  await openTab(page, '知识积累');
+  await page.getByRole('button', { name: '自动整理', exact: true }).click();
+  const drawer = page.locator('dialog.ww-editor[open]').filter({ hasText: '每日记忆与每周思考' });
+  await drawer.waitFor();
+  await drawer.locator('.ww-kn-task-card').first().waitFor();
+  return drawer;
+}
+
+/** 打开研发专家详情的「定时任务」子页。 */
+async function openDevExpertSchedules(page) {
+  await openWhaleWing(page, dsh.url, { assistant: 'float' });
+  // 研发专家如果尚未在左栏，先从专家库打开它。
+  const pane = page.locator('.ww-expert-pane');
+  const inRoster = page.locator('nav.ww-roster').getByRole('button', { name: /研发专家/ });
+  if (await inRoster.count()) {
+    await inRoster.first().click();
+  } else {
+    const libraryBtn = page.getByRole('button', { name: /专家库|去专家库挑一位/ }).first();
+    await libraryBtn.click();
+    await page.locator('.ww-lib-open', { hasText: '研发专家' }).click();
+  }
+  await pane.locator('h2', { hasText: '研发专家' }).waitFor();
+  await pane.getByRole('button', { name: '详情', exact: true }).click();
+  const detail = page.locator('dialog.ww-expert-detail[open]');
+  await detail.waitFor();
+  await detail.getByRole('tab', { name: '定时任务' }).click();
+  return detail;
+}
+
+// ===================== 入口与默认任务 =====================
+
+test('鲸翼不再有独立定时任务页签、不隐藏原生自动化任务；三个默认任务自动建好并在原生页与鲸翼业务入口可见', async t => {
   const now = Date.now();
   await withPage(browser, t, async ({ page, errors, external }) => {
-    await openSchedules(page);
+    await openWhaleWing(page, dsh.url, { assistant: 'float' });
+    assert.equal(await page.locator('.ww-workbench-header button[data-tab]', { hasText: '定时任务' }).count(), 0, '页头没有定时任务页签');
+    await page.locator('.ww-launch').click();
+    await page.waitForFunction(() => document.querySelector('.ww-launcher')?.matches(':popover-open'));
+    assert.equal(await page.locator('.ww-launcher-name', { hasText: '定时任务' }).count(), 0, '全部功能里也没有定时任务');
+    await page.keyboard.press('Escape');
+
     const news = newsTask();
-    assert.ok(news, '每日阅读开着，DSH 里已默认建好每日资讯');
-    assert.equal(news.record.kind, 'daily');
-    assert.equal(news.record.timeZone, 'Asia/Shanghai');
-    assert.match(news.record.time, /^08:00/);
-    assert.equal(Date.parse(news.record.scheduledAt), nextClockRuns(now, { hour: 8, minute: 0 }, 1)[0], '下一次是北京时间的下一个 08:00');
-
-    const tasks = activeTasks(), next = [...tasks].sort((a, b) => Date.parse(a.record.scheduledAt) - Date.parse(b.record.scheduledAt))[0];
-    const head = await summary(page).innerText();
-    assert.ok(head.startsWith(`${tasks.length} 个任务 · 下一次 ${shortBeijing(Date.parse(next.record.scheduledAt))} ${next.record.title}`), `页头：${head}`);
-    assert.doesNotMatch(head, /[1-9]\d* 个上次没完成/, '没有出错的任务，不报没完成');
-
-    // 两个内置任务默认打开：启动后已自动建好（每天 01:00、每周一 07:00），会话在“鲸翼定时任务”里，没有“未启用”的卡。
-    assert.equal(await page.locator('.ww-task-template').count(), 0, '没有未启用的卡');
-    const memory = storedTasks(dsh.home).find(task => task.record.title === '每日记忆'), thinking = storedTasks(dsh.home).find(task => task.record.title === '每周思考');
+    const memory = storedTasks(dsh.home).find(task => task.record.title === '每日记忆');
+    const thinking = storedTasks(dsh.home).find(task => task.record.title === '每周思考');
+    assert.ok(news && memory && thinking, '三个内置任务都已自动建好');
+    assert.equal(news.record.kind, 'daily'); assert.equal(news.record.timeZone, 'Asia/Shanghai'); assert.match(news.record.time, /^08:00/);
+    assert.equal(Date.parse(news.record.scheduledAt), nextClockRuns(now, { hour: 8, minute: 0 }, 1)[0], '每日资讯下次是北京时间的下一个 08:00');
     assert.equal(memory.record.kind, 'daily'); assert.match(memory.record.time, /^01:00/); assert.equal(memory.record.timeZone, 'Asia/Shanghai');
     assert.equal(thinking.record.kind, 'weekly'); assert.match(thinking.record.time, /^07:00/); assert.deepEqual(thinking.record.weekdays, [1]);
-    for (const task of [memory, thinking]) assert.equal(storedWorkspaces(dsh.home).find(item => item.sessionIds.includes(task.sessionId))?.title, '鲸翼定时任务', `${task.record.title} 的会话在鲸翼定时任务里`);
-    for (const task of tasks) {
-      const item = row(page, task.record.title);
-      assert.equal(await item.locator('small').innerText(), `已启用 · ${fullBeijing(Date.parse(task.record.scheduledAt))}`, `${task.record.title} 的下次时间`);
+    for (const task of [news, memory, thinking]) {
+      assert.equal(storedWorkspaces(dsh.home).find(item => item.sessionIds.includes(task.sessionId))?.title, '鲸翼定时任务', `${task.record.title} 会话在鲸翼定时任务目录`);
     }
-    assert.equal(await row(page, '每日资讯').locator('.ww-dot').getAttribute('class'), 'ww-dot ww-dot-idle', '每日资讯没运行过：空心圈');
 
-    await selectTask(page, '每日资讯');
-    const facts = detail(page).locator('.ww-task-fact');
-    assert.deepEqual(await facts.locator('small').allInnerTexts(), ['下次时间', '上次运行']);
-    assert.equal(await facts.nth(0).locator('strong').innerText(), shortBeijing(Date.parse(news.record.scheduledAt)));
-    assert.match(await facts.nth(1).innerText(), /没运行过/);
-    assert.equal(await facts.nth(1).locator('.ww-dot-idle').count(), 1, '上次运行：空心圈');
-    for (const name of ['执行记录', '打开原会话']) await detail(page).getByRole('button', { name, exact: true }).waitFor();
-
-    await selectTask(page, seeded.title);
-    const last = seeded.deliveries.at(-1), card = detail(page).locator('.ww-task-fact').nth(1);
-    const lastText = await card.innerText();
-    assert.match(lastText, /结果未知/, `写结果：${lastText}`);
-    assert.ok(lastText.includes(shortBeijing(Date.parse(last.scheduledAt))), `写计划时间：${lastText}`);
-    assert.ok(lastText.includes(shortBeijing(Date.parse(last.deliveredAt))) && /补/.test(lastText), `晚了 10 分钟送达，写出补发时间：${lastText}`);
+    // DSH 左侧原生「自动化任务」入口可见且列出这三个内置任务。
+    await openNativeSchedules(page);
+    for (const title of ['每日资讯', '每日记忆', '每周思考', seeded.title]) {
+      await visibleText(page, title).first().waitFor();
+    }
     assert.deepEqual(errors, []);
     assert.deepEqual(external, []);
   });
 });
 
-// 需求§定时任务（结果取自任务会话里送达那一轮的结束情况，查不到就写“结果未知”，不按“已送达”推断成功；没运行过或结果未知是空心圈）
-test('反例：只有送达回执、会话里查不到结果的运行写“结果未知”，画空心圈，不当成功也不算没完成', async t => {
+// ===================== 专家详情：状态点、执行记录、新建、校验、规则预览、放弃草稿 =====================
+
+test('专家详情定时任务：只有送达回执的任务写“结果未知”画空心圈，执行记录在居中弹窗里逐次列出计划时间、结果与补发时间', async t => {
   const before = JSON.stringify(storedTasks(dsh.home).find(task => task.record.title === seeded.title));
   await withPage(browser, t, async ({ page, errors }) => {
-    await openSchedules(page);
-    const dot = row(page, seeded.title).locator('.ww-dot');
-    assert.equal(await dot.getAttribute('class'), 'ww-dot ww-dot-idle', '列表里是空心圈');
-    assert.equal(await dot.innerText(), '', '没有打勾也没有打叉');
-    await selectTask(page, seeded.title);
-    const card = detail(page).locator('.ww-task-fact').nth(1);
-    assert.equal(await card.locator('strong').innerText().then(text => text.trim()), '结果未知');
-    assert.equal(await card.locator('.ww-dot-idle').count(), 1);
-    assert.doesNotMatch(await summary(page).innerText(), /上次没完成/, '结果未知不算没完成');
-    assert.deepEqual(errors, []);
-  });
-  assert.equal(JSON.stringify(storedTasks(dsh.home).find(task => task.record.title === seeded.title)), before, '看页面不改动任务和送达记录');
-});
+    const detail = await openDevExpertSchedules(page);
+    const card = detail.locator('.ww-kn-task-card').filter({ hasText: seeded.title });
+    await card.waitFor();
+    const runText = await card.locator('.ww-kn-task-run').innerText();
+    const [older, latest] = seeded.deliveries;
+    assert.equal(await card.locator('.ww-kn-task-run .ww-dot').getAttribute('class'), 'ww-dot ww-dot-idle', '结果未知画空心圈');
+    assert.match(runText, /结果未知/, `写结果：${runText}`);
+    assert.ok(runText.includes(shortBeijing(Date.parse(latest.scheduledAt))), `写计划时间：${runText}`);
+    assert.ok(runText.includes(shortBeijing(Date.parse(latest.deliveredAt))) && /补/.test(runText), `晚送达写补发时间：${runText}`);
 
-// 需求§定时任务（“执行记录”在居中弹窗里逐次列出计划时间、结果、补发时间，不往页面下面堆；查不到就写“结果未知”）；需求§界面通用约定·不往下堆
-test('执行记录在居中弹窗里逐次列出计划时间、结果和补发时间，新的在前；页面不被推挤，“关闭”和“×”都能关', async t => {
-  await withPage(browser, t, async ({ page, errors }) => {
-    await openSchedules(page);
-    await selectTask(page, seeded.title);
-    const layout = await page.locator('.ww-task-split').boundingBox();
-    await detail(page).getByRole('button', { name: '执行记录', exact: true }).click();
+    await card.getByRole('button', { name: '执行记录', exact: true }).click();
     const history = modal(page, `执行记录 · ${seeded.title}`);
     await history.waitFor();
     assert.equal(await isCentered(page, history), true, '居中');
-    assert.match(await history.locator('.ww-confirm-body > p').first().innerText(), /结果未知/, '先说明查不到时写“结果未知”');
+    assert.match(await history.locator('.ww-confirm-body > p').first().innerText(), /结果未知/);
     const rows = await history.locator('.ww-task-runs li').allInnerTexts();
-    const [older, latest] = seeded.deliveries;
-    assert.equal(rows.length, seeded.deliveries.length, `每次送达一行：${rows.join(' / ')}`);
-    assert.ok(rows[0].startsWith(`${shortBeijing(Date.parse(latest.scheduledAt))} · 结果未知`), `最新的一次在最前：${rows[0]}`);
-    assert.ok(rows[0].includes(shortBeijing(Date.parse(latest.deliveredAt))) && /补/.test(rows[0]), `晚送达的写出补发时间：${rows[0]}`);
-    assert.equal(rows[1], `${shortBeijing(Date.parse(older.scheduledAt))} · 结果未知`, '按时送达的不写补发');
-    assert.equal(await history.locator('.ww-task-runs .ww-dot-idle').count(), 2, '每行一个空心圈');
-    assert.deepEqual(await page.locator('.ww-task-split').boundingBox(), layout, '页面没被往下推');
+    assert.equal(rows.length, seeded.deliveries.length);
+    assert.ok(rows[0].startsWith(`${shortBeijing(Date.parse(latest.scheduledAt))} · 结果未知`), rows[0]);
+    assert.ok(rows[0].includes(shortBeijing(Date.parse(latest.deliveredAt))) && /补/.test(rows[0]), rows[0]);
+    assert.equal(rows[1], `${shortBeijing(Date.parse(older.scheduledAt))} · 结果未知`);
+    assert.equal(await history.locator('.ww-task-runs .ww-dot-idle').count(), 2);
     await dialogButton(history, '关闭').click();
     await history.waitFor({ state: 'detached' });
-
-    await detail(page).getByRole('button', { name: '执行记录', exact: true }).click();
-    await history.waitFor();
-    await history.locator('header button').click();
-    await history.waitFor({ state: 'detached' });
-
-    await selectTask(page, '每日资讯');
-    await detail(page).getByRole('button', { name: '执行记录', exact: true }).click();
-    const empty = modal(page, '执行记录 · 每日资讯');
-    await empty.waitFor();
-    assert.equal(await empty.locator('.ww-task-runs li').count(), 0, '没运行过的任务没有记录行');
-    assert.match(await empty.innerText(), /没有执行记录/);
-    await dialogButton(empty, '关闭').click();
     assert.deepEqual(errors, []);
   });
+  assert.equal(JSON.stringify(storedTasks(dsh.home).find(task => task.record.title === seeded.title)), before, '查看记录不改动任务和送达数据');
 });
 
-// ===================== 新增、校验、规则说明 =====================
-
-// 需求§定时任务（自建任务由员工填写名称、工作指令和时间规则；在 whalewing-tasks 执行，员工不需要填写工作目录；自建任务不往指令里追加工作区清单；原生“自动化任务”与鲸翼页面读取同一份任务）
-test('新增自建任务：编辑器里没有工作目录，填名称、指令和一年后的时间，规则下写出意思；创建后列表、DSH 原生自动化任务和磁盘上都有，在鲸翼定时任务目录里执行', async t => {
-  const title = uniqueTitle('AUT05');
-  await withPage(browser, t, async ({ page, errors, external }) => {
-    await openSchedules(page);
-    const countBefore = activeTasks().length;
-    await page.getByRole('button', { name: '新增定时任务' }).click();
-    const form = taskEditor(page);
+test('专家详情新建定时任务：无工作目录、名称指令校验、六种规则与跨周末预览、不合法 Cron 原样说明、放弃草稿居中确认', async t => {
+  const tuesday = beijingTime(2026, 10, 27, 10, 0), friday = beijingTime(2026, 10, 30, 10, 0);
+  const tasksBefore = JSON.stringify(storedTasks(dsh.home));
+  await withPage(browser, t, async ({ page, errors }) => {
+    await page.clock.setFixedTime(new Date(tuesday));
+    const detail = await openDevExpertSchedules(page);
+    await detail.getByRole('button', { name: '加定时任务' }).click();
+    const form = detail.locator('.ww-kn-task-form');
     await form.waitFor();
     const labels = await form.locator('label.ww-field').evaluateAll(fields => fields.map(field => field.firstChild.textContent.trim()));
     assert.ok(!labels.some(label => /目录/.test(label)), `没有工作目录字段：${labels.join('、')}`);
+    assert.equal(await form.getByRole('button', { name: /个工作区/ }).count(), 0, '专家任务不显示工作区选择器');
 
-    const at = aYearLater(), prompt = '测试任务，定在一年后，用例结束前取消，不会到点运行';
-    await form.getByRole('textbox', { name: '任务名称' }).fill(title);
-    await form.getByRole('textbox', { name: '工作指令' }).fill(prompt);
-    await form.getByRole('combobox', { name: '时间规则' }).selectOption('at');
-    await form.getByRole('textbox', { name: '时间（含时区的 ISO 日期）' }).fill(at.iso);
-    const preview = await form.locator('.ww-task-preview').innerText();
-    assert.match(preview, /一次/, `说明是运行一次：${preview}`);
-    assert.deepEqual(listedRuns(preview), [asParts(at.time)], `写出唯一一次运行的北京时间：${preview}`);
-
-    await form.getByRole('button', { name: '确认创建计划' }).click();
-    await toast(page, '定时任务已保存', 'success').waitFor();
-    await form.waitFor({ state: 'detached' });
-    await row(page, title).waitFor();
-    assert.equal(await row(page, title).locator('small').innerText(), `已启用 · ${fullBeijing(at.time)}`);
-    assert.ok((await summary(page).innerText()).startsWith(`${countBefore + 1} 个任务`), '页头任务数加一');
-
-    const stored = activeTasks().find(task => task.record.title === title);
-    assert.ok(stored, 'DSH 定时服务里有这条任务');
-    assert.equal(stored.record.kind, 'at');
-    assert.equal(Date.parse(stored.record.scheduledAt), at.time);
-    assert.equal(stored.record.prompt, prompt, '指令原样保存，没有追加工作区清单');
-    const workspace = storedWorkspaces(dsh.home).find(item => item.sessionIds.includes(stored.sessionId));
-    assert.equal(workspace?.title, '鲸翼定时任务', '任务会话归在侧栏“鲸翼定时任务”工作区');
-    assert.equal(path.basename(workspace.path), 'whalewing-tasks');
-    assert.equal(fs.realpathSync.native(path.dirname(workspace.path)), fs.realpathSync.native(dsh.home), '执行目录在 DSH 数据目录下的 whalewing-tasks');
-
-    await openNativeSchedules(page);
-    await visibleText(page, title).first().waitFor();
-    await page.getByRole('button', { name: '鲸翼', exact: true }).first().click();
-    await schedulesLoaded(page);
-    await cancelTask(page, title);
-    assert.equal(activeTasks().some(task => task.record.title === title), false, '用例结束前已取消');
-    assert.deepEqual(errors, []);
-    assert.deepEqual(external, []);
-  });
-});
-
-// 需求§定时任务（自建任务由员工填写名称、工作指令和时间规则）
-test('反例：名称或工作指令没填（或只有空格）时“确认创建计划”不可用，任务数不变', async t => {
-  const tasksBefore = JSON.stringify(storedTasks(dsh.home));
-  await withPage(browser, t, async ({ page, errors }) => {
-    await openSchedules(page);
-    const head = await summary(page).innerText();
-    await page.getByRole('button', { name: '新增定时任务' }).click();
-    const form = taskEditor(page), submit = form.getByRole('button', { name: '确认创建计划' });
+    const submit = form.getByRole('button', { name: '确认创建计划' });
     const name = form.getByRole('textbox', { name: '任务名称' }), prompt = form.getByRole('textbox', { name: '工作指令' });
-    assert.equal(await submit.isDisabled(), true, '都没填');
-    await name.fill(uniqueTitle('AUT06'));
-    assert.equal(await submit.isDisabled(), true, '只填名称');
-    await name.fill('');
-    await prompt.fill('只填了指令');
-    assert.equal(await submit.isDisabled(), true, '只填指令');
-    await name.fill('   ');
-    assert.equal(await submit.isDisabled(), true, '名称只有空格');
-    await name.fill(uniqueTitle('AUT06'));
-    await prompt.fill('  ');
-    assert.equal(await submit.isDisabled(), true, '指令只有空格');
-    await discardTaskDraft(page);
-    assert.equal(await summary(page).innerText(), head, '页头没变');
-    assert.deepEqual(errors, []);
-  });
-  assert.equal(JSON.stringify(storedTasks(dsh.home)), tasksBefore, 'DSH 里的任务没变');
-});
+    assert.equal(await submit.isDisabled(), true, '都没填不可提交');
+    await name.fill('   '); await prompt.fill('  ');
+    assert.equal(await submit.isDisabled(), true, '纯空格不可提交');
 
-// 需求§定时任务（时间规则支持指定时刻一次、每隔若干秒、每天、每周、cron；编辑时在规则下面用一句话写出规则的意思和之后三次运行时间（北京时间），例如“每个工作日 08:00 · 之后三次：…”）
-test('编辑时规则下写出意思和之后三次运行时间（北京时间）：每天、每个工作日、Cron、固定间隔都按当前时间往后算', async t => {
-  // 浏览器时间固定在北京时间 2026-10-27（星期二）10:00，之后改到 10-30（星期五）10:00 看跨周末。
-  const tuesday = beijingTime(2026, 10, 27, 10, 0), friday = beijingTime(2026, 10, 30, 10, 0);
-  await withPage(browser, t, async ({ page, errors }) => {
-    await page.clock.setFixedTime(new Date(tuesday));
-    await openSchedules(page);
-    await page.getByRole('button', { name: '新增定时任务' }).click();
-    const form = taskEditor(page), preview = form.locator('.ww-task-preview'), rule = form.getByRole('combobox', { name: '时间规则' });
-    const check = async (now, description, expected, label) => {
+    const preview = form.locator('.ww-task-preview'), rule = form.getByRole('combobox', { name: '时间规则' });
+    const check = async (description, expected, label) => {
       const text = await preview.innerText();
       assert.ok(text.startsWith(`${description} · 之后三次：`), `${label}：${text}`);
       assert.deepEqual(listedRuns(text), expected.map(asParts), `${label}：${text}`);
     };
     await rule.selectOption('daily');
     await form.getByLabel('每日时间').fill('00:15');
-    await check(tuesday, '每天 00:15', nextClockRuns(tuesday, { hour: 0, minute: 15 }), '每天 00:15');
+    await check('每天 00:15', nextClockRuns(tuesday, { hour: 0, minute: 15 }), '每天 00:15');
 
     await rule.selectOption('weekly');
-    assert.equal(await form.getByRole('textbox', { name: '星期（1 周一至 7 周日）' }).inputValue(), '1,2,3,4,5', '每周默认工作日');
     await form.getByLabel('每日时间').fill('08:00');
     const workdays = { hour: 8, minute: 0, weekdays: [1, 2, 3, 4, 5] };
-    await check(tuesday, '每个工作日 08:00', nextClockRuns(tuesday, workdays), '每周一到五 08:00');
+    await check('每个工作日 08:00', nextClockRuns(tuesday, workdays), '每周一到五 08:00');
 
     await rule.selectOption('cron');
     await form.getByRole('textbox', { name: 'Cron 表达式' }).fill('0 8 * * 1-5');
-    await check(tuesday, '每个工作日 08:00', nextClockRuns(tuesday, workdays), 'Cron 0 8 * * 1-5');
+    await check('每个工作日 08:00', nextClockRuns(tuesday, workdays), 'Cron 0 8 * * 1-5');
+    for (const expression of ['abc def', '0 8 * * MON', '0 8 L * *']) {
+      await form.getByRole('textbox', { name: 'Cron 表达式' }).fill(expression);
+      assert.equal(await preview.innerText(), `按 Cron 表达式：${expression}`);
+    }
 
     await rule.selectOption('every_seconds');
     await form.getByRole('spinbutton', { name: '秒数' }).fill('3600');
-    await check(tuesday, '每小时', [1, 2, 3].map(hours => tuesday + hours * 3600_000), '固定间隔 3600 秒');
+    await check('每小时', [1, 2, 3].map(hours => tuesday + hours * 3600_000), '固定间隔 3600 秒');
 
     await page.clock.setFixedTime(new Date(friday));
     await rule.selectOption('weekly');
-    await check(friday, '每个工作日 08:00', nextClockRuns(friday, workdays), '星期五之后跳过周末');
-    await discardTaskDraft(page);
+    await check('每个工作日 08:00', nextClockRuns(friday, workdays), '星期五之后跳过周末');
+
+    // 草稿放弃确认：先点取消保留，再点放弃修改关闭。
+    await name.fill('保留测试草稿');
+    await prompt.fill('草稿里的工作指令');
+    await form.getByRole('button', { name: '取消', exact: true }).click();
+    const drop = modal(page, '放弃修改');
+    await drop.waitFor();
+    assert.equal(await isCentered(page, drop), true, '居中');
+    assert.equal(await isRed(dialogButton(drop, '放弃修改')), true, '确认按钮是红色');
+    await drop.locator('footer').getByRole('button', { name: '取消', exact: true }).click();
+    await drop.waitFor({ state: 'detached' });
+    assert.equal(await name.inputValue(), '保留测试草稿', '取消后保留草稿');
+
+    await form.getByRole('button', { name: '取消', exact: true }).click();
+    await drop.waitFor();
+    await dialogButton(drop, '放弃修改').click();
+    await form.waitFor({ state: 'detached' });
     assert.deepEqual(errors, []);
   });
+  assert.equal(JSON.stringify(storedTasks(dsh.home)), tasksBefore, '未提交草稿不创建任何任务');
 });
 
-// 需求§定时任务（读不懂的 Cron 原样说明）
-test('反例：读不懂的 Cron 表达式原样写出，不编造之后的运行时间', async t => {
-  const tasksBefore = JSON.stringify(storedTasks(dsh.home));
-  await withPage(browser, t, async ({ page, errors }) => {
-    await openSchedules(page);
-    await page.getByRole('button', { name: '新增定时任务' }).click();
-    const form = taskEditor(page);
-    await form.getByRole('combobox', { name: '时间规则' }).selectOption('cron');
-    for (const expression of ['abc def', '0 8 * * MON', '0 8 L * *']) {
-      await form.getByRole('textbox', { name: 'Cron 表达式' }).fill(expression);
-      assert.equal(await form.locator('.ww-task-preview').innerText(), `按 Cron 表达式：${expression}`);
-    }
-    await discardTaskDraft(page);
-    assert.deepEqual(errors, []);
-  });
-  assert.equal(JSON.stringify(storedTasks(dsh.home)), tasksBefore, '没有保存任何任务');
-});
-
-// ===================== 草稿 =====================
-
-// 需求§界面通用约定（放弃草稿用居中确认框，标题、说明、右下角“取消 + 确认”；结果用右上角提示）
-test('放弃任务草稿：居中确认、确认按钮是红色，确认后编辑器关掉、右上角提示，“新增定时任务”重新可用', async t => {
-  await withPage(browser, t, async ({ page, errors }) => {
-    await openSchedules(page);
-    const add = page.getByRole('button', { name: '新增定时任务' });
-    await add.click();
-    await taskEditor(page).getByRole('textbox', { name: '任务名称' }).fill(uniqueTitle('AUT09'));
-    assert.equal(await add.isDisabled(), true, '有草稿时不能再新增');
-    await taskEditor(page).getByRole('button', { name: '放弃任务草稿' }).click();
-    const dialog = modal(page, '放弃任务草稿');
-    await dialog.waitFor();
-    assert.equal(await isCentered(page, dialog), true, '居中');
-    assert.ok((await dialog.locator('.ww-confirm-body').innerText()).trim(), '有说明');
-    assert.deepEqual(await dialog.locator('footer button').allInnerTexts(), ['取消', '放弃任务草稿'], '右下角“取消 + 确认”');
-    assert.equal(await isRed(dialogButton(dialog, '放弃任务草稿')), true, '确认按钮是红色');
-    await dialogButton(dialog, '放弃任务草稿').click();
-    await taskEditor(page).waitFor({ state: 'detached' });
-    await toast(page, '已放弃未保存的修改').waitFor();
-    assert.equal(await add.isEnabled(), true);
-    assert.deepEqual(errors, []);
-  });
-});
-
-// 需求§界面通用约定（放弃草稿要先确认，取消则不放弃）
-test('反例：放弃任务草稿时点“取消”，草稿原样保留，任务数不变', async t => {
-  const tasksBefore = JSON.stringify(storedTasks(dsh.home));
-  await withPage(browser, t, async ({ page, errors }) => {
-    await openSchedules(page);
-    await page.getByRole('button', { name: '新增定时任务' }).click();
-    const form = taskEditor(page), title = uniqueTitle('AUT10');
+test('专家详情真正新建一年后任务：同步出现在专家详情、磁盘 whalewing-tasks 与 DSH 原生页；在 DSH 原生删除后任务消失、会话保留', async t => {
+  const title = uniqueTitle('EXP-SCHED');
+  const at = aYearLater(), prompt = '专家测试定时任务，定在一年后，用例结束前在原生页删除';
+  await withPage(browser, t, async ({ page, errors, external }) => {
+    const detail = await openDevExpertSchedules(page);
+    await detail.getByRole('button', { name: '加定时任务' }).click();
+    const form = detail.locator('.ww-kn-task-form');
     await form.getByRole('textbox', { name: '任务名称' }).fill(title);
-    await form.getByRole('textbox', { name: '工作指令' }).fill('草稿里的指令');
-    await form.getByRole('button', { name: '放弃任务草稿' }).click();
-    const dialog = modal(page, '放弃任务草稿');
-    await dialog.locator('footer').getByRole('button', { name: '取消', exact: true }).click();
-    await dialog.waitFor({ state: 'detached' });
-    assert.equal(await form.getByRole('textbox', { name: '任务名称' }).inputValue(), title);
-    assert.equal(await form.getByRole('textbox', { name: '工作指令' }).inputValue(), '草稿里的指令');
-    await discardTaskDraft(page);
-    assert.deepEqual(errors, []);
-  });
-  assert.equal(JSON.stringify(storedTasks(dsh.home)), tasksBefore);
-});
+    await form.getByRole('textbox', { name: '工作指令' }).fill(prompt);
+    await form.getByRole('combobox', { name: '时间规则' }).selectOption('at');
+    await form.getByRole('textbox', { name: '时间（含时区的 ISO 日期）' }).fill(at.iso);
+    await form.getByRole('button', { name: '确认创建计划' }).click();
+    await toast(page, '定时任务已保存', 'success').waitFor();
+    await form.waitFor({ state: 'detached' });
 
-// ===================== 每日记忆和每周思考 =====================
-
-const builtInTemplate = (page, name) => page.locator('.ww-task-template').filter({ has: page.getByRole('heading', { name, exact: true }) });
-
-// 需求§定时任务（每日记忆默认打开，员工删掉后不再自动建回来，要用时点“设置并启用”重新开；建议每日北京时间 01:00；处理范围默认全部工作区，可以排除个别；子代理会话和定时任务自己的会话不纳入）
-// 2026-11-01 照第二大脑改版：原“DSH 工作知识整理”改名每日记忆，默认时间从 00:15 改到 01:00。2026-11-02 改成默认打开。
-test('每日记忆：取消默认建好的任务后不再建回来；重新设置时说明只整理普通对话，名称不能改，处理范围默认全部工作区，默认每天 01:00 并写出之后三次（不启用）', async t => {
-  const now = beijingTime(2026, 10, 27, 10, 0);
-  await withPage(browser, t, async ({ page, errors }) => {
-    await page.clock.setFixedTime(new Date(now));
-    await openSchedules(page);
-    await cancelTask(page, '每日记忆');
-    // 刷新后也没有被建回来，出现“未启用”的卡。
-    await openSchedules(page);
-    assert.equal(await row(page, '每日记忆').count(), 0, '取消后不再自动建回来');
-    assert.match(await builtInTemplate(page, '每日记忆').innerText(), /未启用/);
-    await builtInTemplate(page, '每日记忆').getByRole('button', { name: '设置并启用' }).click();
-    const form = taskEditor(page);
-    assert.equal(await form.locator('h2').innerText(), '每日记忆');
-    const help = await form.locator('.ww-muted').first().innerText();
-    assert.match(help, /普通对话/, `说明整理什么：${help}`);
-    assert.match(help, /子任务/, '说明不含子任务');
-    assert.match(help, /自动任务/, '说明不含自动任务');
-    assert.match(help, /日记、任务记录和项目进展/, `说明写成什么：${help}`);
-    const name = form.getByRole('textbox', { name: '任务名称' });
-    assert.equal(await name.inputValue(), '每日记忆');
-    assert.equal(await name.isDisabled(), true, '名称不能改');
-
-    const workspaces = storedWorkspaces(dsh.home);
-    const scope = form.getByRole('button', { name: `已选 ${workspaces.length} 个工作区` });
-    await scope.click();
-    const picker = page.getByRole('dialog', { name: `已选 ${workspaces.length} 个工作区` });
-    await picker.waitFor();
-    assert.equal(await picker.getByRole('checkbox', { name: '全部工作区' }).isChecked(), true, '默认全部工作区');
-    assert.equal(await picker.locator('.ww-workspace-options input[type=checkbox]:checked').count(), workspaces.length);
-    await scope.click();
-    await picker.waitFor({ state: 'hidden' });
-
-    assert.equal(await form.getByRole('combobox', { name: '时间规则' }).inputValue(), 'daily');
-    const preview = await form.locator('.ww-task-preview').innerText();
-    assert.ok(preview.startsWith('每天 01:00 · 之后三次：'), preview);
-    assert.deepEqual(listedRuns(preview), nextClockRuns(now, { hour: 1, minute: 0 }).map(asParts));
-    await discardTaskDraft(page);
-    await builtInTemplate(page, '每日记忆').getByRole('button', { name: '设置并启用' }).waitFor();
-    assert.deepEqual(errors, []);
-  });
-  assert.equal(storedTasks(dsh.home).some(task => task.record.title === '每日记忆'), false, '没有启用每日记忆');
-});
-
-// 需求§定时任务（每周思考默认打开，员工删掉后不再自动建回来，要用时点“设置并启用”重新开；建议每周一北京时间 07:00；只读写个人知识库，不读 DSH 对话，没有处理范围）
-test('每周思考：取消默认建好的任务后不再建回来；重新设置时说明只读写知识库，名称不能改，没有处理范围，默认每周一 07:00 并写出之后三次（不启用）', async t => {
-  const now = beijingTime(2026, 10, 27, 10, 0);
-  await withPage(browser, t, async ({ page, errors }) => {
-    await page.clock.setFixedTime(new Date(now));
-    await openSchedules(page);
-    await cancelTask(page, '每周思考');
-    await openSchedules(page);
-    assert.equal(await row(page, '每周思考').count(), 0, '取消后不再自动建回来');
-    await builtInTemplate(page, '每周思考').getByRole('button', { name: '设置并启用' }).click();
-    const form = taskEditor(page);
-    assert.equal(await form.locator('h2').innerText(), '每周思考');
-    const help = await form.locator('.ww-muted').first().innerText();
-    assert.match(help, /待你决定/, `说明做什么：${help}`);
-    assert.match(help, /不读 DSH 对话/, '说明不读对话');
-    const name = form.getByRole('textbox', { name: '任务名称' });
-    assert.equal(await name.inputValue(), '每周思考');
-    assert.equal(await name.isDisabled(), true, '名称不能改');
-    assert.equal(await form.getByRole('button', { name: /个工作区/ }).count(), 0, '没有处理范围');
-    assert.equal(await form.getByRole('combobox', { name: '时间规则' }).inputValue(), 'weekly');
-    assert.equal(await form.getByRole('textbox', { name: '星期（1 周一至 7 周日）' }).inputValue(), '1');
-    const preview = await form.locator('.ww-task-preview').innerText();
-    assert.ok(preview.startsWith('每周一 07:00 · 之后三次：'), preview);
-    assert.deepEqual(listedRuns(preview), nextClockRuns(now, { hour: 7, minute: 0, weekdays: [1] }).map(asParts));
-    await discardTaskDraft(page);
-    await builtInTemplate(page, '每周思考').getByRole('button', { name: '设置并启用' }).waitFor();
-    assert.deepEqual(errors, []);
-  });
-  assert.equal(storedTasks(dsh.home).some(task => task.record.title === '每周思考'), false, '没有启用每周思考');
-});
-
-// ===================== 取消计划 =====================
-
-// 需求§定时任务（任务支持删除；删除不清理已有会话和知识）；需求§界面通用约定（取消计划用居中确认，删除类确认按钮为红色）
-test('取消计划：“…”里有打开原会话、执行记录、取消计划，红色确认后列表和原生自动化任务里都没有了，任务会话保留', async t => {
-  const title = uniqueTitle('AUT13');
-  await withPage(browser, t, async ({ page, errors }) => {
-    await openSchedules(page);
-    await createTask(page, title);
+    const card = detail.locator('.ww-kn-task-card').filter({ hasText: title });
+    await card.waitFor();
     const stored = activeTasks().find(task => task.record.title === title);
-    const countAfterCreate = activeTasks().length;
-    const menu = await taskMenu(page, title);
-    const items = await menu.getByRole('button').allInnerTexts();
-    for (const item of ['打开原会话', '执行记录', '取消计划']) assert.ok(items.includes(item), `菜单里有“${item}”：${items.join('、')}`);
-    await menu.getByRole('button', { name: '取消计划' }).click();
-    const dialog = modal(page, '取消计划');
-    await dialog.waitFor();
-    assert.equal(await isCentered(page, dialog), true, '居中');
-    assert.ok((await dialog.locator('.ww-confirm-body').innerText()).trim(), '有说明');
-    assert.equal(await isRed(dialogButton(dialog, '取消计划')), true, '确认按钮是红色');
-    await dialogButton(dialog, '取消计划').click();
-    await toast(page, '已取消这个定时任务', 'success').waitFor();
-    await row(page, title).waitFor({ state: 'detached' });
-    assert.ok((await summary(page).innerText()).startsWith(`${countAfterCreate - 1} 个任务`), '页头任务数减一');
-    assert.equal(storedTasks(dsh.home).some(task => task.record.title === title), false, 'DSH 定时服务里没有了');
+    assert.ok(stored, 'DSH 定时服务里有这条任务');
+    assert.equal(stored.record.kind, 'at');
+    assert.equal(Date.parse(stored.record.scheduledAt), at.time);
+    assert.equal(stored.record.prompt, prompt, '指令原样保存，没有追加工作区清单');
+    const workspace = storedWorkspaces(dsh.home).find(item => item.sessionIds.includes(stored.sessionId));
+    assert.equal(workspace?.title, '鲸翼定时任务');
+    assert.equal(path.basename(workspace.path), 'whalewing-tasks');
+    assert.equal(fs.realpathSync.native(path.dirname(workspace.path)), fs.realpathSync.native(dsh.home));
+
+    // 点「在 DSH 管理」跳转到 DSH 原生「自动化任务」并提示任务名。
+    await card.getByRole('button', { name: '在 DSH 管理', exact: true }).click();
+    await toast(page, title, 'info').waitFor();
+    await visibleText(page, title).first().waitFor();
+
+    // 在 DSH 原生页面先取消删除验证任务与下次时间原样保留，再确认删除验证磁盘任务消失但原任务会话记录保留。
+    await deleteInNativeSchedules(page, title, { verifyCancel: true });
     assert.ok(storedWorkspaces(dsh.home).some(item => item.sessionIds.includes(stored.sessionId)), '任务会话还在“鲸翼定时任务”工作区里');
     assert.ok(fs.readdirSync(path.join(dsh.home, 'sessions'), { recursive: true }).some(entry => String(entry).endsWith(stored.sessionId)), '会话记录还在磁盘上');
-
-    await openNativeSchedules(page);
-    assert.equal(await page.getByText(title, { exact: true }).count(), 0, '原生自动化任务里也没有了');
     assert.deepEqual(errors, []);
+    assert.deepEqual(external, []);
   });
 });
 
-// 需求§界面通用约定（取消计划要先居中确认，取消则不动）
-test('反例：取消计划时在确认框点“取消”，任务还在、下次时间不变', async t => {
-  const title = uniqueTitle('AUT14');
+// ===================== 知识积累：自动整理抽屉（每日记忆、每周思考） =====================
+
+test('知识积累自动整理抽屉：展示每日记忆与每周思考，修改处理范围、空历史弹窗、空白原会话提示、在 DSH 管理跳转，删除后不再自动重建', async t => {
+  const now = beijingTime(2026, 10, 27, 10, 0);
   await withPage(browser, t, async ({ page, errors }) => {
-    await openSchedules(page);
-    const created = await createTask(page, title);
-    const stored = JSON.stringify(activeTasks().find(task => task.record.title === title));
-    await (await taskMenu(page, title)).getByRole('button', { name: '取消计划' }).click();
-    const dialog = modal(page, '取消计划');
-    await dialog.locator('footer').getByRole('button', { name: '取消', exact: true }).click();
-    await dialog.waitFor({ state: 'detached' });
-    await selectTask(page, title);
-    assert.equal(await detail(page).locator('.ww-task-fact').nth(0).locator('strong').innerText(), shortBeijing(created.time), '下次时间不变');
-    assert.equal(JSON.stringify(activeTasks().find(task => task.record.title === title)), stored, 'DSH 里的任务原样');
-    await cancelTask(page, title);
+    await page.clock.setFixedTime(new Date(now));
+    const drawer = await openKnowledgeTaskDrawer(page);
+    const memoryCard = drawer.locator('.ww-kn-task-card').filter({ has: page.getByRole('heading', { name: '每日记忆', exact: true }) });
+    const thinkingCard = drawer.locator('.ww-kn-task-card').filter({ has: page.getByRole('heading', { name: '每周思考', exact: true }) });
+    await memoryCard.waitFor();
+    await thinkingCard.waitFor();
+
+    // 每日记忆说明完整（普通对话、排除子任务和自动任务、写入内容）且默认全部工作区；点「修改处理范围」能看到工作区多选。
+    const memoryText = await memoryCard.innerText();
+    for (const phrase of ['普通对话', '不含子任务和自动任务', '日记、任务记录和项目进展', '处理范围：全部工作区']) {
+      assert.ok(memoryText.includes(phrase), `每日记忆说明缺少「${phrase}」：${memoryText}`);
+    }
+    await memoryCard.getByRole('button', { name: '修改处理范围', exact: true }).click();
+    const workspaces = storedWorkspaces(dsh.home);
+    const scopeBtn = memoryCard.getByRole('button', { name: `已选 ${workspaces.length} 个工作区` });
+    await scopeBtn.click();
+    const picker = page.getByRole('dialog', { name: `已选 ${workspaces.length} 个工作区` });
+    await picker.waitFor();
+    assert.equal(await picker.getByRole('checkbox', { name: '全部工作区' }).isChecked(), true);
+    await scopeBtn.click();
+    await memoryCard.getByRole('button', { name: '取消', exact: true }).click();
+
+    // 没运行过时点「打开原会话」提示还没运行过，不打开空白会话；点「执行记录」弹空记录居中框。
+    await memoryCard.getByRole('button', { name: '打开原会话', exact: true }).click();
+    await toast(page, /「每日记忆」还没运行过，任务会话里还没有内容/, 'info').waitFor();
+    await memoryCard.getByRole('button', { name: '执行记录', exact: true }).click();
+    const empty = modal(page, '执行记录 · 每日记忆');
+    await empty.waitFor();
+    assert.equal(await isCentered(page, empty), true);
+    assert.match(await empty.innerText(), /没有执行记录/);
+    await dialogButton(empty, '关闭').click();
+    await empty.waitFor({ state: 'detached' });
+
+    // 点「在 DSH 管理」直达 DSH 原生自动化任务并提示任务名。
+    await memoryCard.getByRole('button', { name: '在 DSH 管理', exact: true }).click();
+    await toast(page, '每日记忆', 'info').waitFor();
+    await visibleText(page, '每日记忆').first().waitFor();
+
+    // 在 DSH 原生删除每日记忆和每周思考后，刷新不再自动建回来，抽屉里出现「设置并启用」。
+    await deleteInNativeSchedules(page, '每日记忆');
+    await deleteInNativeSchedules(page, '每周思考');
+    const drawerAfter = await openKnowledgeTaskDrawer(page);
+    const memDisabled = drawerAfter.locator('.ww-kn-task-card').filter({ has: page.getByRole('heading', { name: '每日记忆', exact: true }) });
+    const thinkDisabled = drawerAfter.locator('.ww-kn-task-card').filter({ has: page.getByRole('heading', { name: '每周思考', exact: true }) });
+    assert.match(await memDisabled.innerText(), /未启用/);
+    assert.match(await thinkDisabled.innerText(), /未启用/);
+
+    // 每日记忆设置表单：带工作区处理范围，默认每天 01:00 且精确核对之后三次运行时间；草稿开启时每周思考的“设置并启用”禁用，不得静默覆盖草稿。
+    await memDisabled.getByRole('button', { name: '设置并启用', exact: true }).click();
+    assert.equal(await thinkDisabled.getByRole('button', { name: '设置并启用', exact: true }).isDisabled(), true, '已有草稿时不能开启第二个草稿');
+    const memPreview = await memDisabled.locator('.ww-task-preview').innerText();
+    assert.ok(memPreview.startsWith('每天 01:00 · 之后三次：'), memPreview);
+    assert.deepEqual(listedRuns(memPreview), nextClockRuns(now, { hour: 1, minute: 0 }).map(asParts), `每日记忆之后三次时间精确匹配：${memPreview}`);
+    assert.equal(await memDisabled.getByRole('button', { name: /个工作区/ }).count(), 1);
+    await memDisabled.getByRole('button', { name: '取消', exact: true }).click();
+
+    // 每周思考设置表单：不带工作区处理范围，说明不读对话，默认每周一 07:00 且精确核对之后三次运行时间；同时每日记忆的“设置并启用”禁用。
+    await thinkDisabled.getByRole('button', { name: '设置并启用', exact: true }).click();
+    assert.equal(await memDisabled.getByRole('button', { name: '设置并启用', exact: true }).isDisabled(), true, '每周思考草稿开启时每日记忆不能再开第二个草稿');
+    assert.match(await thinkDisabled.innerText(), /不读 DSH 对话/);
+    assert.equal(await thinkDisabled.getByRole('button', { name: /个工作区/ }).count(), 0);
+    const thinkPreview = await thinkDisabled.locator('.ww-task-preview').innerText();
+    assert.ok(thinkPreview.startsWith('每周一 07:00 · 之后三次：'), thinkPreview);
+    assert.deepEqual(listedRuns(thinkPreview), nextClockRuns(now, { hour: 7, minute: 0, weekdays: [1] }).map(asParts), `每周思考之后三次时间精确匹配：${thinkPreview}`);
+
+    // 有草稿时点抽屉「关闭」弹居中红色放弃确认框。
+    await drawerAfter.locator('footer').getByRole('button', { name: '关闭', exact: true }).click();
+    const discard = modal(page, '放弃任务草稿');
+    await discard.waitFor();
+    assert.equal(await isCentered(page, discard), true);
+    assert.equal(await isRed(dialogButton(discard, '放弃任务草稿')), true);
+    await dialogButton(discard, '放弃任务草稿').click();
+    await drawerAfter.waitFor({ state: 'detached' });
     assert.deepEqual(errors, []);
   });
+  assert.equal(storedTasks(dsh.home).some(task => ['每日记忆', '每周思考'].includes(task.record.title)), false, '未提交前没有重建每日记忆或每周思考');
 });
 
-// ===================== 每日资讯 =====================
+// ===================== 每日阅读：阅读设置中的每日资讯计划块与原生暂停恢复 =====================
 
-// 需求§定时任务（每日资讯固定每天 08:00，详情写明要改关注的领域和来源到每日阅读的阅读设置里改，只留暂停、删除等原生允许的操作；DSH 0.2.2 起原版定时服务支持暂停，菜单里有暂停、恢复）
-test('每日资讯详情写明固定每天 08:00、到每日阅读的阅读设置里改领域和来源；菜单里没有编辑，暂停后 DSH 里也停了，恢复后下次还是北京时间 08:00', async t => {
-  await withPage(browser, t, async ({ page, errors }) => {
-    await openSchedules(page);
-    await selectTask(page, '每日资讯');
-    const text = await detail(page).innerText();
-    assert.match(text, /固定每天 08:00/);
-    assert.match(text, /每日阅读/);
-    assert.match(text, /阅读设置/);
-    assert.match(text, /领域和来源/);
-    const menu = await taskMenu(page, '每日资讯'), items = await menu.getByRole('button').allInnerTexts();
-    assert.ok(!items.some(item => /编辑/.test(item)), `没有编辑项：${items.join('、')}`);
-    assert.ok(items.includes('暂停'), `DSH 0.2.2 起有暂停：${items.join('、')}`);
-    assert.ok(items.includes('取消计划'), '保留删除（取消计划）');
-    // 菜单还开着，直接点；再点一次“…”会把它关上。
-    await menu.getByRole('button', { name: '暂停', exact: true }).click();
-    await row(page, '每日资讯').locator('small', { hasText: '已暂停' }).waitFor();
-    assert.equal(newsTask().status, 'paused', 'DSH 自己的存储里也暂停了');
-    await (await taskMenu(page, '每日资讯')).getByRole('button', { name: '恢复', exact: true }).click();
-    await row(page, '每日资讯').locator('small', { hasText: '已启用' }).waitFor();
-    assert.equal(newsTask().status, 'active');
-    assert.equal(Date.parse(newsTask().record.scheduledAt), nextClockRuns(Date.now(), { hour: 8, minute: 0 }, 1)[0], '恢复后从下一个北京时间 08:00 继续');
-    assert.deepEqual(errors, []);
-  });
-});
-
-// 需求§定时任务（DSH 所有运行共用一个任务会话，“打开原会话”打开的是整个会话；还没跑过、会话还空白时不打开，说清下一次几点跑）
-test('打开原会话：每日资讯还没跑过时不打开空白会话，右上角说还没运行过和下一次几点；不触发运行，定时任务页没变', async t => {
+test('每日阅读设置展示每日资讯固定 08:00 计划、执行记录和空白原会话提示；在 DSH 原生暂停恢复后下次仍为北京时间 08:00', async t => {
   const news = newsTask(), storedBefore = JSON.stringify(news);
   await withPage(browser, t, async ({ page, errors }) => {
-    await openSchedules(page);
-    await selectTask(page, '每日资讯');
-    const head = await summary(page).innerText(), card = await detail(page).locator('.ww-task-fact').nth(1).innerText();
-    await detail(page).getByRole('button', { name: '打开原会话' }).click();
-    await toast(page, /「每日资讯」还没运行过，任务会话里还没有内容；下一次是 \d+\/\d+ \d\d:\d\d，跑过一次后再打开/, 'info').waitFor();
-    assert.equal(await page.locator(`[data-conversation-session="${news.sessionId}"]`).isVisible(), false, '没有打开那段空白会话');
-    assert.equal(await summary(page).isVisible(), true, '还在定时任务页');
-    assert.equal(await summary(page).innerText(), head);
-    await selectTask(page, '每日资讯');
-    assert.equal(await detail(page).locator('.ww-task-fact').nth(1).innerText(), card, '上次运行没变');
-    await detail(page).getByRole('button', { name: '执行记录', exact: true }).click();
+    await openWhaleWing(page, dsh.url, { assistant: 'float' });
+    await openTab(page, '每日阅读');
+    await page.locator('.ww-read .ww-read-board').waitFor();
+    await page.locator('.ww-read > .ww-news-header').getByRole('button', { name: '阅读设置', exact: true }).click();
+    const block = page.locator('.ww-news-schedule');
+    await block.waitFor();
+    const text = await block.innerText();
+    assert.match(text, /每日资讯/);
+    assert.match(text, /08:00/);
+
+    // 还没跑过时点「打开生成会话」提示还没运行过，不打开空白会话。
+    await block.getByRole('button', { name: '打开生成会话', exact: true }).click();
+    await toast(page, /「每日资讯」还没运行过，任务会话里还没有内容/, 'info').waitFor();
+    assert.equal(await page.locator(`[data-conversation-session="${news.sessionId}"]`).isVisible(), false);
+
+    // 执行记录弹窗为空。
+    await block.getByRole('button', { name: '执行记录', exact: true }).click();
     const history = modal(page, '执行记录 · 每日资讯');
     await history.waitFor();
-    assert.equal(await history.locator('.ww-task-runs li').count(), 0, '没有新的执行记录');
+    assert.equal(await history.locator('.ww-task-runs li').count(), 0);
     await dialogButton(history, '关闭').click();
+    await history.waitFor({ state: 'detached' });
+    assert.equal(JSON.stringify(newsTask()), storedBefore, '只读查看不产生送达');
+
+    // 点「在 DSH 管理」跳转到 DSH 原生自动化任务，在原生页暂停后回每日阅读设置核对立即变「已暂停」（并测「···」里的刷新），再恢复并核对下次 08:00 与刷新变回「已启用」。
+    await block.getByRole('button', { name: '在 DSH 管理', exact: true }).click();
+    await toast(page, '每日资讯', 'info').waitFor();
+    await visibleText(page, '每日资讯').first().click();
+    await page.getByRole('button', { name: '暂停任务', exact: true }).first().click();
+    await page.getByRole('button', { name: '恢复任务', exact: true }).first().waitFor();
+    assert.equal(newsTask().status, 'paused', 'DSH 存储已暂停');
+
+    await page.getByRole('button', { name: '鲸翼', exact: true }).first().click();
+    await page.locator('.ww-workbench-header').waitFor();
+    await openTab(page, '每日阅读');
+    await page.locator('.ww-read .ww-read-board').waitFor();
+    // 首页同步读取真实任务状态：已暂停时不得再写死每天 08:00 自动整理，并明确区分 08:00 分期规则。
+    const pausedHomeNotice = page.locator('.ww-read .ww-read-today[data-kind="paused"]');
+    await pausedHomeNotice.waitFor();
+    const pausedHomeText = await pausedHomeNotice.innerText();
+    assert.match(pausedHomeText, /每日资讯已暂停，不会自动整理（资讯按北京时间 08:00 分期）/);
+    assert.doesNotMatch(pausedHomeText, /当前按「每天 08:00」自动整理|每天北京时间 08:00 整理/);
+    await pausedHomeNotice.getByRole('button', { name: '现在生成一期', exact: true }).waitFor();
+    await pausedHomeNotice.getByRole('button', { name: '在 DSH 管理', exact: true }).waitFor();
+    assert.match(await page.locator('.ww-read .ww-read-tip .ww-read-tipcard').innerText(), /每日资讯已暂停，暂不自动整理技巧/);
+
+    await page.locator('.ww-read > .ww-news-header').getByRole('button', { name: '阅读设置', exact: true }).click();
+    await page.locator('.ww-news-schedule').waitFor();
+    await page.locator('.ww-news-schedule .ww-kn-task-head small').getByText(/已暂停/).waitFor();
+    await page.locator('.ww-workbench-header').getByRole('button', { name: '更多操作', exact: true }).click();
+    await page.getByRole('button', { name: '刷新', exact: true }).click();
+    await page.locator('.ww-news-schedule .ww-kn-task-head small').getByText(/已暂停/).waitFor();
+
+    await page.locator('.ww-news-schedule').getByRole('button', { name: '在 DSH 管理', exact: true }).click();
+    await page.getByRole('button', { name: '已暂停', exact: true }).first().click();
+    await visibleText(page, '每日资讯').first().click();
+    await page.getByRole('button', { name: '恢复任务', exact: true }).first().click();
+    await page.getByRole('button', { name: '暂停任务', exact: true }).first().waitFor();
+    assert.equal(newsTask().status, 'active');
+    assert.equal(Date.parse(newsTask().record.scheduledAt), nextClockRuns(Date.now(), { hour: 8, minute: 0 }, 1)[0], '恢复后从下一个北京时间 08:00 继续');
+
+    await page.getByRole('button', { name: '鲸翼', exact: true }).first().click();
+    await page.locator('.ww-workbench-header').waitFor();
+    await openTab(page, '每日阅读');
+    await page.locator('.ww-read .ww-read-board').waitFor();
+    // 恢复后首页回到真实执行规则（每天 08:00）与 08:00 分期说明。
+    const resumedHomeNotice = page.locator('.ww-read .ww-read-today[data-kind="none"]');
+    await resumedHomeNotice.waitFor();
+    assert.match(await resumedHomeNotice.innerText(), /当前按「每天 08:00」自动整理，DSH 需要开着（资讯按北京时间 08:00 分期）/);
+    await page.locator('.ww-read > .ww-news-header').getByRole('button', { name: '阅读设置', exact: true }).click();
+    await page.locator('.ww-news-schedule .ww-kn-task-head small').getByText(/已启用/).waitFor();
     assert.deepEqual(errors, []);
   });
-  assert.equal(JSON.stringify(newsTask()), storedBefore, 'DSH 里每日资讯没有新的送达');
+});
+
+// ===================== 升级兼容与 07:30 切期显示 =====================
+
+test('从已有旧任务与旧页头偏好升级：原任务 ID/会话/暂停态/历史原样保留且不重复建任务；旧 localStorage 兼容回退；07:30 提前执行按 08:00 分期标上一期', async t => {
+  let upgraded, seed;
+  try {
+    upgraded = await startDsh({ seed: dirs => { seed = seedUpgradeProfile(dirs); } });
+    // 等插件完全启动稳定，确认不会覆写或重复创建任何一条既有内置任务。
+    await new Promise(resolve => setTimeout(resolve, 2500));
+    const afterStart = storedTasks(upgraded.home);
+    assert.equal(afterStart.length, 4, `升级启动后仍只有既有 4 条任务，不重复新建：${afterStart.map(x => x.record.title).join('、')}`);
+    for (const expected of Object.values(seed.items)) {
+      const actual = afterStart.find(task => task.record.id === expected.id);
+      assert.ok(actual, `既有任务 ID 保留：${expected.id}`);
+      assert.equal(actual.sessionId, expected.sessionId, `既有会话 ID 保留：${expected.title}`);
+      assert.equal(actual.status, expected.status, `既有状态保留（含每日记忆 paused）：${expected.title}`);
+      if (expected.delivery) {
+        assert.equal(actual.deliveryHistory?.records?.length, 1, `既有历史保留：${expected.title}`);
+      }
+    }
+
+    // 1) 旧版 localStorage 只钉了被撤销的 automation：不报错、自动回退到新默认四个页签；知识抽屉如实展示已暂停的每日记忆。
+    await withPage(browser, t, async ({ page, errors }) => {
+      await page.addInitScript(() => { window.localStorage.setItem('whalewing.header.pins.v1', JSON.stringify({ pins: ['automation'] })); });
+      await openWhaleWing(page, upgraded.url, { assistant: 'float' });
+      const tabs = await page.locator('.ww-workbench-header nav.ww-tabs:not(.ww-tabs-end) > button').allInnerTexts();
+      assert.deepEqual(tabs.map(x => x.trim()), ['专家团队', '知识积累', '技能中心', '办公工坊'], '旧偏好只剩 automation 时回退为新默认四页签');
+
+      await openTab(page, '知识积累');
+      await page.getByRole('button', { name: '自动整理', exact: true }).click();
+      const drawer = page.locator('dialog.ww-editor[open]').filter({ hasText: '每日记忆与每周思考' });
+      await drawer.waitFor();
+      const memCard = drawer.locator('.ww-kn-task-card').filter({ has: page.getByRole('heading', { name: '每日记忆', exact: true }) });
+      await memCard.waitFor();
+      assert.match(await memCard.innerText(), /已暂停/, '既有暂停态每日记忆原样展示');
+      await drawer.locator('footer').getByRole('button', { name: '关闭', exact: true }).click();
+
+      // 2) 每日阅读 → 阅读设置：07:30 北京时间那次送达标注的是上一期期次日期（按 08:00 切期，不当今天）。
+      await openTab(page, '每日阅读');
+      await page.locator('.ww-read .ww-read-board').waitFor();
+      await page.locator('.ww-read > .ww-news-header').getByRole('button', { name: '阅读设置', exact: true }).click();
+      const newsBlock = page.locator('.ww-news-schedule');
+      await newsBlock.waitFor();
+      const newsText = await newsBlock.innerText();
+      assert.match(newsText, /07:30/, `展示实际执行时间 07:30：${newsText}`);
+      assert.ok(newsText.includes(`对应 ${seed.earlyIssueShort} 期`), `07:30 执行按 08:00 分期标为上一期（${seed.earlyIssueShort}）：${newsText}`);
+      assert.deepEqual(errors, []);
+    });
+
+    // 3) 旧版 localStorage 含自定义顺序 + automation：过滤 automation，保留其余顺序；专家详情展示既有自定义任务与历史。
+    await withPage(browser, t, async ({ page, errors }) => {
+      await page.addInitScript(() => { window.localStorage.setItem('whalewing.header.pins.v1', JSON.stringify({ pins: ['knowledge', 'automation', 'experts'] })); });
+      await openWhaleWing(page, upgraded.url, { assistant: 'float' });
+      const tabs = await page.locator('.ww-workbench-header nav.ww-tabs:not(.ww-tabs-end) > button').allInnerTexts();
+      assert.deepEqual(tabs.map(x => x.trim()), ['知识积累', '专家团队'], '过滤旧 automation，保留自定义顺序');
+
+      const libraryBtn = page.getByRole('button', { name: /专家库|去专家库挑一位/ }).first();
+      await libraryBtn.click();
+      await page.locator('.ww-lib-open', { hasText: '研发专家' }).click();
+      await page.locator('.ww-expert-pane').getByRole('button', { name: '详情', exact: true }).click();
+      const detail = page.locator('dialog.ww-expert-detail[open]');
+      await detail.waitFor();
+      await detail.getByRole('tab', { name: '定时任务' }).click();
+      const card = detail.locator('.ww-kn-task-card').filter({ hasText: '旧版专家巡检' });
+      await card.waitFor();
+      await card.getByRole('button', { name: '执行记录', exact: true }).click();
+      const history = modal(page, '执行记录 · 旧版专家巡检');
+      await history.waitFor();
+      assert.equal(await history.locator('.ww-task-runs li').count(), 1, '既有专家任务送达历史完整保留');
+      await dialogButton(history, '关闭').click();
+      assert.deepEqual(errors, []);
+    });
+  } finally {
+    await upgraded?.stop();
+  }
 });

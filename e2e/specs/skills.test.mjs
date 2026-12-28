@@ -540,3 +540,105 @@ test('上传技能：压缩包外面套一层文件夹也认，装好后列在�
     });
   } finally { removeTree(path.join(skillsRoot(dsh.home), name)); removeTree(dir); }
 });
+
+// 2026-12-28 回归：技能目录遇到目录联接、指向 .agents/skills 的联接与失效联接共存时，正常技能与共用技能照常显示且不重复，界面具体提示跳过的目录与原因，不弹笼统“目标位置不能使用”。
+test('技能目录存在有效联接、失效联接与共用目录联接共存时：正常与共用技能照常显示不重复，具体提示跳过目录和原因且不删不改联接与本体', async t => {
+  const linkType = process.platform === 'win32' ? 'junction' : 'dir';
+  const temp = fs.mkdtempSync(path.join(os.tmpdir(), 'ww-e2e-skill-links-'));
+  const extTarget = path.join(temp, 'ext-target');
+  const goneTarget = path.join(temp, 'gone-target');
+  const normalName = 'ww-e2e-normal-link-peer';
+  const sharedName = 'ww-e2e-shared-link-skill';
+  const extSkillName = 'ww-e2e-ext-never-shown';
+  const extLinkPath = path.join(skillsRoot(dsh.home), 'ww-e2e-ext-junction');
+  const sharedLinkPath = path.join(skillsRoot(dsh.home), sharedName);
+  const brokenLinkPath = path.join(skillsRoot(dsh.home), 'ww-e2e-broken-junction');
+  const sharedTarget = path.join(dsh.agents, 'skills', sharedName);
+  const normalDir = path.join(skillsRoot(dsh.home), normalName);
+  const extContent = skillText(extSkillName, '外部目录技能，不应被跟随读取');
+  const sharedContent = skillText(sharedName, '共用目录技能，应由 DSH 原生加载且在鲸翼只读展示');
+  try {
+    fs.mkdirSync(extTarget, { recursive: true });
+    fs.writeFileSync(path.join(extTarget, 'SKILL.md'), extContent, 'utf8');
+    fs.mkdirSync(goneTarget, { recursive: true });
+    fs.mkdirSync(sharedTarget, { recursive: true });
+    fs.writeFileSync(path.join(sharedTarget, 'SKILL.md'), sharedContent, 'utf8');
+    fs.mkdirSync(normalDir, { recursive: true });
+    fs.writeFileSync(path.join(normalDir, 'SKILL.md'), skillText(normalName, '与目录联接共存的正常个人技能'), 'utf8');
+    fs.symlinkSync(extTarget, extLinkPath, linkType);
+    fs.symlinkSync(sharedTarget, sharedLinkPath, linkType);
+    fs.symlinkSync(goneTarget, brokenLinkPath, linkType);
+    fs.rmSync(goneTarget, { recursive: true, force: true });
+
+    await withPage(browser, t, async ({ page, errors, external, shot }) => {
+      await openWhaleWing(page, dsh.url);
+      await openTab(page, '技能中心');
+      await rows(page).first().waitFor();
+      const more = installed(page).locator('button.ww-kit-more[aria-expanded=false]');
+      if (await more.count()) await more.click();
+
+      // 1) 绝不显示为 0：42 项内置 + 当前磁盘普通个人技能 + 1 项 .agents/skills 共用技能，且页头明确标出跳过 3 个链接。
+      const expectedMine = userSkills(dsh.home).length;
+      const expectedAll = bundledSkills.length + expectedMine + 1;
+      const summary = await textOf(library(page).locator('.ww-pagehead p'));
+      assert.match(summary, new RegExp(`^技能 ${expectedAll} 项`), `含链接共存时技能总数应为 ${expectedAll}，实际：${summary}`);
+      assert.match(summary, /共用 1/, `页头应计入共用技能：${summary}`);
+      assert.match(summary, /已跳过 3 个链接/, `页头应显示已跳过 3 个链接：${summary}`);
+      assert.equal(await chipCount(page, '全部'), expectedAll);
+      assert.equal(await chipCount(page, '个人'), expectedMine);
+      assert.equal(await chipCount(page, '共用'), 1);
+      assert.equal(await chipCount(page, '内置'), shippedCount);
+
+      // 2) 逐条 li 精确验证被跳过的目录和原因，不弹出笼统的“目标位置不能使用”。
+      const notice = library(page).locator('.ww-notice.ww-warn[aria-label="已跳过的链接项"]');
+      await notice.waitFor();
+      const noticeLines = (await notice.locator('li').allInnerTexts()).map(line => line.replace(/\s+/g, ' ').trim());
+      assert.equal(noticeLines.length, 3, `应逐条列出 3 个被跳过的链接：${noticeLines.join(' | ')}`);
+      assert.ok(noticeLines.some(line => /^ww-e2e-ext-junction：\s*(目录联接|符号链接)/.test(line)), `缺少外部联接条目：${noticeLines.join(' | ')}`);
+      assert.ok(noticeLines.some(line => new RegExp(`^${escape(sharedName)}：\\s*(目录联接|符号链接)`).test(line)), `缺少共用目录联接条目：${noticeLines.join(' | ')}`);
+      assert.ok(noticeLines.some(line => /^ww-e2e-broken-junction：\s*失效链接（指向的目标不存在）/.test(line)), `缺少失效联接条目：${noticeLines.join(' | ')}`);
+      assert.equal(await toast(page, '目标位置不能使用').count(), 0, '不得弹出笼统的“目标位置不能使用”提示');
+      t.diagnostic(`截图：${await shot('技能目录含联接容错')}`);
+
+      // 3) 正常技能照常显示；共用技能仅在“共用”展示一次且只读；外部联接目标绝不混入。
+      const info = await rowInfo(page);
+      assert.equal(info.filter(item => item.name === normalName && item.group === '个人').length, 1, '正常个人技能照常显示');
+      assert.equal(info.filter(item => item.name === sharedName).length, 1, '共用技能只显示一份，不与跳过的个人目录联接重复');
+      assert.equal(info.find(item => item.name === sharedName)?.group, '共用');
+      assert.equal(info.some(item => item.name === extSkillName), false, '外部联接目标不得出现在列表中');
+
+      await selectSkill(page, sharedName, '共用');
+      assert.equal(normalized(await detail(page).locator('pre').innerText()), normalized(sharedContent));
+      assert.equal(await detail(page).getByRole('button', { name: '编辑技能' }).count(), 0, '共用技能在鲸翼只读');
+      assert.equal(await detail(page).getByRole('button', { name: '删除用户技能' }).count(), 0, '共用技能不能在鲸翼删除');
+      await closeDetail(page);
+
+      // 4) 磁盘核对：3 个联接原样保留未删除，外部与共用技能本体一字未动。
+      for (const linkPath of [extLinkPath, sharedLinkPath, brokenLinkPath]) {
+        assert.equal(fs.lstatSync(linkPath).isSymbolicLink(), true, `${path.basename(linkPath)} 必须原样保留`);
+      }
+      assert.equal(fs.readFileSync(path.join(extTarget, 'SKILL.md'), 'utf8'), extContent);
+      assert.equal(fs.readFileSync(path.join(sharedTarget, 'SKILL.md'), 'utf8'), sharedContent);
+
+      // 5) 移除联接后点击“刷新”，跳过提示框消失，正常技能与共用技能照常显示。
+      removeTree(extLinkPath);
+      removeTree(sharedLinkPath);
+      removeTree(brokenLinkPath);
+      await page.locator('.ww-workbench-header').getByRole('button', { name: '更多操作' }).click();
+      await page.locator('.ww-menu-surface:popover-open').getByRole('button', { name: '刷新' }).click();
+      await notice.waitFor({ state: 'detached' });
+      const refreshedSummary = await textOf(library(page).locator('.ww-pagehead p'));
+      assert.doesNotMatch(refreshedSummary, /已跳过/, `移除联接刷新后页头不应再提示已跳过：${refreshedSummary}`);
+      assert.match(refreshedSummary, new RegExp(`^技能 ${expectedAll} 项`), `移除联接刷新后正常与共用技能数不变：${refreshedSummary}`);
+      assert.deepEqual(errors, []);
+      assert.deepEqual(external, []);
+    });
+  } finally {
+    removeTree(extLinkPath);
+    removeTree(sharedLinkPath);
+    removeTree(brokenLinkPath);
+    removeTree(normalDir);
+    removeTree(sharedTarget);
+    removeTree(temp);
+  }
+});

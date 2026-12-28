@@ -90,7 +90,7 @@ test('页头标题下一句现状摘要：读取中、没有数据、有数据�
   reply = input => ({ ...data(input), available: false, models: [], vendors: [], modelCount: 0, acceptedAt: null });
   const empty = harness(React => createModelWorldView(React, 'data:image/png;base64,fixture'), { api: { worldRequest: async input => reply(input) } });
   empty.render(); await tick();
-  assert.equal(summary(empty.render()), '还没有模型数据');
+  assert.equal(summary(empty.render()), '还没有评测和价格数据');
   empty.unmount();
 });
 

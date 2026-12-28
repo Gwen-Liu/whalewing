@@ -132,8 +132,8 @@ export function registerPluginPage(ctx, workbench, React) {
     useEffect(() => { updater.detectNative?.(); }, [updater]);
     const { t } = updater, result = state.result, busy = state.phase === 'checking' || state.phase === 'installing';
     const status = state.phase === 'checking' ? t('checking') : state.phase === 'installing' ? t('installing') : state.updated ? t('updated', { version: state.updated }) : !result ? null
-      : result.status === 'latest' ? t('latest', { current: result.current }) : result.status === 'available' ? t('available', { version: result.version })
-        : result.status === 'needs-dsh' ? t('needsDsh', { version: result.version, requires: result.requires, runtime: result.runtimeVersion }) : result.status === 'local' ? t('local') : t('failed', { reason: result.reason });
+      : result.status === 'latest' ? t('latest', { current: result.current, registry: result.registry, runtime: result.runtimeVersion }) : result.status === 'available' ? t('available', { version: result.version, registry: result.registry })
+        : result.status === 'needs-dsh' ? t('needsDsh', { version: result.version, requires: result.requires, runtime: result.runtimeVersion, registry: result.registry }) : result.status === 'local' ? t('local', { current: result.current }) : t('failed', { reason: result.reason });
     const dialog = state.dialog && state.owner === 'plugin-page';
     return h('section', { className: 'ww-plugin-section', 'data-whalewing-update': true, style: { padding: 16, border: '1px solid var(--dsw-alias-border-l1)', borderRadius: 12 } },
       h('style', null, CONTROL_STYLE),

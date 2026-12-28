@@ -54,6 +54,14 @@ export function sessionSchedule(native) {
       const rows = (await native.catalog()).filter(sessionOf).map(sessionEntry);
       return rows.sort((a, b) => a.scheduledAt.localeCompare(b.scheduledAt) || a.id.localeCompare(b.id));
     },
+    /** 供扩展任务状态机做冷启动核对：同 catalog()，额外附带原生 updatedAt（不改变公开 catalog 契约）。 */
+    async catalogWithMeta() {
+      const rows = (await native.catalog()).filter(sessionOf).map(entry => ({
+        ...sessionEntry(entry),
+        ...(entry.updatedAt !== undefined ? { updatedAt: String(entry.updatedAt) } : {}),
+      }));
+      return rows.sort((a, b) => a.scheduledAt.localeCompare(b.scheduledAt) || a.id.localeCompare(b.id));
+    },
     /** spec 是原来的写法：title、prompt 加一个时间选择器（如 daily），返回建好的记录。 */
     async create(sessionId, spec, signal) {
       const { title, prompt, ...selector } = spec;
@@ -67,9 +75,13 @@ export function sessionSchedule(native) {
       const result = await native.edit({ id, action: 'delete' }, sessionId, signal);
       return result?.deleted ? { id, deleted: true } : { id, deleted: false, code: result?.code ?? 'schedule_not_found' };
     },
-    /** change 是 { kind, 选择器 } 的写法，正好就是 DSH 0.2.2 的 timing。 */
-    update({ sessionId, id, expected, title, prompt, change }, signal) {
+    /** change 是 { kind, 选择器 } 的写法，正好就是 DSH 0.2.2 的 timing；传入 expectedStatus 时同步校验启停状态避免覆盖。 */
+    update({ sessionId, id, expected, expectedStatus, title, prompt, change }, signal) {
       return checked({ sessionId, id, expected }, current => {
+        const currentStatus = current.status === 'ended' ? 'inactive' : current.status;
+        if (expectedStatus !== undefined && currentStatus !== expectedStatus) {
+          return { id, updated: false, code: 'schedule_conflict' };
+        }
         const patch = { ...(title === undefined ? {} : { title }), ...(prompt === undefined ? {} : { prompt }), ...(change === undefined ? {} : { timing: change }) };
         if (!Object.keys(patch).length) return { id, updated: false, record: recordOf(current) };
         return edit(current, sessionId, patch, signal);

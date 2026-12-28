@@ -52,20 +52,71 @@ function skillName(value) {
   return value;
 }
 
+/** 非跟随检查目标文件或目录树内是否存在任意符号链接/目录联接，带取消与条目上限，绝不跟随链接。 */
+export async function containsSymlink(targetPath, signal, limit = 4096) {
+  const state = { count: 0 };
+  const visit = async currentPath => {
+    abort(signal);
+    const info = await stat(currentPath);
+    if (!info) return false;
+    if (info.isSymbolicLink()) return true;
+    if (!info.isDirectory()) return false;
+    let firstError;
+    for (const entry of await fs.readdir(currentPath, { withFileTypes: true })) {
+      abort(signal);
+      if (++state.count > limit) fail('SKILL_SIZE', '技能目录文件数量超出当前限制');
+      if (entry.isSymbolicLink()) return true;
+      if (entry.isDirectory()) {
+        try {
+          if (await visit(path.join(currentPath, entry.name))) return true;
+        } catch (error) {
+          if (error?.name === 'AbortError' || error?.code === 'SKILL_SIZE') throw error;
+          firstError ??= error;
+        }
+      }
+    }
+    if (firstError) throw firstError;
+    return false;
+  };
+  return visit(targetPath);
+}
+
 /** 员工技能文件的唯一管理入口；原件、用户编辑和演进来源分别守住自己的边界。 */
 export class SkillLibrary {
   constructor(vault, root, dependencies = {}) {
     this.vault = vault; this.files = new SkillFiles(root, vault.limits); this.root = this.files.root; this.dependencies = dependencies;
     this.builtinDir = path.join(this.root, skillArea, 'builtin'); this.activeDir = path.join(this.root, skillArea, 'active');
+    this.initSkipped = new Map();
     // 装好的插件包：技能目录交给鲸翼的技能来源发现，记录也在技能目录的鲸翼区。
     this.packs = new PluginPacks(this);
+  }
+
+  /** 清理已退役随包原件：不含链接时删除，含链接或无法访问时保留目录并登记诊断（ensureReady 与 remove 共用）。 */
+  async cleanupRetiredBuiltin(name, skippedStore = this.initSkipped) {
+    const rel = `${skillArea}/builtin/${name}`;
+    const entryPath = path.join(this.builtinDir, name);
+    try {
+      const info = await stat(entryPath);
+      if (!info) return;
+      if (info.isSymbolicLink()) { skippedStore.set(rel, await this.describeSkippedLink(rel, entryPath)); return; }
+      if (await containsSymlink(entryPath, undefined, this.vault.limits.maxFiles)) {
+        skippedStore.set(rel, { path: rel, kind: 'directory_link', reason: '已退役内置原件内含链接，已跳过自动清理并保留目录' });
+        return;
+      }
+      await fs.rm(await this.files.resolve(rel), { recursive: true, force: true });
+    } catch (error) {
+      if (error?.name === 'AbortError' || error?.code === 'SYMLINK') throw error;
+      skippedStore.set(rel, { path: rel, kind: 'directory_link', reason: '已退役内置原件清理未完成（目录无法访问），原件已保留' });
+    }
   }
 
   async ensureReady(signal) {
     abort(signal);
     if (this.initialized) return;
     this.initializing ??= this.files.locked(async () => {
-      await fs.mkdir(await this.files.resolve(`${skillArea}/builtin`), { recursive: true });
+      const initSkipped = new Map();
+      const builtinRoot = await this.files.resolve(`${skillArea}/builtin`);
+      await fs.mkdir(builtinRoot, { recursive: true });
       const source = new SkillFiles(this.dependencies.bundledRoot ?? bundledRoot, this.vault.limits), shipped = new Set();
       for (const name of (await fs.readdir(await source.resolve())).sort()) {
         const info = await stat(await source.resolve(name));
@@ -76,6 +127,22 @@ export class SkillLibrary {
         if (!instruction) continue;
         if (this.parseText(new TextDecoder('utf-8', { fatal: true }).decode(instruction.bytes)).data.name !== name) fail('SKILL_NAME', '系统技能名称须与分发 bundle 一致');
         const target = `${skillArea}/builtin/${name}`;
+        const targetPath = path.join(builtinRoot, name);
+        // 单个内置技能目录自身或内部含链接（或局部读取异常）时跳过同步，不覆盖、不删除链接，也不中断其它技能冷启动。
+        let builtinHasLink = false;
+        try { builtinHasLink = await containsSymlink(targetPath, signal, this.vault.limits.maxFiles); }
+        catch (error) {
+          if (error?.name === 'AbortError') throw error;
+          initSkipped.set(target, { path: target, kind: 'directory_link', reason: '内置技能目录无法访问，已跳过同步并保留原样' });
+          continue;
+        }
+        if (builtinHasLink) {
+          const targetInfo = await stat(targetPath);
+          initSkipped.set(target, targetInfo?.isSymbolicLink()
+            ? await this.describeSkippedLink(target, targetPath)
+            : { path: target, kind: 'directory_link', reason: '内置技能目录内含链接，已跳过同步并保留原样' });
+          continue;
+        }
         // 系统区只放随包原件，员工的修改另存为带原件指纹的覆盖版（运行时优先用覆盖版），所以原件内容变了就直接换成新版；
         // 换的中途失败时目录缺失，下次启动重装。
         const installed = await this.files.snapshot(target, signal);
@@ -84,13 +151,24 @@ export class SkillLibrary {
         await this.files.install(target, bundle, signal);
       }
       // 新版不再随包的系统技能（例如移到企业技能包的专业技能）从系统区撤下；员工改过的同名覆盖版还在时保留原件，免得覆盖失去基准。
-      for (const name of await fs.readdir(await this.files.resolve(`${skillArea}/builtin`))) {
-        if (shipped.has(name) || await stat(await this.files.resolve(name))) continue;
-        await fs.rm(await this.files.resolve(`${skillArea}/builtin/${name}`), { recursive: true, force: true });
+      for (const entry of await fs.readdir(builtinRoot, { withFileTypes: true })) {
+        const name = entry.name;
+        // 仅用 lstat 判断用户目录下是否已有同名项，不跟随联接、也不因顶层同名联接阻断启动。
+        if (!entry.isSymbolicLink() && (shipped.has(name) || await stat(path.join(this.root, name)))) continue;
+        await this.cleanupRetiredBuiltin(name, initSkipped);
       }
       this.shipped = shipped;
-      for (const folder of Object.values(folders)) await fs.mkdir(await this.files.resolve(`${skillArea}/${folder}`), { recursive: true });
+      for (const folder of Object.values(folders)) {
+        const folderRel = `${skillArea}/${folder}`;
+        const folderPath = path.join(this.root, skillArea, folder);
+        if ((await stat(folderPath))?.isSymbolicLink()) {
+          initSkipped.set(folderRel, await this.describeSkippedLink(folderRel, folderPath));
+          continue;
+        }
+        await fs.mkdir(await this.files.resolve(folderRel), { recursive: true });
+      }
       await this.migrate(signal);
+      this.initSkipped = initSkipped;
       this.initialized = true;
     }, signal).finally(() => { this.initializing = undefined; });
     await this.initializing;
@@ -202,41 +280,112 @@ export class SkillLibrary {
     abort(signal); return entry;
   }
 
+  /** 仅通过元数据判断被跳过链接的类型与原因；不读写目标正文，不删除联接，也不移动本体。 */
+  async describeSkippedLink(relativePath, fullPath) {
+    try {
+      const target = await fs.stat(fullPath);
+      if (target.isDirectory()) {
+        return { path: relativePath, kind: 'directory_link', reason: '目录联接或符号链接，为保护本机文件不跟随读写，已跳过' };
+      }
+      return { path: relativePath, kind: 'file_link', reason: '符号链接，为保护本机文件不跟随读写，已跳过' };
+    } catch (error) {
+      const detail = error?.code === 'ENOENT' || error?.code === 'ENOTDIR'
+        ? '指向的目标不存在'
+        : error?.code === 'ELOOP'
+          ? '存在循环指向'
+          : '目标位置无法访问';
+      return { path: relativePath, kind: 'broken_link', reason: `失效链接（${detail}），已跳过` };
+    }
+  }
+
   async catalog(offset = 0, signal) {
     await this.ensureReady(signal);
-    const ids = [];
+    const ids = [], skippedMap = new Map();
+    const recordSkipped = item => { if (item && !skippedMap.has(item.path)) skippedMap.set(item.path, item); };
     const scan = async (root, flat, filter) => {
-      for (const item of (await fs.readdir(await this.files.resolve(root), { withFileTypes: true })).sort((a, b) => a.name.localeCompare(b.name))) {
+      if (root) {
+        const rootPath = path.join(this.root, ...root.split('/'));
+        const rootInfo = await stat(rootPath);
+        if (!rootInfo) return;
+        if (rootInfo.isSymbolicLink()) {
+          recordSkipped(await this.describeSkippedLink(root, rootPath));
+          return;
+        }
+      }
+      const directory = await this.files.resolve(root);
+      for (const item of (await fs.readdir(directory, { withFileTypes: true })).sort((a, b) => a.name.localeCompare(b.name))) {
         abort(signal);
         if (!root && item.name === '.system') continue;
         if (filter && !filter(item)) continue;
         const id = root ? `${root}/${item.name}` : item.name;
-        if (item.isSymbolicLink()) fail('SYMLINK', '技能目录存在链接，请处理后重试');
-        if (item.isDirectory() && await stat(await this.files.resolve(`${id}/SKILL.md`))) ids.push(`${id}/SKILL.md`);
-        else if (flat && item.isFile() && item.name.endsWith('.md')) ids.push(id);
+        const full = path.join(directory, item.name);
+        if (item.isSymbolicLink()) {
+          recordSkipped(await this.describeSkippedLink(id, full));
+          continue;
+        }
+        if (item.isDirectory()) {
+          const skillFilePath = path.join(full, 'SKILL.md');
+          const skillFile = await stat(skillFilePath);
+          if (skillFile?.isSymbolicLink()) {
+            recordSkipped(await this.describeSkippedLink(`${id}/SKILL.md`, skillFilePath));
+            continue;
+          }
+          if (skillFile) ids.push(`${id}/SKILL.md`);
+        } else if (flat && item.isFile() && item.name.endsWith('.md')) {
+          ids.push(id);
+        }
         if (ids.length > this.vault.limits.maxFiles) fail('SKILL_SIZE', '技能文件数量超出当前限制');
       }
     };
     // 系统区只列出当前随包的内置技能；已下线留存的原件材料不进入列表也不允许再从界面编辑。
     await scan('', true); await scan(`${skillArea}/builtin`, false, item => this.shipped?.has(item.name));
     for (const folder of Object.values(folders)) await scan(`${skillArea}/${folder}`, false);
-    // 官方临时投影会扫描整个根；先检查每个受管本地文件，而不是只检查当前可见的一页。
-    const eligible = new Set(); let projectionIssue, checkedBytes = 0;
+    // 合并冷启动或清理阶段保留的诊断；对应目录或链接消失后自动撤销。
+    for (const [relPath, notice] of [...this.initSkipped.entries()]) {
+      const fullPath = path.join(this.root, ...relPath.split('/'));
+      let keep = false;
+      try { keep = Boolean(await stat(fullPath)) && await containsSymlink(fullPath, signal, this.vault.limits.maxFiles); }
+      catch { keep = true; }
+      if (!keep) { this.initSkipped.delete(relPath); continue; }
+      if ([...skippedMap.keys()].some(key => key.startsWith(`${relPath}/`))) continue;
+      skippedMap.set(relPath, notice);
+    }
+    const skipped = [...skippedMap.values()].sort((a, b) => a.path.localeCompare(b.path));
+    // 官方临时投影会扫描整个根；先检查每个受管本地文件，将合格白名单与总量上限传给二次扫描，确保读正文前就受规模与链接约束。
+    const eligible = new Set(), allowedIds = new Set(); let projectionIssue, checkedBytes = 0;
     for (const id of ids.filter(id => !id.startsWith(`${skillArea}/`))) {
       abort(signal);
+      const bundle = this.identified(id).bundle;
+      if (bundle !== id) {
+        let skipBundle = false;
+        try { skipBundle = await containsSymlink(path.join(this.root, bundle), signal, this.vault.limits.maxFiles); }
+        catch (error) {
+          abort(signal);
+          // 单个技能附属目录局部权限异常仅排除该项（不进入投影白名单，单项渲染标 unavailable），不写入全局 projectionIssue 污染其他正常技能。
+          if (['EACCES', 'EPERM', 'SYMLINK'].includes(error?.code)) skipBundle = true;
+          else { projectionIssue ??= issueText(error); continue; }
+        }
+        if (skipBundle) continue;
+      }
       try {
         const entry = await this.entry(id, signal);
         checkedBytes += Buffer.byteLength(entry?.content ?? '');
         if (checkedBytes > this.vault.limits.maxIndexBytes) fail('SKILL_SIZE', '用户技能目录正文总量超出投影限制');
-        if (entry && !entry.issue) eligible.add(await fs.realpath(await this.files.resolve(id)));
-      } catch (error) { abort(signal); projectionIssue ??= issueText(error); }
+        if (entry && !entry.issue) {
+          eligible.add(await fs.realpath(await this.files.resolve(id)));
+          allowedIds.add(id);
+        }
+      } catch (error) {
+        abort(signal);
+        if (error?.code !== 'SYMLINK') projectionIssue ??= issueText(error);
+      }
       if (checkedBytes > this.vault.limits.maxIndexBytes) break;
     }
     let local;
     if (this.dependencies.projectSkills) {
       if (projectionIssue) local = { candidates: [], complete: false, issue: `用户技能候选读取暂停：${projectionIssue}` };
       else try {
-        const projected = await this.dependencies.projectSkills(signal);
+        const projected = await this.dependencies.projectSkills(signal, { allowed: allowedIds, maxReadBytes: this.vault.limits.maxIndexBytes });
         abort(signal);
         local = { ...projected, candidates: projected.candidates.filter(skill => typeof skill.path === 'string' && eligible.has(path.resolve(skill.path))) };
       } catch (error) { abort(signal); local = { candidates: [], complete: false, issue: `用户技能候选读取失败：${issueText(error)}` }; }
@@ -253,7 +402,7 @@ export class SkillLibrary {
         entries.push({ id, name: path.posix.basename(path.posix.dirname(id)) || id, description: '需要修复的技能', origin: this.identified(id).origin, hash: '', actions: [], discovery: 'unavailable', issue: issueText(error) });
       }
     }
-    return { entries, offset, total: ids.length, truncated: offset + this.vault.limits.maxResults < ids.length };
+    return { entries, offset, total: ids.length, truncated: offset + this.vault.limits.maxResults < ids.length, ...(offset === 0 && skipped.length ? { skipped } : {}) };
   }
 
   async candidates(signal) {
@@ -366,8 +515,8 @@ export class SkillLibrary {
       if (input.action === 'remove' && previous.origin !== 'user' || input.action === 'reset' && previous.origin !== 'override') fail('SKILL_PROTECTED', '系统原件保留；覆盖请重置，普通用户技能才可删除');
       await this.files.retire(identity.bundle, previous.hash, `${skillArea}/recovery/removed-${digest(input.id)}`, signal);
       if (input.action === 'remove' && previous.retired && !this.shipped?.has(previous.name)) {
-        // 退役覆盖版已删除，同时清掉对应的旧系统原件残留，避免系统区留下无主目录。
-        await fs.rm(await this.files.resolve(`${skillArea}/builtin/${previous.name}`), { recursive: true, force: true }).catch(() => { /* 旧系统备份清理失败时下次启动仍会清理 */ });
+        // 个人覆盖版已确认移走；旧系统原件清理独立容错并即时登记诊断，避免原件读取异常把已完成的删除错报成失败。
+        await this.cleanupRetiredBuiltin(previous.name, this.initSkipped);
       }
       return input.action === 'reset' ? { id: input.id, reset: true, baseId: previous.baseId } : { id: input.id, removed: true };
     }, signal);
@@ -375,6 +524,30 @@ export class SkillLibrary {
 
   async migrate(signal) {
     const old = new SkillFiles(this.vault.root, this.vault.limits), plan = [], names = new Set();
+    // 仅当旧技能目录非空或 .whalewing/recovery 存在旧技能迁移/审核/回退条目时才执行迁移，普通知识笔记备份不触发技能迁移。
+    let hasLegacy = false;
+    for (const rel of ['.whalewing/skills', '.whalewing/candidates', '.whalewing/disabled']) {
+      const dir = path.join(this.vault.root, ...rel.split('/'));
+      const info = await stat(dir);
+      if (info && !info.isSymbolicLink() && info.isDirectory() && (await fs.readdir(dir)).length > 0) { hasLegacy = true; break; }
+    }
+    if (!hasLegacy) {
+      const recoveryDir = path.join(this.vault.root, '.whalewing', 'recovery');
+      const recoveryInfo = await stat(recoveryDir);
+      if (recoveryInfo && !recoveryInfo.isSymbolicLink() && recoveryInfo.isDirectory()) {
+        for (const entry of await fs.readdir(recoveryDir, { withFileTypes: true })) {
+          if (entry.name.startsWith('pending-migration-') || /^review-.+\.json$/.test(entry.name)) { hasLegacy = true; break; }
+          if (!entry.isFile() || !/^[a-f0-9]{64}\.json$/.test(entry.name)) continue;
+          const raw = await old.read(`.whalewing/recovery/${entry.name}`).catch(() => /* 忽略无法读取的非旧技能文件 */ null);
+          if (!raw) continue;
+          try {
+            const parsed = JSON.parse(raw.content);
+            if (typeof parsed?.path === 'string' && /^\.whalewing\/skills\/[^/]+\/SKILL\.md$/.test(parsed.path)) { hasLegacy = true; break; }
+          } catch { /* 普通笔记或非旧技能 JSON 损坏时不误判为旧技能迁移 */ }
+        }
+      }
+    }
+    if (!hasLegacy) return;
     const canonical = content => {
       const { data, body } = this.parseText(content), sources = data.metadata?.whalewingSources;
       if (!Array.isArray(sources) || !sources.length || sources.some(item => !item || typeof item.path !== 'string' || !/^[a-f0-9]{64}$/.test(item.hash))) fail('SKILL_SOURCE', '旧技能缺少可核对来源，保留原件');
@@ -525,15 +698,44 @@ export class SkillLibrary {
   }
 
   async list(signal) {
-    await this.ensureReady();
-    const skills = [];
+    await this.ensureReady(signal);
+    const skills = [], skipped = [];
     for (const [state, folder] of Object.entries(folders)) {
-      const root = await this.files.resolve(`${skillArea}/${folder}`, true);
-      for (const entry of await fs.readdir(root, { withFileTypes: true })) {
+      const folderRel = `${skillArea}/${folder}`;
+      const folderPath = path.join(this.root, skillArea, folder);
+      const folderInfo = await stat(folderPath);
+      if (!folderInfo) continue;
+      if (folderInfo.isSymbolicLink()) {
+        skipped.push(this.initSkipped.get(folderRel) ?? await this.describeSkippedLink(folderRel, folderPath));
+        continue;
+      }
+      const root = await this.files.resolve(folderRel);
+      for (const entry of (await fs.readdir(root, { withFileTypes: true })).sort((a, b) => a.name.localeCompare(b.name))) {
         abort(signal);
-        if (entry.isSymbolicLink()) fail('SYMLINK', '技能目录含链接');
+        if (entry.isSymbolicLink()) {
+          skipped.push(await this.describeSkippedLink(`${folderRel}/${entry.name}`, path.join(root, entry.name)));
+          continue;
+        }
         if (!entry.isDirectory()) continue;
-        if (skills.length >= this.vault.limits.maxResults) return { skills, truncated: true };
+        const entryDir = path.join(root, entry.name);
+        const skillFilePath = path.join(entryDir, 'SKILL.md');
+        const skillFile = await stat(skillFilePath);
+        if (skillFile?.isSymbolicLink()) {
+          skipped.push(await this.describeSkippedLink(`${folderRel}/${entry.name}/SKILL.md`, skillFilePath));
+          continue;
+        }
+        let dirHasLink = false;
+        try { dirHasLink = await containsSymlink(entryDir, signal, this.vault.limits.maxFiles); }
+        catch (error) {
+          if (error?.name === 'AbortError') throw error;
+          skipped.push({ path: `${folderRel}/${entry.name}`, kind: 'directory_link', reason: '演进技能目录无法访问，已跳过并保留原样' });
+          continue;
+        }
+        if (dirHasLink) {
+          skipped.push({ path: `${folderRel}/${entry.name}`, kind: 'directory_link', reason: '演进技能目录内含链接，为保护本机文件不跟随读写，已跳过' });
+          continue;
+        }
+        if (skills.length >= this.vault.limits.maxResults) return { skills, truncated: true, ...(skipped.length ? { skipped } : {}) };
         try {
           const record = await this.read(entry.name, state);
           const review = await this.sourceReview(record);
@@ -544,7 +746,7 @@ export class SkillLibrary {
         }
       }
     }
-    return { skills, truncated: false };
+    return { skills, truncated: false, ...(skipped.length ? { skipped } : {}) };
   }
 
   async stage({ name, content, sourcePaths, sourceHashes, expectedHash }, signal) {

@@ -498,7 +498,7 @@ export async function apply(ctx, config) {
         if (agent.status !== 'idle') throw new Error('会话正在运行，请等待空闲后切换专家');
         // 知识整理、每日思考、新闻这几种内置定时任务按自己的说明跑，换成专家会把那份说明顶掉（2026-11-08 真模型验证时见到）。
         const purpose = ctx.sessionProjections.stateOf(agent.session, 'whalewingAutomation')?.purpose;
-        if (input.expertId !== null && purpose && purpose !== 'custom') throw new Error('这是鲸翼内置的定时任务，按它自己的做法跑，不能交给专家；想让专家定时做一件事，在定时任务里新建一个自定义任务，选上这位专家');
+        if (input.expertId !== null && purpose && purpose !== 'custom') throw new Error('这是鲸翼内置的定时任务，按它自己的做法跑，不能交给专家；想让专家定时做一件事，在专家详情的「定时任务」里加定时任务');
         if (input.expertId !== null) registry.get(input.expertId);
         return { kind: 'success', text: JSON.stringify(selection(input.expertId)) };
       } catch (error) {

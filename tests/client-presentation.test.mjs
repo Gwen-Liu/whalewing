@@ -69,9 +69,11 @@ test('全栏改版后的双语词条与样式快照', () => {
   // 2026-11-18 下一版走查的 8 处：定时任务“＋ 添加”和“现在跑一次”及发出后的提示 3 个；每日阅读当天那期没生成出来、跑完没交出日报、
   // 正在整理、现在生成一期、打开原会话、发出后的提示、没有资讯任务、看看好了没有共 9 个，加 12 个。“个人知识”旧名改字，条数不变。
   // 2026-12-24 全面审查修复：每日阅读帮助文案每期上限由“十条”改回与实现一致的“八条”，模型世界拉取失败提示数据源由 OpenRouter 改为实际的 models.dev。
-  assert.equal(Object.keys(zh).length, 1132); assert.equal(Object.keys(en).length, 1132);
-  assert.equal(hash(sorted(zh)), 'd2b883d12d3a5938d616d6efbb297affa00ec9cc0cb05e23931c81acc6fc0c27');
-  assert.equal(hash(sorted(en)), 'e45784fd6d064e645c1fe03c614710314f490ba6e6dd0fa5f5f1b9955612ab11');
+  // 同名书另存、旧批注已同步、旧笔记待核对和未找到来源笔记，各加一个中英文词条。
+  // 撤独立「定时任务」页签改用 DSH 官方「自动化任务」：移除独立页签导航与旧列表/编辑词条，补充知识自动整理抽屉、每日阅读首页与设置真实计划状态及 08:00 分期区分、DSH 跳转与孤立草稿恢复词条；保留下沉共用样式，移除旧独立列表死样式。
+  assert.equal(Object.keys(zh).length, 1177); assert.equal(Object.keys(en).length, 1177);
+  assert.equal(hash(sorted(zh)), 'ba9a7ab78d8840062accb96458915f3e88f940b6ccc5d37797a222458fd6fc60');
+  assert.equal(hash(sorted(en)), '2a1f94716e14faf68d0aef5ec7cdb9b758ad09c4f9eba0bbe651b0dc30ad1430');
   // 没有扩展改名时，界面上的名字和原来逐字相同。
   const fill = text => text.replaceAll('{assistant}', '小鲸助手').replaceAll('{assistantShort}', '小鲸');
   assert.deepEqual([zh.question, zh.assistantOpen, zh.assistantStart, zh.skillEdit].map(fill), ['小鲸助手', '打开小鲸助手', '开始与小鲸协作', '与小鲸编辑技能']);
@@ -115,7 +117,8 @@ test('全栏改版后的双语词条与样式快照', () => {
   // 2026-11-18 小鲸悬浮球默认离右下角 12px（原来 28px，在专家对话里压住“发送”按钮），--ww-fab-safe 跟着改；每日阅读当天没出的说明块（ww-read-today）；
   // 模型世界综合条上标榜首分数的竖线（ww-mw-dim i u）和生图模型卡片的底色。
   // 2026-12-24 全面审查修复：AI 使用技巧做法块 --ww-tips-guide 改为半透明跟随皮肤，详情主按钮 .ww-tips-open a 改用 --ww-fill/--ww-on-fill。
-  assert.equal(hash(css), '6c5c4e310ebdb8accc1ae4a8ce7f2b5da8d2bc817024babcac4b4dedd08f55ab');
+  // 2026-12-27 撤独立定时任务页签：清理 .ww-schedules/.ww-task-split/.ww-task-list/.ww-task-row/.ww-task-editor/.ww-task-fact-err 等死样式，保留共用样式与下沉卡片表单样式（automation.styles[5]）。
+  assert.equal(hash(css), 'dc71ab741f44928cc2dfb35fdd4cb810a1f080ce53f6644f3b993049abb95f0a');
   assert.ok(css.includes('.ww-book-scroll{--dsh-scrollbar-width:14px;--dsh-scrollbar-thumb-border:4px;'), '正文滚动条够宽好拖');
   assert.equal(zh.newsHeadline, '来源标题'); assert.equal(en.newsHeadline, 'Source headline'); assert.equal(zh.newsViewSource, '查看来源');
   assert.equal(zh.library, '书架'); assert.equal(zh.learningTip, 'AI 使用技巧'); assert.equal(zh.libraryAll, '全部'); assert.equal(zh.libraryDailyBadge, '常看');

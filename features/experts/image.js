@@ -161,7 +161,8 @@ const enums = { quality: ['auto', 'low', 'medium', 'high'], background: ['auto',
 const mediaTypes = { '.png': 'image/png', '.jpg': 'image/jpeg', '.jpeg': 'image/jpeg', '.webp': 'image/webp' };
 const extensionOf = format => (format === 'jpeg' ? '.jpg' : `.${format}`);
 /** 看文件头认格式：PNG、JPEG、WebP；认不出返回 null。 */
-const sniff = bytes => bytes[0] === 0x89 && bytes[1] === 0x50 ? 'png' : bytes[0] === 0xff && bytes[1] === 0xd8 ? 'jpeg' : bytes.subarray(0, 4).toString('latin1') === 'RIFF' && bytes.subarray(8, 12).toString('latin1') === 'WEBP' ? 'webp' : null;
+const sniff = bytes => bytes.subarray(0, 8).equals(Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a])) ? 'png' : bytes[0] === 0xff && bytes[1] === 0xd8 && bytes[2] === 0xff ? 'jpeg' : bytes.subarray(0, 4).toString('latin1') === 'RIFF' && bytes.subarray(8, 12).toString('latin1') === 'WEBP' ? 'webp' : null;
+const imageNext = (requested, actual) => `${requested && requested !== actual ? `要求的格式是 ${requested}，渠道返回的实际格式是 ${actual}，没有转换，请告知员工。` : ''}图已经存好。用 present 把这个文件交给员工；能看图的话先打开看一眼，文字错了、糊了就重新生成，不在原图上涂改。`;
 
 /** 调用参数先全部校验，不合规的直接告诉模型怎么改，不花钱发请求。 */
 export function imageRequest(args) {
@@ -184,7 +185,7 @@ export function imageRequest(args) {
   const output = typeof args.path === 'string' && args.path.trim() ? args.path.trim() : undefined;
   const named = output && path.extname(output) ? path.extname(output).toLowerCase() : null;
   if (named && !mediaTypes[named]) fail('IMAGE_INPUT', 'path 的扩展名只能是 .png、.jpg 或 .webp');
-  // 文件名写了扩展名就按它存，免得 PNG 的内容起个 .jpg 的名字。
+  // 文件名写了扩展名就请求相应格式；实际保存格式由返回内容决定。
   const implied = named ? mediaTypes[named].slice('image/'.length) : undefined;
   const format = pick('format', enums.format) ?? implied;
   if (implied && format !== implied) fail('IMAGE_INPUT', `path 是 ${named} 文件，format 要写 ${implied}，或者不写`);
@@ -217,7 +218,7 @@ const inside = (root, target) => { const relative = path.relative(root, target);
 
 /**
  * 定好存到哪：没写 path 就放“图片”文件夹，按北京时间起名。发请求之前就查好，路径不对不白花钱。
- * 返回真实的文件夹和不带扩展名的文件名；扩展名等拿到图再定（员工没指定格式时按接口给的格式）。
+ * 返回真实的文件夹和不带扩展名的文件名；扩展名按接口实际返回的格式决定。
  */
 async function destination(cwd, wanted, now) {
   const root = path.resolve(cwd), name = stamp(now, 'Asia/Shanghai');
@@ -361,12 +362,13 @@ export async function generateImage(services, request, exec, options = {}) {
   if (method === 'dashscope') {
     const item = await dashscopeImage(channel, key, chosen, request, fetcher, exec.signal, options.sleep);
     const bytes = await bytesOf(item, fetcher, exec.signal, download);
-    const saved = await save(place, extensionOf(sniff(bytes) ?? 'png'), bytes);
+    const format = sniff(bytes);
+    const saved = await save(place, extensionOf(format), bytes);
     return {
       path: saved, relative: path.relative(place.root, saved).split(path.sep).join('/'), model: `${chosen.provider}/${chosen.model}`,
       ...(request.size ? { size: request.size } : {}), seconds: Math.round((Date.now() - started) / 1000), bytes: bytes.byteLength,
       ...(item.revisedPrompt ? { revisedPrompt: item.revisedPrompt.slice(0, 2000) } : {}),
-      next: '图已经存好。用 present 把这个文件交给员工；能看图的话先打开看一眼，文字错了、糊了就重新生成，不在原图上涂改。',
+      next: imageNext(request.format, format),
     };
   }
   const images = [];
@@ -394,14 +396,14 @@ export async function generateImage(services, request, exec, options = {}) {
   const item = method === 'chat' ? chatImage(value) : value?.data?.[0] ?? value?.images?.[0];
   const bytes = await bytesOf(item, fetcher, exec.signal, download);
   // 扩展名跟着图片的真实格式走：对话接口和不少中转站不管 output_format，PNG 的内容不起 .jpg 的名字。
-  const format = (method === 'chat' || !request.format ? sniff(bytes) : null) ?? request.format ??(typeof value?.output_format === 'string' && enums.format.includes(value.output_format) ? value.output_format : 'png');
+  const format = sniff(bytes);
   const saved = await save(place, extensionOf(format), bytes);
   return {
     path: saved, relative: path.relative(place.root, saved).split(path.sep).join('/'), model: `${chosen.provider}/${chosen.model}`,
     ...(value?.size ? { size: value.size } : request.size ? { size: request.size } : {}), ...(value?.quality ? { quality: value.quality } : {}),
     seconds: Math.round((Date.now() - started) / 1000), bytes: bytes.byteLength,
     ...(typeof item?.revised_prompt === 'string' && item.revised_prompt ? { revisedPrompt: item.revised_prompt.slice(0, 2000) } : {}),
-    next: '图已经存好。用 present 把这个文件交给员工；能看图的话先打开看一眼，文字错了、糊了就重新生成，不在原图上涂改。',
+    next: imageNext(request.format, format),
   };
 }
 
@@ -424,7 +426,7 @@ export function imageDefinition(services, options = {}) {
       size: { type: 'string', description: '可选：宽x高，常用 1024x1024（方图）、1536x1024（横图）、1024x1536（竖图），或 auto。' },
       quality: { type: 'string', enum: enums.quality, description: '可选：low 快且便宜，适合先出草图；high 慢且贵。' },
       background: { type: 'string', enum: enums.background, description: '可选：要透明底时写 transparent（配 png 或 webp）。' },
-      format: { type: 'string', enum: enums.format, description: '可选：存成什么格式，默认 png。' },
+      format: { type: 'string', enum: enums.format, description: '可选：向渠道请求的格式；按实际返回格式保存。' },
       images: { type: 'array', items: { type: 'string' }, description: '可选：参考图路径（相对工作目录或绝对路径），最多 4 张，PNG、JPG 或 WebP。' },
       path: { type: 'string', description: '可选：存到工作目录里的哪个文件或文件夹；不写就存进“图片”文件夹，按时间起名。' },
     },

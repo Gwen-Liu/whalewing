@@ -58,18 +58,27 @@ export default class AutomationHost extends Service {
       extensionToggled: (owner, state, signal) => this.extensionTasks.toggled(owner, state, signal),
     });
     this.extensionTasks = new ExtensionTaskOwner(this);
-    // 扩展登记、改内容或撤销时对一遍 DSH 里的任务；扩展 remove() 由这里删。
+    // 扩展登记、改内容或撤销时只对发生变化的那个任务；扩展 remove() 由这里删。
     if (this.host.tasks) {
       this.host.tasks.remover = (owner, signal) => this.extensionTasks.remove(owner, signal);
-      const off = this.host.tasks.subscribe(() => { this.extensionTasks.sync(this.closing.signal).catch(() => {}); });
+      const off = this.host.tasks.subscribe(owner => { this.extensionTasks.sync(this.closing.signal, owner ? [owner] : undefined).catch(() => {}); });
       ctx.effect(() => () => { off(); if (this.host.tasks.remover) this.host.tasks.remover = undefined; });
       if (this.host.tasks.list().length) this.extensionTasks.sync(this.closing.signal).catch(() => {});
     }
-    // 扩展任务的一轮跑完（任务会话空闲下来）就把结果告诉扩展。
+    // 监听 DSH 原生定时变更：同步扩展任务的暂停区间和状态回调，绝不借此触发 syncAll 重建或覆盖任务。
+    const offSchedule = ctx.on('schedule/changed', () => {
+      this.extensionTasks.observeNative(this.closing.signal).catch(() => {});
+    });
+    ctx.effect(() => offSchedule);
+    // 扩展任务的一轮跑完（任务会话空闲下来）就把结果告诉扩展；仅重试确实处于等待中的任务，绝不波及别的扩展。
     ctx.on('agent/status', ({ status, agent }) => {
       if (status !== 'idle' || !agent?.session) return;
       const owner = ctx.get('sessionProjections')?.stateOf(agent.session, 'whalewingTaskOwner')?.owner;
       if (owner) this.extensionTasks.reportRuns(owner).catch(() => {});
+      if (this.modelReady()) {
+        if (this.builtInsRetry) this.openBuiltIns(this.closing.signal).catch(() => {});
+        if (this.extensionTasks.retry) this.extensionTasks.syncRetry(this.closing.signal).catch(() => {});
+      }
     });
     this.defaults = new LockedDomain({
       directory: signal => this.host.profileDirectory(signal),
@@ -84,11 +93,17 @@ export default class AutomationHost extends Service {
     ctx.inject(['workspaceRegistry'], async () => { try { await this.taskWorkspace(this.closing.signal); } catch { /* 创建任务时保留原入口重试。 */ } });
     // 运行结果随会话日志折叠；注册随本功能卸载，旧版插件读到缓存里的这一项会直接忽略。
     ctx.inject(['sessionProjections'], scope => { scope.sessionProjections.register(runsProjection); });
-    // 每日记忆和每周思考默认打开：完整的 DSH 启动后自动建一次；没配模型或没建成的，打开定时任务页时再试。
+    // 只要定时服务与本地存储就绪，启动后先对账一次已有扩展任务记录（含暂时关闭的扩展），防止重启前后状态漂移。
+    ctx.inject(['schedule', 'storageDomain', 'profileContext'], async scope => {
+      const lifecycle = new AbortController();
+      scope.effect(() => () => lifecycle.abort(new Error('扩展任务对账依赖已卸载')));
+      try { await this.extensionTasks.observeNative(lifecycle.signal); } catch { /* 读不到状态时保持原记录不放宽。 */ }
+    });
+    // 每日记忆和每周思考默认打开：完整的 DSH 启动后自动建一次；没配模型或没建成的，打开鲸翼相关入口或发消息时再试。
     ctx.inject(['schedule', 'sessionController', 'storageDomain', 'profileContext', 'agents', 'commands', 'whalewingExperts', 'agentDefaultModel'], async scope => {
       const lifecycle = new AbortController();
       scope.effect(() => () => lifecycle.abort(new Error('每日记忆和每周思考的默认任务依赖已卸载')));
-      try { await this.openBuiltIns(lifecycle.signal); } catch { /* 原因记在 builtInsError，打开定时任务页时再试。 */ }
+      try { await this.openBuiltIns(lifecycle.signal); } catch { /* 原因记在 builtInsError，打开相关入口时再试。 */ }
       // 扩展登记的任务在依赖齐了以后再对一遍（扩展可能比定时服务先登记）。
       try { await this.extensionTasks.sync(lifecycle.signal); } catch { /* 每个任务的原因已经告诉扩展。 */ }
     });
@@ -105,9 +120,9 @@ export default class AutomationHost extends Service {
       const input = contract.input.parse(raw);
       if (Buffer.byteLength(JSON.stringify(input)) > 131072) fail('SIZE', '计划请求超过 128 KiB');
       signal = AbortSignal.any([this.closing.signal, AbortSignal.timeout(this.host.vault.limits.operationMs), ...(signal ? [signal] : [])]);
-      // 启动时没配模型或没建成的，员工打开定时任务页时再试一次；没建成不影响列出任务。
+      // 启动时没配模型或没建成的，员工打开鲸翼相关任务入口拉目录时仅重试等待中的任务，不覆盖其它扩展。
       if (input.action === 'catalog' && this.builtInsRetry && this.modelReady()) await this.openBuiltIns(signal).catch(() => {});
-      if (input.action === 'catalog' && this.extensionTasks.retry) await this.extensionTasks.sync(signal).catch(() => {});
+      if (input.action === 'catalog' && this.extensionTasks.retry && this.modelReady()) await this.extensionTasks.syncRetry(signal).catch(() => {});
       const operation = this.automation.manage(input, signal);
       this.pending.add(operation);
       try { return contract.result.parse(await operation); }
@@ -158,7 +173,7 @@ export default class AutomationHost extends Service {
    * fresh 为假时只恢复同一个会话，不另建。每日资讯、默认打开的每日记忆和每周思考、扩展登记的任务共用；
    * 扩展任务另带归属 owner（`功能id/任务id`），认领时一起记进会话。
    */
-  async claimTaskSession(sessionId, purpose, signal, fresh = false, owner) {
+  async claimTaskSession(sessionId, purpose, signal, fresh = false, owner, beforeClaim) {
     const label = purposeLabel[purpose];
     const controller = this.ctx.get('sessionController');
     const workspace = await this.taskWorkspace(signal);
@@ -190,6 +205,7 @@ export default class AutomationHost extends Service {
       }
     }
     abort(signal);
+    if (beforeClaim && (await beforeClaim(signal)) === false) return;
     const claimed = async () => {
       const current = await this.host.automationClaim(sessionId, signal);
       return current.purpose === purpose && (purpose !== 'extension' || current.owner === owner);
@@ -220,10 +236,18 @@ export default class AutomationHost extends Service {
     }
     if (!agent) fail('AUTOMATION_UNAVAILABLE', '任务会话尚未就绪，请按原身份重试');
     abort(signal);
-    const done = await commands.execute(agent, `/whalewing-expert ${JSON.stringify({ expertId: expert.id })}`, [], signal ?? new AbortController().signal);
-    if (done?.result?.kind !== 'success') fail('AUTOMATION_EXPERT', `没能挂到「${expert.name}」名下：${done?.result?.text || '专家选择没有完成'}`);
-    if (!(await this.ctx.sessions.flush(agent.session))) fail('PERSISTENCE', '专家选择尚未确认保存，请保留原会话并回读');
-    if (projections.stateOf(agent.session, 'whalewingExpert')?.view.expertId !== expert.id) fail('AUTOMATION_EXPERT', '专家选择读回不一致，请保留原会话核对');
+    const currentExpert = projections.stateOf(agent.session, 'whalewingExpert')?.view?.expertId ?? null;
+    if (currentExpert && currentExpert !== expert.id) {
+      let currentName = currentExpert;
+      try { currentName = experts.get(currentExpert).name; } catch { /* 已删除或不可见专家回退显示其标识 */ }
+      fail('AUTOMATION_EXPERT', `这个任务会话已归属「${currentName}」，请回到「${currentName}」的详情继续，不能改挂给「${expert.name}」`);
+    }
+    if (currentExpert !== expert.id) {
+      const done = await commands.execute(agent, `/whalewing-expert ${JSON.stringify({ expertId: expert.id })}`, [], signal ?? new AbortController().signal);
+      if (done?.result?.kind !== 'success') fail('AUTOMATION_EXPERT', `没能挂到「${expert.name}」名下：${done?.result?.text || '专家选择没有完成'}`);
+      if (!(await this.ctx.sessions.flush(agent.session))) fail('PERSISTENCE', '专家选择尚未确认保存，请保留原会话并回读');
+      if (projections.stateOf(agent.session, 'whalewingExpert')?.view.expertId !== expert.id) fail('AUTOMATION_EXPERT', '专家选择读回不一致，请保留原会话核对');
+    }
     if (typeof controller?.rename === 'function') {
       try { await controller.rename({ sessionId, title: `${expert.name} · ${title}` }); }
       catch { /* 标题只方便查找，设不上不影响任务。 */ }

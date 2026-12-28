@@ -45,6 +45,8 @@ export function createShell(require, validator, avatars) {
       let toastLeft = 0, toastSince = 0;
       const countdown = ms => { if (disposed) return; toastLeft = ms; toastSince = Date.now(); toastTimer = setTimeout(() => publish(null), ms); };
       const publish = (message, options = {}) => {
+        // 新的全局提示顶掉旧提示时，解除上一个功能作用域的所有权，防止离开鲸翼卸载工作台时误杀本条全局提示。
+        workbench?.internal.clearNoticeOwner?.();
         clearTimeout(toastTimer); toastTimer = undefined; toastLeft = 0;
         if (disposed) return;
         toast = message ? { id: ++toastSeq, text: String(message), kind: options.kind || 'success', action: options.action || null } : null;
@@ -62,35 +64,39 @@ export function createShell(require, validator, avatars) {
        * 所以提示显示期间留意最上面那个还开着的模态弹层，提示放进它里面；弹层关了再回到原处。叠着几层时取文档里最后一个。
        */
       const topModal = () => [...document.querySelectorAll('dialog[open]')].filter(dialog => dialog.matches(':modal')).at(-1) || null;
-      function useTopModal(active) {
+      const hasPageCss = () => typeof document !== 'undefined' && Boolean(document.querySelector?.('style[data-ww-page-css]'));
+      function useOverlayHost(active) {
         const [, redraw] = useState(0);
-        // 渲染时直接定位置：提示一出现就在对的地方，不先在原处出现再挪进弹层（那样会闪一下、进场动画播两遍）。
+        // 渲染时直接定位置：提示一出现就在对的地方；离开鲸翼卸载弹窗和页面样式时同步迁回外层并补带样式。
         const host = active && createPortal ? topModal() : null;
-        const shown = useRef(host);
-        shown.current = host;
+        const pageCss = active ? hasPageCss() : true;
+        const shown = useRef({ host, pageCss });
+        shown.current = { host, pageCss };
         useEffect(() => {
-          if (!active || !createPortal) return;
-          const check = () => { if (topModal() !== shown.current) redraw(value => value + 1); };
+          if (!active || typeof MutationObserver !== 'function') return;
+          const check = () => {
+            const nextHost = createPortal ? topModal() : null, nextCss = hasPageCss();
+            if (nextHost !== shown.current.host || nextCss !== shown.current.pageCss) redraw(value => value + 1);
+          };
           check();
           const observer = new MutationObserver(check);
           observer.observe(document.documentElement, { subtree: true, childList: true, attributes: true, attributeFilter: ['open'] });
           return () => observer.disconnect();
         }, [active]);
-        return host;
+        return { host, pageCss };
       }
       function Toast() {
         const value = useSyncExternalStore(subscribe, snapshot, snapshot);
         const element = useRef(null);
-        const host = useTopModal(Boolean(value));
+        const { host, pageCss } = useOverlayHost(Boolean(value));
         useEffect(() => {
           const node = element.current;
           // 放进浏览器顶层：盖在编辑弹窗之上，也不受页面布局影响；每条新提示、每次换到别的弹层里都排到最上面。
           try { if (node?.matches(':popover-open')) node.hidePopover(); node?.showPopover?.(); } catch { /* 不支持顶层时按普通浮层显示。 */ }
-        }, [value?.id, host]);
+        }, [value?.id, host, pageCss]);
         if (!value) return null;
         // 鲸翼页面开着时这份样式已经在页面里了。再带一份会排到按需加载的办公工坊、模型世界样式后面，把它们同样分量的规则盖掉
         // （2026-11-14 实测：办公工坊开始页弹提示后标题变小、输入框变成等宽字），所以只在页面没开着时带上。
-        const pageCss = typeof document !== 'undefined' && document.querySelector?.('style[data-ww-page-css]');
         const notice = h(React.Fragment, null, !pageCss && h('style', null, css), h('div', { ref: element, key: value.id, popover: 'manual', className: `ww-toast ww-toast-${value.kind}`, onMouseEnter: holdToast, onMouseLeave: releaseToast, onFocus: holdToast, onBlur: releaseToast },
           h('span', { className: 'ww-toast-mark', 'aria-hidden': true }, toastMarks[value.kind] || toastMarks.info),
           h('span', { className: 'ww-toast-text', role: value.kind === 'error' ? 'alert' : 'status' }, value.text),

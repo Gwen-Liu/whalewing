@@ -204,8 +204,9 @@ export function createAiWebClient(bridge, t, z, workbenchSession, knowledge) {
       let note;
       try { note = await needKnowledge()({ action: 'read', path: aboutMePath }, signal); }
       catch (error) { if (error?.code === 'knowledge_missing') throw error; throw failure(`知识积累里没读到《关于我》（${aboutMePath}）。先去知识积累把它写上，再回来勾“我的背景”`, 'background_missing'); }
-      const body = noteBody(note.content).slice(0, askLimits.background);
+      const body = noteBody(note.content);
       if (!body) throw failure('《关于我》还是空的。先去知识积累写几句，再回来勾“我的背景”', 'background_empty');
+      if (body.length > askLimits.background) throw failure(`《关于我》正文超过 ${askLimits.background} 个字符，请缩短后再带上；部分符号按两个字符计算`, 'background_too_long');
       return body;
     }
     /** 挑笔记用的清单：有关键词时搜，没有时列最近建的。 */
@@ -217,9 +218,12 @@ export function createAiWebClient(bridge, t, z, workbenchSession, knowledge) {
     }
     async function loadNotes(paths, signal) {
       const notes = [];
-      for (const path of paths.slice(0, askLimits.notes)) {
+      if (paths.length > askLimits.notes) throw failure(`一次最多带 ${askLimits.notes} 篇笔记，请减少选择`, 'notes_too_many');
+      for (const path of paths) {
         const note = await needKnowledge()({ action: 'read', path }, signal);
-        notes.push({ path, title: path.split('/').pop().replace(/\.md$/i, ''), content: noteBody(note.content).slice(0, askLimits.note) });
+        const title = path.split('/').pop().replace(/\.md$/i, ''), content = noteBody(note.content);
+        if (content.length > askLimits.note) throw failure(`笔记《${title}》正文超过 ${askLimits.note} 个字符，请缩短后再带上；部分符号按两个字符计算`, 'note_too_long');
+        notes.push({ path, title, content });
       }
       return notes;
     }
@@ -260,9 +264,28 @@ export function createAiWebClient(bridge, t, z, workbenchSession, knowledge) {
       writeJson(askKey, { question, textDigest: digest, entries: entryIds, background, notes: safeNotes, at, notePath: '' });
       await openMany(entries, signal);
     }
-    /** 常用问法只是本机偏好：存不下时照常用，只是下次没有。 */
-    const savedAsks = () => { const list = readJson(asksKey, []); return Array.isArray(list) ? list.filter(item => item && typeof item.name === 'string') : []; };
-    const saveAsks = list => writeJson(asksKey, list.slice(0, 30));
+    /** 存储读不出或损坏时不能当作空列表覆盖；多窗口修改前比较原列表。 */
+    const savedAsks = () => {
+      let raw;
+      try { raw = window.localStorage.getItem(asksKey); }
+      catch { throw failure('常用问法的本机存储读不出来，请检查浏览器存储后重试', 'asks_storage'); }
+      if (raw == null) return [];
+      let list;
+      try { list = JSON.parse(raw); }
+      catch { throw failure('常用问法数据已损坏，原数据未改，请先检查本机存储', 'asks_invalid'); }
+      if (!Array.isArray(list) || list.some(item => !item || typeof item.name !== 'string' || (item.question != null && typeof item.question !== 'string') || (item.entries != null && (!Array.isArray(item.entries) || item.entries.some(id => typeof id !== 'string'))) || (item.notes != null && (!Array.isArray(item.notes) || item.notes.some(note => !note || typeof note.path !== 'string' || (note.title != null && typeof note.title !== 'string'))))) || new Set(list.map(item => item.name)).size !== list.length) throw failure('常用问法数据格式不对，原数据未改，请先检查本机存储', 'asks_invalid');
+      return list;
+    };
+    const saveAsks = async (list, expected) => {
+      if (list.length > askLimits.saved) throw failure(`常用问法最多保存 ${askLimits.saved} 条，请先删除不需要的`, 'asks_full');
+      const write = () => {
+        if (JSON.stringify(savedAsks()) !== JSON.stringify(expected)) throw failure('常用问法已在其他窗口改变，列表已更新，请重新操作', 'asks_changed');
+        return writeJson(asksKey, list);
+      };
+      // 同源窗口共享原生锁，比较和写入都必须在锁内；没有原生锁时仍检查陈旧快照。
+      const locks = globalThis.navigator?.locks;
+      return locks && typeof locks.request === 'function' ? locks.request(asksKey, async () => write()) : write();
+    };
     /**
      * 把员工自己复制的一段回答存进知识积累的收件箱。同一问的回答接着存进同一篇；那篇被删或挪走了就另建。
      * 只写员工贴进来的文字，不读网页、不存对话。
@@ -325,7 +348,7 @@ export async function openAiWebsite(id, openBrowser, signal, entries = aiWebEntr
 }
 
 /** 提问台带出去的东西有上限：网页输入框放不下太长的内容。 */
-export const askLimits = Object.freeze({ background: 6000, note: 8000, notes: 5, entries: 4 });
+export const askLimits = Object.freeze({ background: 6000, note: 8000, notes: 5, entries: 4, saved: 30 });
 export const aboutMePath = '30-领域/个人管理/关于我.md';
 
 /** 笔记带出去之前去掉最前面的属性块，只留正文。 */

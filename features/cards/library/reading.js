@@ -1,9 +1,11 @@
 import path from 'node:path';
 import fs from 'node:fs/promises';
-import { randomUUID } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import { withFileLock, writeFileAtomic } from '@deepseek-ai/dsh-atomic-write';
-import { appendEntry, touch } from '../../experts/memory.js';
+import { fromMarkdown } from 'mdast-util-from-markdown';
+import { appendEntry, sectionLines, touch } from '../../experts/memory.js';
 import { beijingDate } from '../../../src/beijing-date.js';
+import { frontmatter } from '../../../src/vault.js';
 import { newsMeLimit, readingLimits } from '../contract.js';
 
 /**
@@ -77,12 +79,89 @@ export function captureNote({ name, url, why, brief, captured, date }) {
   ].join('\n');
 }
 
-export const bookNotePath = title => `50-来源/书籍/书籍 - ${cleanName(title, 60) || '没有书名'}.md`;
+export const bookNotePath = (title, book) => {
+  const name = cleanName(title, 60).replace(/[\uD800-\uDBFF]$/, '') || '没有书名';
+  return `50-来源/书籍/书籍 - ${name}${book ? `（${book}）` : ''}.md`;
+};
+
+function bookOwner(note) {
+  const { data } = frontmatter(note.content);
+  return data.type === 'source' && data.source_type === 'book' ? data.whalewing_book_id : null;
+}
+
+async function bookTarget(title, book, read, signal) {
+  const plain = bookNotePath(title), separate = bookNotePath(title, book);
+  const own = await read(separate, signal);
+  if (own && bookOwner(own) !== book) throw readingError('READING_NOTE_UNKNOWN', `《${path.posix.basename(separate, '.md')}》归属不明，请先核对，原笔记未修改`);
+  const existing = await read(plain, signal);
+  const owner = existing && bookOwner(existing);
+  if (!own && (!existing || owner === book)) return { path: plain, current: existing };
+  // 没有编号的旧笔记可能混有多个版本。只能用它核对原划线，绝不补编号或追加内容。
+  const legacy = existing && owner === undefined ? { path: plain, content: existing.content } : null;
+  return { path: separate, current: own, legacy };
+}
+
+const annotationEntry = (highlight, note, date) => `- ${date} 第 ${highlight.chapter + 1} 章${highlight.chapterTitle ? `《${highlight.chapterTitle}》` : ''}：${note.replace(/\s+/g, ' ')}`;
+const annotationHash = entry => createHash('sha256').update(entry).digest('hex');
+const annotationLabel = id => `whalewing-reading-${id}`;
+const annotationDefinition = (id, date, entry, count) => `[${annotationLabel(id)}]: #${date}-${annotationHash(entry)}-${count}`;
+
+/** 标志是 Markdown 引用定义，阅读时不显示；它与批注正文一起写入，重试时两者都须对得上。 */
+function annotationMarker(content, id) {
+  const label = annotationLabel(id), lines = normalize(content).split('\n');
+  const candidates = lines.filter(line => line.toLowerCase().startsWith(`[${label}]:`));
+  if (!candidates.length) return null;
+  const definitions = fromMarkdown(normalize(content)).children.filter(node => node.type === 'definition');
+  const own = definitions.filter(node => node.identifier === label);
+  const match = candidates.length === 1 && /^\[[^\]]+\]: #(\d{4}-\d{2}-\d{2})-([0-9a-f]{64})-([1-9]\d*)$/.exec(candidates[0]);
+  if (!match || !Number.isSafeInteger(Number(match[3])) || own.length !== 1 || own[0].url !== `#${match[1]}-${match[2]}-${match[3]}`) throw readingError('READING_NOTE_UNKNOWN', '这条划线的同步标记已变化，请先打开来源笔记核对，原笔记未修改');
+  return { line: candidates[0], date: match[1], hash: match[2], count: Number(match[3]) };
+}
+
+function annotationLines(content) {
+  return sectionLines(content, '我的理解与批注')?.lines ?? [];
+}
+
+function synced(content, highlight, note, marker) {
+  // 相同行可能来自其他划线，或来自这条划线更早的修改；只看是否存在会误判成功。
+  const count = annotationLines(content).filter(line => annotationHash(line) === marker.hash).length;
+  if (count < marker.count) throw readingError('READING_NOTE_UNKNOWN', '同步标记对应的批注已被修改或缺失，请先打开来源笔记核对，原笔记未修改');
+  return marker.hash === annotationHash(annotationEntry(highlight, note, marker.date));
+}
+
+function hasLegacyAnnotation(content, highlight, note) {
+  // 旧版没有划线身份标记；同章同句可能来自另一条划线，只能提示员工自行确认。
+  const suffix = annotationEntry(highlight, note, '0000-00-00').slice(12);
+  return annotationLines(content).some(line => /^- \d{4}-\d{2}-\d{2}/.test(line) && line.slice(12) === suffix);
+}
+
+function addAnnotation(content, highlight, note, date, marker) {
+  const lines = normalize(content).split('\n');
+  const entry = annotationEntry(highlight, note, date);
+  const count = annotationLines(content).filter(line => line === entry).length + 1;
+  // 同一行再追加时，所有对应的标记都记住新的总数。以后即使另一条划线改写，
+  // 它留在正文里的历史批注也不能代替被删的这一条。只改解析到的顶层定义，不碰代码示例。
+  if (count > 1) {
+    const prefix = `#${date}-${annotationHash(entry)}-`;
+    for (const node of fromMarkdown(normalize(content)).children) {
+      if (node.type !== 'definition' || !/^whalewing-reading-[0-9a-f-]+$/.test(node.identifier) || !node.url.startsWith(prefix)) continue;
+      const index = node.position.start.line - 1, previous = Number(node.url.slice(prefix.length));
+      if (!Number.isSafeInteger(previous) || previous < 1 || previous >= count || lines[index] !== `[${node.identifier}]: ${prefix}${previous}`) {
+        throw readingError('READING_NOTE_UNKNOWN', '相同内容的批注或标记已变化，请先打开来源笔记核对，原笔记未修改');
+      }
+      lines[index] = `[${node.identifier}]: ${prefix}${count}`;
+    }
+  }
+  if (marker) lines.splice(lines.indexOf(marker.line), 1);
+  const body = touch(appendEntry(lines.join('\n'), '我的理解与批注', entry), date);
+  // 引用定义放在笔记末尾，与用户写的连续批注列表分开。
+  return `${body}${body.endsWith('\n\n') ? '' : body.endsWith('\n') ? '\n' : '\n\n'}${annotationDefinition(highlight.id, date, entry, count)}\n`;
+}
 /** 照“书籍来源”模板建一篇，状态“在读”；原文和划线不抄进来。 */
-export function bookNote({ title, date }) {
+export function bookNote({ title, date, book, relative = bookNotePath(title) }) {
   return [
-    '---', 'type: source', 'source_type: book', 'status: reading', `created: ${date}`, `updated: ${date}`, 'aliases: []', '---', '',
-    `# ${path.posix.basename(bookNotePath(title), '.md')}`, '',
+    '---', 'type: source', 'source_type: book', 'status: reading', ...(book ? [`whalewing_book_id: ${book}`] : []), `created: ${date}`, `updated: ${date}`, 'aliases: []', '---', '',
+    `# ${path.posix.basename(relative, '.md')}`, '',
     '## 为什么读这本书', '', '## 一句话总结', '', '## 我梳理的全书结构', '',
     '## 库外原件或书摘入口', '', '原文和划线在鲸翼每日阅读的书架里，这里不抄。', '',
     '## 章节与页码定位', '', '## 我的理解与批注', '', '## 改变了我的哪些认识', '', '## 可以采取的行动', '', '## 提炼出的原子笔记', '', '## 相关主题', '',
@@ -97,8 +176,8 @@ export function aboutText(content) {
 }
 
 export class Reading {
-  constructor({ directory, knowledge, validate, now = () => Date.now() }) {
-    Object.assign(this, { directory, knowledge, validate, now });
+  constructor({ directory, library, knowledge, validate, now = () => Date.now() }) {
+    Object.assign(this, { directory, library, knowledge, validate, now });
   }
 
   async file(signal) {
@@ -159,6 +238,13 @@ export class Reading {
     return { highlights: state.highlights.filter(item => item.book === book) };
   }
 
+  async source({ book, bookTitle }, signal) {
+    const title = await this.library.sourceTitle(book, bookTitle, false, signal);
+    const target = await bookTarget(title, book, this.knowledge.peek, signal);
+    if (target.current) return { source: { path: target.path } };
+    return { source: target.legacy ? { path: target.legacy.path, legacy: true } : null };
+  }
+
   async highlight(input, signal) {
     return this.change(signal, state => {
       if (state.highlights.length >= readingLimits.highlights) throw readingError('READING_FULL', `划线已经有 ${readingLimits.highlights} 条了，请先取消一些不要的`);
@@ -170,25 +256,44 @@ export class Reading {
 
   /** 员工写的那句话：存在划线上，并记进知识库里这本书的来源笔记（没有就照模板建）。知识库没写成时划线上的那句照样留着。 */
   async note({ id, note }, signal) {
-    const { highlight, changed } = await this.change(signal, state => {
-      const item = this.find(state, id), before = item.note;
+    const file = await this.file(signal);
+    return withFileLock(file, async () => {
+      const state = await this.load(file), item = this.find(state, id), changed = note !== item.note;
       item.note = note;
-      return { highlight: { ...item }, changed: Boolean(note) && note !== before };
-    });
-    if (!changed) return { highlight };
-    const date = beijingDay(this.now()), relative = bookNotePath(highlight.bookTitle);
-    const entry = `- ${date} 第 ${highlight.chapter + 1} 章${highlight.chapterTitle ? `《${highlight.chapterTitle}》` : ''}：${note.replace(/\s+/g, ' ')}`;
-    for (let attempt = 0; ; attempt += 1) {
-      const current = await this.knowledge.read(relative, signal);
-      const base = current?.content ?? bookNote({ title: highlight.bookTitle, date });
-      try {
-        await this.knowledge.write(relative, touch(appendEntry(base, '我的理解与批注', entry), date), current?.hash ?? '', signal);
-        return { highlight, note: { path: relative, created: !current } };
-      } catch (error) {
-        // 这篇笔记刚被别处改过：重读一次再写；还不行就把原因带回去，划线上的那句已经存好。
-        if (error.code !== 'CONFLICT' || attempt) throw readingError('READING_NOTE', `这句话已经记在划线上，但没能写进知识积累的《${path.posix.basename(relative, '.md')}》：${String(error.message).replace(/^[A-Z_]+: /, '')}`);
+      const highlight = { ...item };
+      if (changed) await writeFileAtomic(file, JSON.stringify(this.validate.state(state)), { mode: 0o600 });
+      if (!note) return { highlight };
+      const date = beijingDay(this.now());
+      let title;
+      try { title = await this.library.sourceTitle(item.book, item.bookTitle, true, signal); }
+      catch (error) { throw readingError('READING_NOTE', `这句话已经记在划线上，但未能确认来源笔记的位置：${error.message}`); }
+      for (let attempt = 0; ; attempt += 1) {
+        let relative = bookNotePath(title);
+        try {
+          const target = await bookTarget(title, item.book, this.knowledge.read, signal);
+          const { current, legacy } = target;
+          relative = target.path;
+          const base = current?.content ?? bookNote({ title, date, book: item.book, relative });
+          const marker = annotationMarker(base, id);
+          if (marker && synced(base, highlight, note, marker)) return { highlight, note: { path: relative, created: false } };
+          if (!marker && legacy) {
+            relative = legacy.path;
+            const old = annotationMarker(legacy.content, id);
+            if (old && synced(legacy.content, highlight, note, old)) return { highlight, note: { path: relative, created: false, legacy: true } };
+            relative = target.path;
+          }
+          if (!marker && !changed && hasLegacyAnnotation(base, highlight, note)) {
+            throw readingError('READING_NOTE_UNKNOWN', '旧版批注没有划线身份标记，无法确认同章同句是否属于这条划线，请先打开来源笔记核对，原笔记未修改');
+          }
+          await this.knowledge.write(relative, addAnnotation(base, highlight, note, date, marker), current?.hash ?? '', signal);
+          return { highlight, note: { path: relative, created: !current, ...(!current && legacy ? { legacy: true } : {}) } };
+        } catch (error) {
+          if (error.code === 'READING_NOTE_UNKNOWN') throw readingError('READING_NOTE_UNKNOWN', `这句话已经记在划线上；知识积累的《${path.posix.basename(relative, '.md')}》：${String(error.message).replace(/^[A-Z_]+: /, '')}`);
+          // 只在指纹冲突时重读；其他错误即使发生在写入之后，也保留划线并让员工重试核对。
+          if (error.code !== 'CONFLICT' || attempt) throw readingError('READING_NOTE', `这句话已经记在划线上，但没能确认写进知识积累的《${path.posix.basename(relative, '.md')}》：${String(error.message).replace(/^[A-Z_]+: /, '')}`);
+        }
       }
-    }
+    }, { signal, waitMs: 10000 });
   }
 
   async unhighlight({ id }, signal) {

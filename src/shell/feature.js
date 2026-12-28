@@ -29,29 +29,31 @@ export function createDeferredView(React, load, create, label) {
   };
 }
 
-/** 先登记稳定入口，再等待本功能的 Remote；一个底座失败不阻塞整个工作台。 */
+/** 先登记稳定入口，再等待本功能的 Remote；无视图的底座功能（如 automation）只接服务，不占工作台页签。 */
 export function registerFeature(ctx, id, createView, { contract, namespace, dependencies = [], entries, requires = [] } = {}) {
   const part = parts.find(value => value.id === id), workbench = ctx.whalewingWorkbench;
   const core = workbench.internal, kit = core.kit, { React } = kit;
-  const name = id === 'assistant' ? 'whalewing.workbench.dock' : 'whalewing.workbench.tab';
-  const View = createView(kit);
-  function FeatureGate(props) {
-    React.useSyncExternalStore(core.subscribe, core.snapshot, core.snapshot);
-    const blocked = [id, ...requires].find(dependency => core.featureProblem(dependency));
-    const problem = blocked && core.featureProblem(blocked);
-    const wasBlocked = React.useRef(false);
-    React.useLayoutEffect(() => {
-      if (!problem && wasBlocked.current && props.active !== false) core.refresh(id, { entering: true });
-      wasBlocked.current = Boolean(problem);
-    }, [Boolean(problem)]);
-    if (problem) return props.active === false ? null : React.createElement('section', { className: id === 'assistant' ? 'ww-assistant-bubble' : 'ww-task-empty', role: problem.error ? 'alert' : 'status' },
-      React.createElement('span', null, problem.error || '正在连接功能…'),
-      problem.error && React.createElement('button', { type: 'button', disabled: problem.retrying, onClick: () => core.retryFeature(blocked) }, '重试'));
-    return React.createElement(View, props);
-  }
-  ctx.effect(() => core.bindBuiltinView(id, FeatureGate));
   ctx.effect(() => () => core.releaseFeature(id));
-  ctx.slots.inject(name, () => ctx.slots.register({ name, id, order: part.order, locale: 'whalewing', label: part.label ? () => ctx.locale.bind('whalewing')(part.label) : undefined }, FeatureGate));
+  if (createView) {
+    const name = id === 'assistant' ? 'whalewing.workbench.dock' : 'whalewing.workbench.tab';
+    const View = createView(kit);
+    function FeatureGate(props) {
+      React.useSyncExternalStore(core.subscribe, core.snapshot, core.snapshot);
+      const blocked = [id, ...requires].find(dependency => core.featureProblem(dependency));
+      const problem = blocked && core.featureProblem(blocked);
+      const wasBlocked = React.useRef(false);
+      React.useLayoutEffect(() => {
+        if (!problem && wasBlocked.current && props.active !== false) core.refresh(id, { entering: true });
+        wasBlocked.current = Boolean(problem);
+      }, [Boolean(problem)]);
+      if (problem) return props.active === false ? null : React.createElement('section', { className: id === 'assistant' ? 'ww-assistant-bubble' : 'ww-task-empty', role: problem.error ? 'alert' : 'status' },
+        React.createElement('span', null, problem.error || '正在连接功能…'),
+        problem.error && React.createElement('button', { type: 'button', disabled: problem.retrying, onClick: () => core.retryFeature(blocked) }, '重试'));
+      return React.createElement(View, props);
+    }
+    ctx.effect(() => core.bindBuiltinView(id, FeatureGate));
+    ctx.slots.inject(name, () => ctx.slots.register({ name, id, order: part.order, locale: 'whalewing', label: part.label ? () => ctx.locale.bind('whalewing')(part.label) : undefined }, FeatureGate));
+  }
   const ready = () => ctx.inject([...(namespace ? ['remote.' + namespace] : []), ...dependencies], scope => {
     if (namespace) scope.effect(() => core.bridge.bindFeatureRemote(namespace, scope.remote[namespace]));
     entries?.(scope, kit, core.clients[id]);

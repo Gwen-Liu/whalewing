@@ -46,7 +46,7 @@ export function toolboxRequest(args) {
     case 'read': {
       const [file] = fileIds([args.file], 'file', 1);
       const reason = line(args.reason, 'reason（为什么要看内容，会给员工看）', 200);
-      return { file, reason, ...(args.sheet ? { sheet: line(args.sheet, 'sheet', 64) } : {}), ...(args.rows ? { rows: line(args.rows, 'rows', 20) } : {}) };
+      return { file, reason, ...(args.sheet !== undefined ? { sheet: line(args.sheet, 'sheet', 64) } : {}), ...(args.rows !== undefined ? { rows: line(args.rows, 'rows', 20) } : {}) };
     }
     case 'ask': {
       const question = line(args.question, 'question', 200);
@@ -118,7 +118,7 @@ const parameters = {
   file: { type: 'string', description: 'read：文件编号。' },
   reason: { type: 'string', description: 'read：为什么要看，一句大白话，会原样给员工看；员工说过的用员工的原话。' },
   sheet: { type: 'string', description: 'read：工作表名。' },
-  rows: { type: 'string', description: 'read：读哪几行，比如 1-50；PDF 是第几页到第几页；Excel、CSV 只想知道有哪些列就写 header，只给表头、不带数据。' },
+  rows: { type: 'string', description: 'read：读哪几行，比如 2-5。Excel 按工作表左侧的行号，第一行是表头，空行也算，不额外带表头。PDF 按页码。Excel、CSV 只看表头写 header。' },
   question: { type: 'string', description: 'ask：问员工的一句话。' },
   choices: { type: 'array', items: { type: 'string' }, description: 'ask：给员工点的选项，最多 5 个，每个不超过 40 字。' },
   message: { type: 'string', description: 'finish：给员工的交代：做了什么、结果怎样、要留意什么。' },

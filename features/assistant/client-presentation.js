@@ -100,7 +100,7 @@ export const expertEditText = {
   scheduleError: { zh: '定时任务没有加上：{message}', en: 'Scheduled task not added: {message}' },
   scheduleDeclined: { zh: '你没有批准，定时任务没有加上', en: 'You declined, so the scheduled task was not added' },
   scheduleDone: { zh: '已给「{name}」加了定时任务「{title}」', en: 'Added the scheduled task “{title}” for “{name}”' },
-  scheduleView: { zh: '到定时任务看看', en: 'View in Schedule' },
+  scheduleView: { zh: '到自动化任务看看', en: 'View in Schedules' },
   name: { zh: '名字', en: 'name' }, description: { zh: '介绍', en: 'description' }, prompt: { zh: '岗位说明', en: 'role guide' }, skills: { zh: '技能', en: 'skills' }, avatar: { zh: '头像', en: 'avatar' },
   separator: { zh: '、', en: ', ' },
 };

@@ -28,13 +28,20 @@ import { TypertRegistry } from '@deepseek-ai/dsh-typert-registry';
 import { mountFeatures } from './feature-fixture.mjs';
 
 /** 只替换不参与会话身份的模型与文件界面依赖；持久化、工作区、Controller和调度使用实际包。 */
-export async function controllerFixture(t) {
-  const root = await mkdtemp(path.join(os.tmpdir(), 'whalewing-controller-'));
+export async function controllerFixture(t, { root: existingRoot } = {}) {
+  const root = existingRoot ?? await mkdtemp(path.join(os.tmpdir(), 'whalewing-controller-'));
   const ctx = new Context();
   const restores = [];
-  t.after(async () => {
+  let disposed = false;
+  const dispose = async () => {
+    if (disposed) return;
+    disposed = true;
     for (const restore of restores.reverse()) await restore();
     await ctx.fiber.dispose();
+  };
+  t.after(async () => {
+    await dispose();
+    if (existingRoot) return;
     const resolved = path.resolve(root);
     if (path.dirname(resolved) !== path.resolve(os.tmpdir()) || !path.basename(resolved).startsWith('whalewing-controller-')) throw new Error('拒绝清理测试临时目录以外的路径');
     await rm(resolved, { recursive: true, force: true });
@@ -63,11 +70,11 @@ export async function controllerFixture(t) {
   await ctx.plugin(Controller);
   const mounted = await mountFeatures(ctx, root, {}, false);
   await ctx.plugin(Schedule, {});
-  const directory = path.join(root, 'work'); await mkdir(directory);
+  const directory = path.join(root, 'work'); await mkdir(directory, { recursive: true });
   const cwd = await realpath(directory);
   const workspace = await ctx.workspaceRegistry.create(cwd, '隔离会话');
   const signal = () => AbortSignal.timeout(10000);
   const create = (sessionId, changes = {}) => ctx.sessionController.create({ sessionId, cwd, agentPreset: 'standard', ...changes });
   const projection = id => ctx.sessionController.projections({ sessionId: id }, signal());
-  return { ctx, root, cwd, workspace, create, projection, signal, restore: fn => restores.push(fn), ...mounted };
+  return { ctx, root, cwd, workspace, create, projection, signal, dispose, restore: fn => restores.push(fn), ...mounted };
 }

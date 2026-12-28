@@ -34,7 +34,7 @@ export function createCardsClient(bridge, t, z, automation) {
       signal?.throwIfAborted();
       const result = newsSchema.reading.result.safeParse(unwrap(await featureRemote('whalewingCards').manageReading(checked.data, signal)));
       if (!result.success) throw failure(t('badReply'), 'bad_reply');
-      const expected = { home: 'home', settings: 'settings', highlights: 'highlights', highlight: 'highlight', note: 'highlight', unhighlight: 'removed', restore: 'highlight', looked: 'review', more: 'review', capture: 'capture' }[input.action];
+      const expected = { home: 'home', settings: 'settings', highlights: 'highlights', source: 'source', highlight: 'highlight', note: 'highlight', unhighlight: 'removed', restore: 'highlight', looked: 'review', more: 'review', capture: 'capture' }[input.action];
       if (!Object.hasOwn(result.data, expected)) throw failure(t('badReply'), 'bad_reply');
       return result.data;
     };
@@ -45,14 +45,23 @@ export function createCardsClient(bridge, t, z, automation) {
     showKnowledge: () => bridge.showWorkbench?.('knowledge'),
     /**
      * 资讯任务和它上次运行的结果（2026-11-18：当天那期失败时首页照实说，并能“现在生成一期”）。
-     * 定时目录读不出来时返回 null，首页照旧只说几点整理。
+     * 保留已结束（inactive）任务与身份未确认诊断 issues，以便阅读设置如实展示并阻止重复分配会话；优先返回非结束任务。
      */
     newsTask: async signal => {
       const catalog = await automation.automationCatalog(signal);
-      const task = catalog.tasks.find(item => item.purpose === 'news' && item.status !== 'inactive');
-      return task ? { task, lastRun: automation.lastRun(task) } : null;
+      const task = catalog.tasks.find(item => item.purpose === 'news' && item.status !== 'inactive')
+        ?? catalog.tasks.find(item => item.purpose === 'news')
+        ?? null;
+      return { available: catalog.available, task, lastRun: task ? automation.lastRun(task) : null, issues: catalog.issues ?? [] };
     },
     runNewsNow: (task, signal) => automation.runAutomationNow(task, signal),
+    newsRuns: (task, options, signal) => automation.automationRuns(task, options, signal),
+    openNativeSchedules: task => automation.openNativeSchedules?.(task),
+    initializeNews: signal => newsScheduleRequest({ action: 'initializeNews' }, signal),
+    createNewsSchedule: (resume, signal) => automation.createAutomation({ purpose: 'news' }, resume, signal),
+    recoverAutomation: signal => automation.recoverAutomation(signal),
+    pendingAutomation: () => automation.pendingAutomation(),
+    automationCacheIssue: () => automation.automationCacheIssue(),
     scheduleAdapter: Object.freeze({ validate: input => newsSchema.scheduleInput.parse(input), submit: newsScheduleRequest }),
   };
 }

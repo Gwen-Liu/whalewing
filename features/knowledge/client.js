@@ -2,6 +2,7 @@ import { createGraphCanvas, graphKindColors } from '../../src/graph-canvas.js';
 import { buildGraphView, graphColors, normalizeGraphSettings, defaultGraphSettings } from '../../src/graph-view.js';
 import { createGraphSettings } from './graph-settings.js';
 import { createKnowledgePanes } from './panes.js';
+import { createKnowledgeTaskDrawer } from './task-drawer.js';
 import { registerEntries } from './entries.js';
 import { knowledgeContract } from './contract.js';
 import { registerFeature } from '../../src/shell/feature.js';
@@ -53,6 +54,7 @@ export function createView(kit) {
   const GraphCanvas = createGraphCanvas(React);
   const GraphSettings = createGraphSettings(kit);
   const { SidePanel, QuickSwitcher, EmptyTab } = createKnowledgePanes(kit);
+  const KnowledgeTaskDrawer = createKnowledgeTaskDrawer(kit);
   // 图谱设置记在本机（每位员工自己的偏好），读不到或被改坏就按默认。
   const graphSettingsKey = 'whalewing.graphSettings.v1';
   const loadGraphSettings = () => { try { return normalizeGraphSettings(JSON.parse(window.localStorage.getItem(graphSettingsKey) || 'null')); } catch { return normalizeGraphSettings(null); } };
@@ -195,6 +197,7 @@ export function createView(kit) {
     const [content, setContent] = useState(() => savedDraft?.content ?? '');
     const [restorePath, setRestorePath] = useState('');
     const [validation, setValidation] = useState(null);
+    const [tasksOpen, setTasksOpen] = useState(false);
     const [editing, setEditing] = useState(() => Boolean(savedDraft?.editing));
     const [location, setLocation] = useState(0);
     const [linkIssue, setLinkIssue] = useState(null);
@@ -688,7 +691,8 @@ export function createView(kit) {
     const bundleFiles = [...(replaced?.files || []), ...edited];
     const columns = [`${ribbonWidth}px`, dock.left && leftOpen && `${directorySplit.width}px`, dock.left && leftOpen && '1px', 'minmax(0,1fr)', dock.right && rightOpen && '1px', dock.right && rightOpen && `${sideWidth}px`].filter(Boolean).join(' ');
     body = h('section', { className: 'ww-knowledge' },
-      h('header', { className: 'ww-pagehead ww-knowledge-head' }, h('div', null, h('h2', null, t('pageTitle')), summary && h('p', { title: bundleFiles.length ? bundleFiles.join('\n') : undefined }, summary))),
+      h('header', { className: 'ww-pagehead ww-knowledge-head' }, h('div', null, h('h2', null, t('pageTitle')), summary && h('p', { title: bundleFiles.length ? bundleFiles.join('\n') : undefined }, summary)),
+        h('div', { className: 'ww-pagehead-actions' }, button('knowledgeTasks', () => setTasksOpen(true)))),
       validation && h(Modal, { title: t('validation'), onClose: () => setValidation(null), className: 'ww-confirm' }, h('div', { className: 'ww-confirm-body' }, h('p', null, t(validation.valid ? 'valid' : 'invalid', { count: validation.notes })), ...(validation.issues || []).map((issue, i) => h('p', { key: i }, issue)), ...styleLines(h, validation, t)), h('footer', { className: 'ww-dialog-actions' }, button('closePanel', () => setValidation(null), false, { className: 'ww-primary' }))),
       h('div', { className: 'ww-knowledge-split', ref: sideSplit.frame, style: { '--ww-directory-width': `${directorySplit.width}px`, gridTemplateColumns: columns } },
         ribbon, leftPanel,
@@ -698,7 +702,9 @@ export function createView(kit) {
         right,
         ((!dock.left && leftShown) || (!dock.right && sideShown)) && h('div', { className: 'ww-kn-scrim', 'aria-hidden': true, onClick: () => { setLeftOverlay(false); setRightOverlay(false); } })));
 
-    body = h(React.Fragment, null, body, submitting && note && !note.source && h(SubmitDrawer, { note, libraries: submitLibraries, busy, t, onClose: () => setSubmitting(false), onSubmit: submitNote }),
+    body = h(React.Fragment, null, body,
+      tasksOpen && h(KnowledgeTaskDrawer, { workbench, t, notify, onClose: () => setTasksOpen(false) }),
+      submitting && note && !note.source && h(SubmitDrawer, { note, libraries: submitLibraries, busy, t, onClose: () => setSubmitting(false), onSubmit: submitNote }),
       switcher && h(QuickSwitcher, { items: switcherItems, loading: !overview?.value && !overview?.error, error: overview?.error, recent, t, onClose: () => setSwitcher(false),
         onPick: (item, openNew) => { setSwitcher(false); if (blocked) { warnDraft(); return; } selectNote({ path: item.path }, { newTab: openNew }); },
         onCreate: title => { setSwitcher(false); newNote(title); } }),
