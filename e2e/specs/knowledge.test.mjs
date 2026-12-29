@@ -223,7 +223,7 @@ test('第一次打开个人知识自动建库：页头写明知识库位置，�
     assert.deepEqual(await listing(page, '全部笔记'), { folders: zones, notes: ['AGENTS'] });
     await page.locator('.ww-note-canvas.ww-graph-mode').getByRole('group', { name: '关系图谱', exact: true }).waitFor();
     // 图右上角三颗按钮：图谱设置、看它长出来、重置视图（2026-11-10）。
-    for (const name of ['图谱设置', '看它长出来', '重置视图']) await page.locator('.ww-graph-tools').getByRole('button', { name, exact: true }).waitFor();
+    for (const name of ['图谱设置', '播放图谱演变动画', '重置视图']) await page.locator('.ww-graph-tools').getByRole('button', { name, exact: true }).waitFor();
 
     const separator = page.getByRole('separator', { name: '调整目录宽度' });
     const before = Number(await separator.getAttribute('aria-valuenow')), treeBefore = (await page.locator('.ww-note-tree').boundingBox()).width;
@@ -497,7 +497,7 @@ test('查找笔记：左栏“搜索”页边敲边搜，列出路径或正文�
     assert.deepEqual((await page.locator('.ww-note-tree .ww-note .ww-tree-title').allInnerTexts()).sort(), expected);
 
     await page.getByRole('textbox', { name: '搜索笔记' }).fill('');
-    await page.locator('.ww-kn-search .ww-side-empty', { hasText: '敲关键词' }).waitFor();
+    await page.locator('.ww-kn-search .ww-side-empty', { hasText: '输入关键词' }).waitFor();
     await leftTab(page, '文件').click();
     await directoryLoaded(page, '全部笔记');
     assert.deepEqual(await listing(page, '全部笔记'), { folders: zones, notes: ['AGENTS'] });
@@ -855,7 +855,7 @@ test('移到可恢复区：居中红色确认后，笔记从目录和磁盘上�
     await openKnowledge(page);
     await openNote(page, note.path);
     await (await moreActions(page)).getByRole('button', { name: '移到可恢复区' }).click();
-    const dialog = modal(page, '移出笔记');
+    const dialog = modal(page, '移到可恢复区');
     await dialog.waitFor();
     assert.equal(await isCentered(page, dialog), true, '居中');
     assert.ok((await dialog.locator('.ww-confirm-body').innerText()).trim(), '有说明');
@@ -931,7 +931,7 @@ test('反例：编辑时文件在别处被改过，保存提示冲突、不覆�
     const confirm = modal(page, '用最新内容替换草稿');
     await confirm.waitFor();
     assert.ok(await isCentered(page, confirm), '确认框居中');
-    assert.match(await confirm.innerText(), /草稿会丢失/);
+    assert.match(await confirm.innerText(), /未保存的草稿将丢失/);
     await dialogButton(confirm, '取消').click();
     await confirm.waitFor({ state: 'detached' });
     assert.equal(await editor(page).inputValue(), draft, '取消后草稿还在编辑区');

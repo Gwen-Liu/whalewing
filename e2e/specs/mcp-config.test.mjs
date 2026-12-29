@@ -45,13 +45,13 @@ test('DSH 配置文件里写的 MCP：标“配置文件里写的”，缺密钥
     const row = page$(page).locator('.ww-kit-group[aria-label="我的 MCP"] .ww-kit-row', { hasText: 'Hand_Written' });
     await row.waitFor();
     assert.match(await textOf(row), /配置文件里写的/);
-    await row.locator('.ww-kit-status', { hasText: '等密钥' }).waitFor({ timeout: 30_000 });
-    assert.match(await textOf(row), /凭据库里还没有它要的密钥，补上后自己连上/);
-    await page.getByText('MCP 1 个 · 已连上 0 · 要处理 1').waitFor();
+    await row.locator('.ww-kit-status', { hasText: '待配置密钥' }).waitFor({ timeout: 30_000 });
+    assert.match(await textOf(row), /DSH 凭据库中尚未配置所需密钥，补齐后会自动连接/);
+    await page.getByText('MCP 1 个 · 已连接 0 · 待处理 1').waitFor();
     await row.click();
     const detail = drawer(page);
     assert.match(await textOf(detail), /凭据库里的名字：E2E_GH_TOKEN/);
-    await detail.getByRole('button', { name: '填密钥' }).click();
+    await detail.getByRole('button', { name: '配置密钥' }).click();
     await detail.getByRole('textbox', { name: 'TOKEN的值' }).fill('hand-token-789');
     await detail.getByRole('button', { name: '保存', exact: true }).click();
     await toast(page, '密钥已存进 DSH 凭据库', 'success').waitFor();

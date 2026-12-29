@@ -119,10 +119,16 @@ export function storedTasks(home) {
   return Object.values(JSON.parse(fs.readFileSync(file, 'utf8')).tables?.tasks ?? {}).map(task => ({ ...task, sessionId: task.sessionId ?? (task.target?.kind === 'session' ? task.target.sessionId : undefined) }));
 }
 
-/** 读侧栏工作区登记。 */
+/** 读侧栏工作区登记（DSH 0.4.0 存储版本 3 把目录放进 environments 表，解析后统一给出 path）。 */
 export function storedWorkspaces(home) {
   const file = path.join(home, 'storages', 'workspace.json');
-  return Object.entries(JSON.parse(fs.readFileSync(file, 'utf8')).tables?.workspaces ?? {}).map(([id, value]) => ({ id, ...value }));
+  const data = JSON.parse(fs.readFileSync(file, 'utf8'));
+  const environments = data.tables?.environments ?? {};
+  return Object.entries(data.tables?.workspaces ?? {}).map(([id, value]) => ({
+    id,
+    ...value,
+    path: value.path ?? environments[value.defaultEnvironmentId]?.resources?.[0]?.path,
+  }));
 }
 
 /**

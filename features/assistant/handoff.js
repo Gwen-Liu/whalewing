@@ -21,7 +21,7 @@ export function handoffDraft({ title, goal, deliverable, materials = [], notes =
     `目标：${goal}`,
     `要交付：${deliverable}`,
     ...(materials.length ? [['相关笔记和文件：', ...materials.map(item => `- ${item}`)].join('\n')] : []),
-    ...(notes ? [`员工的要求和已有结论：\n${notes}`] : []),
+    ...(notes ? [`补充要求与已有结论：\n${notes}`] : []),
   ].join('\n\n');
 }
 
@@ -34,7 +34,7 @@ export function handoffInput(args, names = defaultAssistantName) {
   if (/[\r\n]/.test(title)) fail('任务名只写一行');
   const goal = field(args.goal, '目标', limits.field);
   const deliverable = field(args.deliverable, '要交付的内容', limits.field);
-  const notes = field(args.notes, '员工的要求和已有结论', limits.field, false);
+  const notes = field(args.notes, '补充要求与已有结论', limits.field, false);
   const materials = [...new Set((args.materials ?? []).map(item => field(item, '资料路径', limits.material)))];
   if (materials.length > limits.materials) fail(`相关资料最多 ${limits.materials} 项，请只带上专家必须先看的`);
   if (materials.some(item => /[\r\n]/.test(item))) fail('每项资料路径只写一行');
@@ -90,12 +90,12 @@ function definition(scope) {
       const role = scope.whalewingExperts.get(input.expertId);
       const controller = scope.get('sessionController'), commands = scope.get('commands'), sessions = scope.get('sessions'), projections = scope.get('sessionProjections');
       if (typeof controller?.create !== 'function' || typeof controller.resolveAgent !== 'function' || !commands || !sessions || !projections) {
-        fail(`当前 DSH 不支持插件新建任务，没有交接。请员工在专家页选「${role.name}」开始新任务，再把下面的交接说明贴进去：\n${input.draft}`);
+        fail(`当前 DSH 不支持插件新建任务，未完成交接。请在专家团队页选择「${role.name}」开始新任务，并将以下交接说明粘贴发送：\n${input.draft}`);
       }
       // 与知识写入同一套原生一次授权：完全访问时直接执行，其余模式问员工。
       await approveEscalation({
         requestedMode: 'danger-full-access', effectiveMode: scope.sandboxPolicy.resolve({ session: agent.session }).mode, subject: '鲸翼专家交接',
-        justification: `派给「${role.name}」：新建任务「${input.title}」，把交接说明发进去让它马上开工；它干活中途要审批的操作照常问你。不改变会话权限模式。`,
+        justification: `委派给「${role.name}」：新建任务「${input.title}」并发送交接说明以立即开始处理；执行过程中涉及需审批的操作仍会向你确认。不改变会话权限模式。`,
       }, { approver: scope.get('approval'), agent, callId: exec.callId, toolName: handoffToolName, signal: exec.signal });
       exec.signal.throwIfAborted();
       // 等待批准期间专家可能被删除，按创建前的最新配置执行。
@@ -114,7 +114,7 @@ function definition(scope) {
         if (!(await sessions.flush(task.session))) throw new Error('专家选择还没确认保存');
         if (projections.stateOf(task.session, 'whalewingExpert')?.view.expertId !== target.id) throw new Error('专家选择读回不一致');
       } catch (error) {
-        fail(`新任务已建好（${sessionId}），但没能选上「${target.name}」：${error.message}。交接没有完成，不要再次调用；请员工在专家页选「${target.name}」开始新任务，再把交接说明贴进去。`);
+        fail(`新任务已创建（${sessionId}），但未能选中「${target.name}」：${error.message}。交接未完成，请勿重复调用；请在专家团队页选择「${target.name}」开始新任务，并将交接说明粘贴发送。`);
       }
       let renamed = false;
       if (typeof controller.rename === 'function') {

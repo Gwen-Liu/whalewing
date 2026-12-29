@@ -461,7 +461,7 @@ export class SkillLibrary {
     await this.ensureReady(signal);
     if (input.action === 'list') return this.catalog(input.offset, signal);
     if (input.action === 'read') return { entry: await this.entry(input.id, signal) };
-    if (!['create', 'update', 'remove', 'reset'].includes(input.action)) fail('ACTION', '未知员工技能管理动作');
+    if (!['create', 'update', 'remove', 'reset'].includes(input.action)) fail('ACTION', '未知技能管理动作');
     // 标识不合规时什么都不读不写，直接说明标识规则。
     if (input.action === 'create') newSkillIdentifier(input.id);
     return this.files.locked(async () => {

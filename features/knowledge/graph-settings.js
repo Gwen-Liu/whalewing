@@ -24,10 +24,10 @@ export function createGraphSettings(kit) {
       const on = inverted ? !settings[key] : settings[key];
       return h('button', { key, type: 'button', className: 'ww-chip', 'aria-pressed': on, onClick: () => onChange({ [key]: inverted ? on : !on }) }, label);
     };
-    const slider = (key, label) => {
+    const slider = (key, label, help) => {
       const [min, max, step] = graphSettingRanges[key];
-      return h('label', { key, className: 'ww-graph-slider' }, h('span', null, label),
-        h('input', { type: 'range', min, max, step, value: settings[key], onChange: event => onChange({ [key]: Number(event.target.value) }) }),
+      return h('label', { key, className: 'ww-graph-slider', title: help }, h('span', null, label),
+        h('input', { type: 'range', min, max, step, value: settings[key], title: help, onChange: event => onChange({ [key]: Number(event.target.value) }) }),
         h('output', null, digits(key, settings[key])));
     };
     const section = (id, title, body) => h('section', { key: id, className: 'ww-graph-section' },
@@ -53,10 +53,10 @@ export function createGraphSettings(kit) {
         h('button', { key: 'add', type: 'button', className: 'ww-ghost ww-graph-add', onClick: () => onChange({ groups: [...groups, { query: '', color: '#d6409f' }] }) }, h(Glyph, { name: 'plus', size: 13 }), t('graphGroupAdd')),
       ]),
       section('look', t('graphLook'), [
-        slider('nodeSize', t('graphNodeSize')), slider('lineSize', t('graphLineSize')), slider('textFade', t('graphTextFade')),
+        slider('nodeSize', t('graphNodeSize'), t('graphNodeSizeHelp')), slider('lineSize', t('graphLineSize'), t('graphLineSizeHelp')), slider('textFade', t('graphTextFade'), t('graphTextFadeHelp')),
         h('div', { key: 'arrows', className: 'ww-graph-chips' }, chip('arrows', t('graphArrows'))),
       ]),
-      section('layout', t('graphLayout'), [slider('center', t('graphCenter')), slider('repel', t('graphRepel')), slider('link', t('graphLink')), slider('distance', t('graphDistance'))]),
+      section('layout', t('graphLayout'), [slider('center', t('graphCenter'), t('graphCenterHelp')), slider('repel', t('graphRepel'), t('graphRepelHelp')), slider('link', t('graphLink'), t('graphLinkHelp')), slider('distance', t('graphDistance'), t('graphDistanceHelp'))]),
     );
   };
 }

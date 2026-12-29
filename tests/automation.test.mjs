@@ -431,7 +431,7 @@ test('宿主默认资讯恢复在工作区关联后、写入认领前复核最�
     const attached = [];
     let claimCalls = 0;
     const workspace = {
-      id: 'ws-tasks', path: '/tasks', sessionIds: attached,
+      id: 'ws-tasks', defaultEnvironmentId: 'env-tasks', sessionIds: attached,
       async attachSession(id) {
         attached.push(id);
         // 在工作区关联完成后立即注入最新目录冲突/不可用。
@@ -450,7 +450,7 @@ test('宿主默认资讯恢复在工作区关联后、写入认领前复核最�
             projections: async () => ({ asOfSeq: 0, values: { whalewingAutomation: null } }),
             resolveAgent: async () => ({ agent: fakeAgent }),
           };
-          if (name === 'workspaceRegistry') return { archivedSessionIds: [] };
+          if (name === 'workspaceRegistry') return { archivedSessionIds: [], environments: { mainDirectory: id => id === 'env-tasks' ? '/tasks' : undefined } };
           if (name === 'agents') return new Map([[pendingId, fakeAgent]]);
           if (name === 'commands') return {
             execute: async () => { claimCalls += 1; return { result: { kind: 'success', text: JSON.stringify({ action: 'automation_claim', purpose: 'news' }) } }; },
@@ -639,4 +639,85 @@ test('自建任务挂到专家名下：先给任务会话选好专家再准备�
   const plain = fixture();
   plain.dependencies.bindExpert = async () => { throw new Error('不该挂专家'); };
   await plain.create();
+});
+
+test('每日记忆工作区切换主目录：目录标出 outdatedReason=workspaces，保存刷新后恢复，伪造路径仍被拒收，已结束任务不标过期', async () => {
+  const h = fixture();
+  let workspaces = [{ workspaceId: 'a', path: '/dir-a', sessionIds: ['s-a'] }];
+  h.dependencies.listWorkspaces = async () => workspaces;
+  const scope = { mode: 'all', excludedWorkspaceIds: [] };
+  const { task } = await h.owner.manage({ action: 'create', sessionId: 'knowledge', purpose: 'knowledge', workspaceScope: scope, spec: { daily: { time: '01:00:00', time_zone: 'Asia/Shanghai' } } });
+  assert.equal((await h.owner.catalog()).tasks[0].outdated, undefined);
+
+  // 工作区切换主目录后，catalog 标出工作区目录漂移且不产生诊断错误；read 不带附加字段。
+  workspaces = [{ workspaceId: 'a', path: '/dir-b', sessionIds: ['s-a'] }];
+  const drifted = await h.owner.catalog();
+  assert.equal(drifted.issues.length, 0);
+  assert.equal(drifted.tasks[0].outdated, true);
+  assert.equal(drifted.tasks[0].outdatedReason, 'workspaces');
+  const read = await h.owner.manage({ action: 'read', sessionId: 'knowledge', id: task.id });
+  assert.equal(read.outdated, undefined);
+  assert.equal(read.outdatedReason, undefined);
+
+  // 点“刷新处理范围”走标准无 prompt/workspaceScope 的 update：按当前真实主目录重写范围载荷，清除过期标记。
+  const refreshed = await h.owner.manage({ action: 'update', sessionId: 'knowledge', id: task.id, expected: read.task, expectedStatus: 'active' });
+  assert.equal(refreshed.updated, true);
+  assert.ok(h.records[0].prompt.includes('/dir-b'));
+  assert.equal(h.records[0].prompt.includes('/dir-a'), false);
+  assert.deepEqual(automationPresentation(h.records[0].prompt).workspaceScope, scope);
+  const after = await h.owner.catalog();
+  assert.equal(after.tasks[0].outdated, undefined);
+  assert.equal(after.tasks[0].outdatedReason, undefined);
+
+  // 伪造路径同样标出工作区不一致，且启动早期工作区未加载时不误报或污染诊断。
+  h.records[0].prompt = h.records[0].prompt.replace('/dir-b', '/forged');
+  assert.equal((await h.owner.catalog()).tasks[0].outdatedReason, 'workspaces');
+  h.dependencies.listWorkspaces = async () => { throw Object.assign(new Error('尚未加载'), { code: 'WORKSPACE_UNAVAILABLE' }); };
+  const boot = await h.owner.catalog();
+  assert.equal(boot.issues.length, 0);
+  assert.equal(boot.tasks[0].outdated, undefined);
+
+  // 已结束任务（inactive）不标工作区过期。
+  h.dependencies.listWorkspaces = async () => workspaces;
+  h.records[0].status = 'inactive';
+  assert.equal((await h.owner.catalog()).tasks[0].outdated, undefined);
+});
+
+test('每日记忆指定工作区被移除：目录标出 outdatedReason=workspaces-missing 引导重新选择，不自动扩大范围', async () => {
+  const h = fixture();
+  let workspaces = [
+    { workspaceId: 'a', path: '/dir-a', sessionIds: ['s-a'] },
+    { workspaceId: 'b', path: '/dir-b', sessionIds: ['s-b'] },
+  ];
+  h.dependencies.listWorkspaces = async () => workspaces;
+  const { task } = await h.owner.manage({
+    action: 'create', sessionId: 'knowledge', purpose: 'knowledge',
+    workspaceScope: { mode: 'selected', workspaceIds: ['a', 'b'] },
+    spec: { daily: { time: '01:00:00', time_zone: 'Asia/Shanghai' } },
+  });
+  assert.equal((await h.owner.catalog()).tasks[0].outdated, undefined);
+
+  // 移除指定工作区 b：catalog 标出 workspaces-missing（而非可直接刷新的 workspaces），read 带宿主确认的 missingWorkspaceIds，直接不带范围 update 仍拒收 WORKSPACE_MISSING。
+  workspaces = [{ workspaceId: 'a', path: '/dir-a', sessionIds: ['s-a'] }];
+  const missing = await h.owner.catalog();
+  assert.equal(missing.tasks[0].outdated, true);
+  assert.equal(missing.tasks[0].outdatedReason, 'workspaces-missing');
+  const read = await h.owner.manage({ action: 'read', sessionId: 'knowledge', id: task.id });
+  assert.deepEqual(read.missingWorkspaceIds, ['b']);
+  assert.equal(read.task.missingWorkspaceIds, undefined, 'missingWorkspaceIds 不进入 expected');
+  await assert.rejects(
+    h.owner.manage({ action: 'update', sessionId: 'knowledge', id: task.id, expected: read.task, expectedStatus: 'active' }),
+    { code: 'WORKSPACE_MISSING' },
+  );
+
+  // 员工显式重新选择剩余工作区保存后清除过期标记，read 不再带 missingWorkspaceIds，且保持 selected 模式不扩大为 all。
+  const saved = await h.owner.manage({
+    action: 'update', sessionId: 'knowledge', id: task.id, expected: read.task, expectedStatus: 'active',
+    workspaceScope: { mode: 'selected', workspaceIds: ['a'] },
+  });
+  assert.equal(saved.updated, true);
+  assert.deepEqual(automationPresentation(h.records[0].prompt).workspaceScope, { mode: 'selected', workspaceIds: ['a'] });
+  assert.equal((await h.owner.catalog()).tasks[0].outdated, undefined);
+  assert.equal((await h.owner.catalog()).tasks[0].outdatedReason, undefined);
+  assert.equal((await h.owner.manage({ action: 'read', sessionId: 'knowledge', id: task.id })).missingWorkspaceIds, undefined);
 });

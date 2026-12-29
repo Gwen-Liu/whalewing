@@ -1,18 +1,22 @@
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { startDsh } from '../support/dsh.mjs';
+import { startFakeModel } from '../support/fake-model.mjs';
 import { launchBrowser, withPage, openWhaleWing, openTab, textOf, toast, drawer, modal, dialogButton, assistantFormKey } from '../support/browser.mjs';
 import { roles } from '../../content/roles.js';
 import { seedNotes, noteFolder, noteTitle } from '../support/assistant-fixture.mjs';
 import { zh as skillsText } from '../../features/skills/client-presentation.js';
 
-// 功能测试只测到“发出之前”：小鲸的发送按钮一次也不点。
+// 前面用例通过 guardSend 拦截发送不调模型；末尾用例使用本机假模型验证嵌入会话正文渲染、重开与新对话隔离（不调真实模型）。
 const proposal = skillsText.refinePrompt;
 const noteCount = 13;
 
-let dsh, browser;
-before(async () => { dsh = await startDsh({ seed: ({ vault }) => seedNotes(vault, noteCount) }); browser = await launchBrowser(); });
-after(async () => { await browser?.close(); await dsh?.stop(); });
+let dsh, browser, model;
+before(async () => {
+  model = await startFakeModel();
+  [dsh, browser] = await Promise.all([startDsh({ patch: model.patch, seed: ({ vault }) => seedNotes(vault, noteCount) }), launchBrowser()]);
+});
+after(async () => { await browser?.close(); await dsh?.stop(); await model?.stop(); });
 
 /** 记下发出的消息（session/prompt、排队消息）并直接拦下：就算产品出错想发，也到不了 DSH、更到不了模型。 */
 async function guardSend(page) {
@@ -125,9 +129,11 @@ test('把气泡拖到左下方松手后位置跟着变，刷新页面再进鲸�
     assert.equal(await panel(page).isVisible(), false, '拖动不会打开助手');
     await page.reload();
     await page.getByRole('button', { name: '鲸翼', exact: true }).first().click();
+    await page.waitForFunction(() => /^全部 [1-9]\d* 位$/.test(document.querySelector('nav.ww-roster .ww-roster-library')?.title ?? ''));
     await bubble(page).waitFor();
     assert.deepEqual(center(await bubble(page).boundingBox()), moved, '刷新后还在原处');
     await openTab(page, '知识积累');
+    await bubble(page).waitFor();
     assert.deepEqual(center(await bubble(page).boundingBox()), moved, '切换页签后还在原处');
   });
 });
@@ -340,6 +346,79 @@ test('小鲸面板右上角“…”：在个人知识页点“改名字、头�
     assert.equal(await textOf(detail.locator('.ww-expert-detail-body > p').first()), original, '概况里是总管的介绍');
     await page.keyboard.press('Escape');
     await detail.waitFor({ state: 'detached' });
+    assert.deepEqual(errors, []);
+  });
+});
+
+/** 断言嵌入会话正文中目标文本实际可见（非空盒），且不包含串话文本。 */
+async function assertVisibleReply(container, expected, forbidden = []) {
+  const flow = container.locator('[data-chat-flow]').first();
+  const target = flow.getByText(expected, { exact: false }).first();
+  await target.waitFor({ state: 'visible', timeout: 15_000 });
+  const box = await target.boundingBox();
+  assert.ok(box && box.width > 0 && box.height > 0, `正文元素应实际可见：${expected}`);
+  const body = await flow.innerText();
+  for (const text of forbidden) assert.equal(body.includes(text), false, `不应串入其他会话正文：${text}`);
+}
+
+// 回归：DSH 0.4.0 嵌入会话需声明 conversation retain 子要素；验证小鲸助手正文实际可见，收起重开、刷新重开均不空白，新对话不串话。
+test('小鲸助手嵌入会话显示已有回复正文，收起重开、刷新重开不空白且新对话不串话', async t => {
+  const firstPrompt = '请确认第一轮核对结果';
+  const firstReply = '小鲸首轮正文：已完成本地校验与清单整理。';
+  const secondPrompt = '请开启一段新的独立讨论';
+  const secondReply = '小鲸新对话正文：第二段独立回复已生成。';
+  const replyFor = body => {
+    const joined = (body.messages ?? []).map(item => typeof item.content === 'string' ? item.content : JSON.stringify(item.content ?? '')).join('\n');
+    if (joined.includes(secondPrompt)) return { text: secondReply };
+    if (joined.includes(firstPrompt)) return { text: firstReply };
+    return { text: '好的。' };
+  };
+  model.script(...Array(6).fill(replyFor));
+  await withPage(browser, t, async ({ page, errors, external }) => {
+    await openWhaleWing(page, dsh.url, { assistant: 'float' });
+    await bubble(page).click();
+    await panel(page).waitFor();
+    const startBtn = panel(page).getByRole('button', { name: '开始与小鲸协作', exact: true });
+    if (await startBtn.isVisible().catch(() => false)) await startBtn.click();
+    await composer(page).waitFor();
+    await composer(page).fill(firstPrompt);
+    await tool(page, '发送消息').click();
+    await assertVisibleReply(panel(page), firstPrompt);
+    await assertVisibleReply(panel(page), firstReply, [secondReply]);
+
+    // 收起再打开：正文不空白
+    await tool(page, '收起助手').click();
+    await bubble(page).waitFor();
+    await bubble(page).click();
+    await panel(page).waitFor();
+    await assertVisibleReply(panel(page), firstReply, [secondReply]);
+
+    // 刷新页面重新进入鲸翼，等工作台初始刷新完成后再打开小鲸：自动接上已有持久化会话且正文正常可见
+    const prevSession = await panel(page).locator('[data-conversation-session]').getAttribute('data-conversation-session');
+    const reloaded = page.waitForResponse(r => r.url().includes('/api/whalewingAutomation/manageAutomation') && r.ok()).catch(() => {});
+    await page.reload();
+    await page.getByRole('button', { name: '鲸翼', exact: true }).first().click();
+    await page.waitForFunction(() => /^全部 [1-9]\d* 位$/.test(document.querySelector('nav.ww-roster .ww-roster-library')?.title ?? ''));
+    await reloaded;
+    await page.waitForFunction(() => [...document.querySelectorAll('section.ww-experts button')].some(btn => btn.textContent.includes('开始新任务') && !btn.disabled));
+    await bubble(page).waitFor();
+    await bubble(page).click();
+    await panel(page).waitFor();
+    await assertVisibleReply(panel(page), firstReply, [secondReply]);
+
+    // 新建一段小鲸对话：等会话切换完成再发第二条消息，显示新回复且不串入旧会话正文
+    await tool(page, '新对话').click();
+    await page.waitForFunction(oldId => {
+      const el = document.querySelector('aside.ww-assistant [data-conversation-session]');
+      const id = el?.getAttribute('data-conversation-session');
+      return Boolean(id && id !== oldId);
+    }, prevSession);
+    await composer(page).waitFor();
+    await composer(page).fill(secondPrompt);
+    await tool(page, '发送消息').click();
+    await assertVisibleReply(panel(page), secondReply, [firstReply]);
+
+    assert.deepEqual(external, []);
     assert.deepEqual(errors, []);
   });
 });

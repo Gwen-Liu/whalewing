@@ -45,7 +45,9 @@ export default class AutomationHost extends Service {
         abort(signal);
         const session = ctx.sessions.get(sessionId);
         if (!session || !await ctx.sessions.flush(session)) fail('PERSISTENCE', '自动任务用途尚未确认持久化，请保留原会话并回读');
+        await this.verifySessionWorkspace(sessionId, signal);
       },
+      confirmWorkspace: (sessionId, signal) => this.verifySessionWorkspace(sessionId, signal),
       bindExpert: (sessionId, expertId, title, signal) => this.bindExpert(sessionId, expertId, title, signal),
       prepareModel: (sessionId, signal) => {
         const experts = ctx.get('whalewingExperts');
@@ -176,11 +178,13 @@ export default class AutomationHost extends Service {
   async claimTaskSession(sessionId, purpose, signal, fresh = false, owner, beforeClaim) {
     const label = purposeLabel[purpose];
     const controller = this.ctx.get('sessionController');
-    const workspace = await this.taskWorkspace(signal);
-    const location = workspace ? { workspaceId: workspace.id } : { cwd: await this.taskDirectory(signal) };
+    const taskDir = await this.taskDirectory(signal);
     abort(signal);
     let agent;
     if (fresh) {
+      const workspace = await this.taskWorkspace(signal);
+      const location = workspace ? { workspaceId: workspace.id } : { cwd: taskDir };
+      abort(signal);
       const created = await controller.create({ sessionId, ...location, agentPreset: 'standard' });
       assertCreatedSession(created, sessionId);
       if (created.agentPreset !== 'standard') fail('AUTOMATION_IDENTITY', `${label}会话身份尚未确认`);
@@ -197,11 +201,23 @@ export default class AutomationHost extends Service {
         throw resolved.error;
       }
       agent = resolved.agent;
-      const expectedCwd = workspace?.path || await this.taskDirectory(signal);
-      if (agent.session.header.cwd !== expectedCwd) throw sessionIssue('session/conflict', '原会话工作目录与定时任务目录不同，请打开原会话核对', sessionId, 'open');
-      if (workspace) {
-        await workspace.attachSession(sessionId);
-        if (!workspace.sessionIds.includes(sessionId)) throw sessionIssue('SESSION_UNCONFIRMED', '原会话工作区关联还没确认，请重新检查', sessionId);
+      if (agent.session.header.cwd !== taskDir) throw sessionIssue('session/conflict', '原会话工作目录与定时任务目录不同，请打开原会话核对', sessionId, 'open');
+      // DSH 0.4.0 允许多个工作区共用主目录，且 attachSession 禁止把已有归属的会话挂到另一个工作区；
+      // 恢复已有会话时先按会话查真实归属工作区并核对其主目录，仅在尚未归属任何工作区时按任务目录补关联。
+      const existing = typeof registry.resolveBySession === 'function' ? registry.resolveBySession(sessionId) : undefined;
+      if (existing) {
+        const ownerDir = registry.environments.mainDirectory(existing.defaultEnvironmentId);
+        if (ownerDir !== taskDir) throw sessionIssue('session/conflict', '原会话所属工作区的主目录与定时任务目录不同，请打开原会话核对', sessionId, 'open');
+        if (!existing.sessionIds.includes(sessionId)) {
+          await existing.attachSession(sessionId);
+          if (!existing.sessionIds.includes(sessionId)) throw sessionIssue('SESSION_UNCONFIRMED', '原会话工作区关联还没确认，请重新检查', sessionId);
+        }
+      } else {
+        const workspace = await this.taskWorkspace(signal);
+        if (workspace) {
+          await workspace.attachSession(sessionId);
+          if (!workspace.sessionIds.includes(sessionId)) throw sessionIssue('SESSION_UNCONFIRMED', '原会话工作区关联还没确认，请重新检查', sessionId);
+        }
       }
     }
     abort(signal);
@@ -251,6 +267,28 @@ export default class AutomationHost extends Service {
     if (typeof controller?.rename === 'function') {
       try { await controller.rename({ sessionId, title: `${expert.name} · ${title}` }); }
       catch { /* 标题只方便查找，设不上不影响任务。 */ }
+    }
+  }
+
+  /**
+   * 在宿主侧以 workspaceRegistry 为准核对任务会话的实际归属工作区当前主目录与会话 cwd 一致；
+   * 在最后一次异步路径规范化之后重读归属与主目录，确保紧邻 schedule.create() 提交前不留异步竞态窗口。
+   */
+  async verifySessionWorkspace(sessionId, signal) {
+    abort(signal);
+    const registry = this.ctx.get('workspaceRegistry');
+    if (!registry || typeof registry.resolveBySession !== 'function' || typeof registry.environments?.mainDirectory !== 'function') return;
+    const session = this.ctx.sessions.get(sessionId);
+    if (!session) fail('PERSISTENCE', '自动任务会话已释放，请保留原会话并回读');
+    const cwd = session.header?.cwd;
+    if (typeof cwd !== 'string' || !cwd.trim()) return;
+    let canonicalCwd = cwd;
+    try { canonicalCwd = await realpath(cwd); } catch { /* 目录不可解析时按原值比较，防止放行失效目录 */ }
+    abort(signal);
+    const owner = registry.resolveBySession(sessionId);
+    if (!owner || !owner.defaultEnvironmentId) return;
+    if (registry.environments.mainDirectory(owner.defaultEnvironmentId) !== canonicalCwd) {
+      throw sessionIssue('session/conflict', '原会话所属工作区的主目录与会话目录不同，请打开原会话核对', sessionId, 'open');
     }
   }
 

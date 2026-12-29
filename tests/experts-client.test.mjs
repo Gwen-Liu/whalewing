@@ -13,7 +13,7 @@ const button = (tree, label) => {
 const pane = (f, name) => {
   nodes(f.render()).find(node => node.type === 'button' && String(node.props.className).includes('ww-roster-library')).props.onClick();
   nodes(f.render()).find(node => node.type === 'button' && node.props['aria-label'] === `打开${name}`).props.onClick();
-  const found = nodes(f.render()).find(node => node.type === 'section' && node.props['aria-label'] === `${name}说的话`);
+  const found = nodes(f.render()).find(node => node.type === 'section' && node.props['aria-label'] === `${name}的工作区`);
   assert.ok(found, `中间那栏是${name}`);
   return found;
 };
@@ -68,7 +68,7 @@ test('由内置专家转来的自定义专家同时有恢复原版和删除；�
   const editor = nodes(f.render()).find(node => typeof node.type === 'function' && node.type.name === 'ExpertEditor');
   const render = f.isolate(editor); render(); f.flushEffects(); await new Promise(setImmediate);
   const notice = nodes(render()).find(node => node.type === 'p' && node.props.className === 'ww-notice');
-  assert.match(text(notice), /^原版有更新：提示词。/);
+  assert.match(text(notice), /^内置原版有更新：提示词。/);
 });
 
 // 2026-11-05 助手名称：扩展给小鲸起名后，界面上写着小鲸的地方跟着换；编辑小鲸时名字只读，扩展撤销后恢复。

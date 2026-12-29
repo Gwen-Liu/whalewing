@@ -53,7 +53,7 @@ export function createAiWebView(React, { useDiscard = ({ onClose }) => [onClose,
         const value = await manageAiWeb(removing ? { action: 'remove', id: identity.current.id, expectedRevision: identity.current.revision } : { action: 'save', id: identity.current.id, expectedRevision: identity.current.revision, entry: draft }, controller.signal);
         if (!alive.current) return;
         const actual = value.entries.find(item => item.id === identity.current.id);
-        if (removing ? !!actual : !actual || actual.revision <= identity.current.revision) throw new Error('保存读回未确认，请刷新核对；表单已保留');
+        if (removing ? !!actual : !actual || actual.revision <= identity.current.revision) throw new Error('保存结果尚未确认，请刷新核对；表单内容已保留');
         onSaved(value.entries); onClose();
         notify?.(removing ? `已删除“${entry.name}”` : entry ? `已保存“${draft.name.trim()}”的修改` : `已添加“${draft.name.trim()}”`);
       } catch (reason) {
@@ -74,16 +74,16 @@ export function createAiWebView(React, { useDiscard = ({ onClose }) => [onClose,
     const submit = h('button', { type: 'submit', form: formId, disabled: busy || uploading || !!recovery, className: removing ? 'ww-danger' : 'ww-primary' }, busy ? '正在保存…' : uploading ? '正在检查头像…' : removing ? '确认删除' : entry ? '保存修改' : '添加');
     const recoveryNotice = recovery && h('p', { className: 'ww-notice' }, '发现已保存的版本，当前输入仍保留', h('button', { type: 'button', disabled: busy, onClick: () => { identity.current = recovery; setDraft({ name: recovery.name, url: recovery.url, description: recovery.description, avatar: recovery.avatar }); setRecovery(null); setError(''); } }, '加载已保存版本'));
     // 删除是居中确认框，按钮跟在说明后面；添加、编辑是右侧抽屉，和外壳 Drawer、专家抽屉同一种结构：正文滚动，底部按钮固定。
-    const body = removing ? [h('form', { id: formId, onSubmit: save, className: 'ww-editor-body' }, h('p', null, `确认删除“${entry.name}”？网站账号及浏览器会话保持不变`), recoveryNotice, h('footer', { className: 'ww-dialog-actions' }, cancel, submit))] : [
+    const body = removing ? [h('form', { id: formId, onSubmit: save, className: 'ww-editor-body' }, h('p', null, `确认从入口列表删除“${entry.name}”？仅移除该自定义入口，网站账号和浏览器会话保持不变。`), recoveryNotice, h('footer', { className: 'ww-dialog-actions' }, cancel, submit))] : [
       h('form', { id: formId, onSubmit: save, className: 'ww-editor-body' },
         h('div', { className: 'ww-avatar-picker' }, plain(draft), h('div', { className: 'ww-avatar-side' },
-          h('div', { className: 'ww-avatar-actions' }, h('label', { className: 'ww-avatar-upload' }, '上传头像', h('input', { type: 'file', accept: 'image/png,image/jpeg,image/webp', disabled: busy || uploading, onChange: upload })), h('button', { type: 'button', disabled: busy || uploading, onClick: () => update('avatar', null) }, '使用名字首字')),
+          h('div', { className: 'ww-avatar-actions' }, h('label', { className: 'ww-avatar-upload' }, '上传头像', h('input', { type: 'file', accept: 'image/png,image/jpeg,image/webp', disabled: busy || uploading, onChange: upload })), h('button', { type: 'button', disabled: busy || uploading, onClick: () => update('avatar', null) }, '使用名称首字')),
           h('p', { className: 'ww-help' }, 'PNG、JPEG 或 WebP，不超过 512 KiB；宽和高均须小于 300 像素'))),
-        ...[['name', '名字', 80], ['url', '网址', 2048], ['description', '描述（选填）', 400]].map(([key, label, maxLength]) => h('label', { key, className: 'ww-field' }, label, h('input', { type: key === 'url' ? 'url' : 'text', required: key !== 'description', autoFocus: key === 'name', maxLength, value: draft[key], disabled: busy, placeholder: key === 'url' ? 'https://…' : '', onChange: event => update(key, event.target.value) })))),
+        ...[['name', '名称', 80], ['url', '网址', 2048], ['description', '说明（选填）', 400]].map(([key, label, maxLength]) => h('label', { key, className: 'ww-field' }, label, h('input', { type: key === 'url' ? 'url' : 'text', required: key !== 'description', autoFocus: key === 'name', maxLength, value: draft[key], disabled: busy, placeholder: key === 'url' ? 'https://…' : '', onChange: event => update(key, event.target.value) })))),
       recoveryNotice,
       h('footer', { className: 'ww-row' }, cancel, submit)];
     return h(React.Fragment, null, h('dialog', { ref: dialog, className: removing ? 'ww-modal ww-confirm ww-page' : 'ww-editor ww-page', 'aria-label': removing ? '删除 AI 入口' : entry ? '编辑 AI 入口' : '添加 AI 入口', onCancel: event => { event.preventDefault(); close(); }, onClick: event => { if (event.target === event.currentTarget) { const rect = event.currentTarget.getBoundingClientRect(); if (event.clientX < rect.left || event.clientX > rect.right || event.clientY < rect.top || event.clientY > rect.bottom) close(); } } },
-      h('header', { className: 'ww-header' }, h('h2', null, removing ? '删除 AI 入口' : entry ? '编辑 AI 入口' : '添加 AI 入口'), h('button', { type: 'button', disabled: busy, onClick: close, 'aria-label': '关闭 AI 入口编辑' }, '×')),
+      h('header', { className: 'ww-header' }, h('h2', null, removing ? '删除 AI 入口' : entry ? '编辑 AI 入口' : '添加 AI 入口'), h('button', { type: 'button', disabled: busy, onClick: close, 'aria-label': '关闭' }, '×')),
       ...body), discard);
   }
   /**
@@ -104,7 +104,7 @@ export function createAiWebView(React, { useDiscard = ({ onClose }) => [onClose,
     const has = note => chosen.some(item => item.path === note.path);
     const toggle = note => {
       if (has(note)) return setChosen(chosen.filter(item => item.path !== note.path));
-      if (chosen.length >= askLimits.notes) return notify?.(`一次最多带 ${askLimits.notes} 篇笔记`, { kind: 'error' });
+      if (chosen.length >= askLimits.notes) return notify?.(`一次最多附带 ${askLimits.notes} 篇笔记`, { kind: 'error' });
       setChosen([...chosen, { path: note.path, title: note.title }]);
     };
     // 已经勾上、但这次没搜出来的也列着，免得看不到自己带了什么。
@@ -112,14 +112,14 @@ export function createAiWebView(React, { useDiscard = ({ onClose }) => [onClose,
     const row = note => h('li', { key: note.path, role: 'option', 'aria-selected': has(note) }, h('button', { type: 'button', onClick: () => toggle(note) },
       h('i', { className: 'ww-pick-mark', 'aria-hidden': true }, has(note) && h(Glyph, { name: 'check', size: 12 })),
       h('span', null, note.title), h('small', null, note.path.includes('/') ? note.path.slice(0, note.path.lastIndexOf('/')) : '')));
-    return h(Modal, { title: '带上哪几篇笔记', onClose, className: 'ww-switcher ww-ai-notes' },
+    return h(Modal, { title: '选择参考笔记', onClose, className: 'ww-switcher ww-ai-notes' },
       h('label', { className: 'ww-search ww-switcher-input' }, h(Glyph, { name: 'findfile', size: 16 }),
-        h('input', { value: query, autoFocus: true, placeholder: '搜笔记名字或内容', 'aria-label': '搜笔记', spellCheck: false, autoComplete: 'off', onChange: event => setQuery(event.target.value) })),
+        h('input', { value: query, autoFocus: true, placeholder: '搜索笔记标题或正文', 'aria-label': '搜索笔记', spellCheck: false, autoComplete: 'off', onChange: event => setQuery(event.target.value) })),
       h('ul', { role: 'listbox', 'aria-multiselectable': true, 'aria-label': '笔记', className: 'ww-switcher-list' },
-        list === null ? h('li', { className: 'ww-switcher-empty' }, h('span', { className: 'ww-spinner', role: 'status', 'aria-label': '正在读笔记' }))
-          : rows.length ? rows.map(row) : h('li', { className: 'ww-switcher-empty', role: 'status' }, query.trim() ? '没搜到，换个词试试' : '知识积累里还没有笔记')),
-      h('footer', { className: 'ww-dialog-actions' }, h('span', { className: 'ww-switcher-foot' }, `已选 ${chosen.length} 篇，最多 ${askLimits.notes} 篇；带出去的是正文，不带属性`),
-        h('button', { type: 'button', onClick: onClose }, '取消'), h('button', { type: 'button', className: 'ww-primary', onClick: () => onDone(chosen) }, '选好了')));
+        list === null ? h('li', { className: 'ww-switcher-empty' }, h('span', { className: 'ww-spinner', role: 'status', 'aria-label': '正在读取笔记' }))
+          : rows.length ? rows.map(row) : h('li', { className: 'ww-switcher-empty', role: 'status' }, query.trim() ? '没有匹配的笔记，请换个关键词重试' : '知识积累中暂无笔记')),
+      h('footer', { className: 'ww-dialog-actions' }, h('span', { className: 'ww-switcher-foot' }, `已选 ${chosen.length} 篇（最多 ${askLimits.notes} 篇）；仅附带正文，不包含属性信息`),
+        h('button', { type: 'button', onClick: onClose }, '取消'), h('button', { type: 'button', className: 'ww-primary', onClick: () => onDone(chosen) }, '确认选择')));
   }
   // 工具栏是当前工作台的只读投影，不取得会话、登录或导航的第二 owner。
   let toolbar = null;
@@ -184,7 +184,7 @@ export function createAiWebView(React, { useDiscard = ({ onClose }) => [onClose,
     const pending = useRef(null), live = useRef(active);
     live.current = active;
     const back = () => { if (live.current) { pending.current?.abort(new Error('已返回工作台')); restoreBrowser?.(); } };
-    const cancel = () => { pending.current?.abort(new Error('员工取消打开')); setBusy(false); };
+    const cancel = () => { pending.current?.abort(new Error('已取消打开')); setBusy(false); };
     useEffect(() => {
       live.current = active;
       if (!active) { pending.current?.abort(new Error('已离开 AI 网页')); setBusy(false); }
@@ -263,7 +263,7 @@ export function createAiWebView(React, { useDiscard = ({ onClose }) => [onClose,
     const lineupEntries = lineup.map(id => catalog.find(entry => entry.id === id)).filter(Boolean);
     const pick = entry => {
       if (lineup.includes(entry.id)) return setLineup(lineup.filter(id => id !== entry.id));
-      if (lineupEntries.length >= askLimits.entries) return notify?.(`一次最多发给 ${askLimits.entries} 家`, { kind: 'error' });
+      if (lineupEntries.length >= askLimits.entries) return notify?.(`一次最多选择 ${askLimits.entries} 个网站`, { kind: 'error' });
       setLineup([...lineupEntries.map(item => item.id), entry.id]);
     };
     // 两种卡片：选了场景是大卡（头像、名字、称号、这件事上的拿手戏）；“全部”是名录里的小块（只有头像和名字，拿手戏放在悬停说明里），
@@ -279,7 +279,7 @@ export function createAiWebView(React, { useDiscard = ({ onClose }) => [onClose,
           avatar(entry), h('span', { className: 'ww-ai-name' }, h('strong', null, entry.name), (!mini || entry.id === selected) && h('small', null, entry.id === selected ? '正在用' : who))),
         !mini && line && h('p', { className: 'ww-ai-line' }, line),
         h('div', { className: 'ww-ai-ops' },
-          ask && h('button', { type: 'button', className: 'ww-ai-pick', 'aria-pressed': picked, disabled: sending || !active, onClick: () => pick(entry), title: picked ? '不发给它' : '加进提问台', 'aria-label': `${picked ? '从提问台去掉' : '加进提问台'} ${entry.name}` }, picked ? '✓' : '+'),
+          ask && h('button', { type: 'button', className: 'ww-ai-pick', 'aria-pressed': picked, disabled: sending || !active, onClick: () => pick(entry), title: picked ? '移出提问台' : '加入提问台', 'aria-label': `${picked ? '移出提问台' : '加入提问台'} ${entry.name}` }, picked ? '✓' : '+'),
           !entry.builtin && entryMenu(entry)),
         // 大卡底边一道水纹，和专家卡同一种点缀（2026-11-02 补齐设计稿）；名录里的小块太小，不加点缀。
         !mini && h('i', { className: 'ww-orn-wave', 'aria-hidden': true }));
@@ -305,8 +305,8 @@ export function createAiWebView(React, { useDiscard = ({ onClose }) => [onClose,
       });
     const buildText = async () => composeAiAsk({ question, background: withBackground ? await ask.loadBackground() : '', notes: notes.length ? await ask.loadNotes(notes.map(note => note.path)) : [] });
     const ready = () => {
-      if (!question.trim()) { notify?.('先写下想问的', { kind: 'error' }); return false; }
-      if (!lineupEntries.length) { notify?.('先选发给谁：点下面卡片右上角的“+”', { kind: 'error' }); return false; }
+      if (!question.trim()) { notify?.('请先输入提问内容', { kind: 'error' }); return false; }
+      if (!lineupEntries.length) { notify?.('请先选择目标网站：点击下方卡片右上角的“+”', { kind: 'error' }); return false; }
       return true;
     };
     const send = async prepared => {
@@ -345,50 +345,50 @@ export function createAiWebView(React, { useDiscard = ({ onClose }) => [onClose,
     };
     const keepAsk = () => {
       if (savingAskRef.current || !ready()) return;
-      if (saved.length >= askLimits.saved) return notify?.(`常用问法最多保存 ${askLimits.saved} 条，请先删除不需要的`, { kind: 'error' });
+      if (saved.length >= askLimits.saved) return notify?.(`常用提问最多保存 ${askLimits.saved} 条，请先删除不需要的条目`, { kind: 'error' });
       const base = [...(question.split(/\r?\n/).map(line => line.trim()).find(Boolean) || '')].slice(0, 12).join('');
       let name = base, suffix = 2;
       while (saved.some(item => item.name === name)) name = `${base} ${suffix++}`;
       const next = [...saved, { name, question: question.trim(), entries: lineupEntries.map(entry => entry.id), background: withBackground, notes }];
-      return saveAskList(next, () => notify?.(`已存成常用问法“${name}”`));
+      return saveAskList(next, () => notify?.(`已保存为常用提问“${name}”`));
     };
     const useAsk = item => {
       setQuestion(item.question || ''); setLineup((item.entries ?? []).filter(id => catalog.some(entry => entry.id === id)));
       setWithBackground(Boolean(item.background)); setNotes(item.notes ?? []); notify?.(`已套用“${item.name}”`);
     };
-    const dropAsk = name => { const next = saved.filter(item => item.name !== name); return saveAskList(next, () => { setDialog(null); notify?.(`已删除常用问法“${name}”`); }); };
+    const dropAsk = name => { const next = saved.filter(item => item.name !== name); return saveAskList(next, () => { setDialog(null); notify?.(`已删除常用提问“${name}”`); }); };
     const carried = withBackground || notes.length > 0, idle = sending || !active;
     const desk = ask && h('section', { className: 'ww-ai-desk', 'aria-label': '提问台' },
-      h('div', { className: 'ww-ai-desk-top' }, h('h3', null, '提问台'), h('span', null, '问题写一次，带着你的背景，发给几家'), h('i', { className: 'ww-cloud', 'aria-hidden': true })),
-      h('textarea', { value: question, rows: 2, disabled: idle, placeholder: '想问什么？写在这里，Ctrl Enter 发出去', 'aria-label': '想问什么', onChange: event => setQuestion(event.target.value),
+      h('div', { className: 'ww-ai-desk-top' }, h('h3', null, '提问台'), h('span', null, '写一次问题，可附带背景与笔记，复制后打开多个网站'), h('i', { className: 'ww-cloud', 'aria-hidden': true })),
+      h('textarea', { value: question, rows: 2, disabled: idle, placeholder: '输入提问内容，按 Ctrl+Enter 复制并打开已选网站', 'aria-label': '提问内容', onChange: event => setQuestion(event.target.value),
         onKeyDown: event => { if (event.key === 'Enter' && (event.ctrlKey || event.metaKey)) { event.preventDefault(); void send(); } } }),
-      h('div', { className: 'ww-ai-desk-row' }, h('span', { className: 'ww-ai-label' }, '带上'),
-        h('button', { type: 'button', className: 'ww-chip ww-ai-tick', 'aria-pressed': withBackground, disabled: idle, title: '知识积累里的《关于我》', onClick: () => setWithBackground(!withBackground) }, '我的背景'),
-        h('button', { type: 'button', className: 'ww-chip ww-ai-tick', 'aria-pressed': notes.length > 0, disabled: idle, 'aria-haspopup': 'dialog', onClick: () => setDialog({ kind: 'notes' }) }, notes.length ? `笔记 · ${notes.length} 篇` : '笔记')),
-      h('div', { className: 'ww-ai-desk-row' }, h('span', { className: 'ww-ai-label' }, '发给'),
-        lineupEntries.length ? lineupEntries.map(entry => h('span', { key: entry.id, className: 'ww-ai-to' }, entry.name, h('button', { type: 'button', disabled: idle, onClick: () => pick(entry), 'aria-label': `不发给 ${entry.name}` }, '×')))
-          : h('span', { className: 'ww-muted' }, '还没选。点下面卡片右上角的“+”'),
+      h('div', { className: 'ww-ai-desk-row' }, h('span', { className: 'ww-ai-label' }, '附带资料'),
+        h('button', { type: 'button', className: 'ww-chip ww-ai-tick', 'aria-pressed': withBackground, disabled: idle, title: '知识积累中的《关于我》', onClick: () => setWithBackground(!withBackground) }, '我的背景'),
+        h('button', { type: 'button', className: 'ww-chip ww-ai-tick', 'aria-pressed': notes.length > 0, disabled: idle, 'aria-haspopup': 'dialog', onClick: () => setDialog({ kind: 'notes' }) }, notes.length ? `参考笔记 · ${notes.length} 篇` : '参考笔记')),
+      h('div', { className: 'ww-ai-desk-row' }, h('span', { className: 'ww-ai-label' }, '目标网站'),
+        lineupEntries.length ? lineupEntries.map(entry => h('span', { key: entry.id, className: 'ww-ai-to' }, entry.name, h('button', { type: 'button', disabled: idle, onClick: () => pick(entry), 'aria-label': `移出 ${entry.name}` }, '×')))
+          : h('span', { className: 'ww-muted' }, '尚未选择网站，请点击下方卡片右上角的“+”'),
         h('span', { className: 'ww-ai-grow' }),
-        h('button', { type: 'button', className: 'ww-ai-link', disabled: idle, 'aria-haspopup': 'dialog', onClick: preview }, '看一眼要发的内容'),
-        h('button', { type: 'button', className: 'ww-primary', disabled: idle || busy || !lineupEntries.length, onClick: () => send() }, sending ? '正在准备…' : lineupEntries.length ? `发给 ${lineupEntries.length} 家` : '发给…')),
-      h('div', { className: 'ww-ai-desk-foot' }, h('span', { className: 'ww-ai-label' }, '常用问法'),
+        h('button', { type: 'button', className: 'ww-ai-link', disabled: idle, 'aria-haspopup': 'dialog', onClick: preview }, '预览提问内容'),
+        h('button', { type: 'button', className: 'ww-primary', disabled: idle || busy || !lineupEntries.length, onClick: () => send() }, sending ? '正在准备…' : lineupEntries.length ? `复制并打开 ${lineupEntries.length} 个网站` : '复制并打开网页')),
+      h('div', { className: 'ww-ai-desk-foot' }, h('span', { className: 'ww-ai-label' }, '常用提问'),
         ...saved.map(item => h('span', { key: item.name, className: 'ww-ai-saved' },
           h('button', { type: 'button', disabled: idle || savingAsk, onClick: () => useAsk(item), title: item.question }, item.name),
-          h('button', { type: 'button', disabled: idle || savingAsk, onClick: () => setDialog({ kind: 'drop', name: item.name }), 'aria-label': `删除常用问法 ${item.name}` }, '×'))),
-        h('button', { type: 'button', className: 'ww-chip ww-ai-keep', disabled: idle || savingAsk, onClick: keepAsk }, '+ 把这一问存成常用')),
-      h('p', { className: 'ww-ai-desk-safe' }, carried ? '带了背景或笔记：内容只放进剪贴板，不放进网址。发之前可以先看一眼。' : '问题放进剪贴板，进去按 Ctrl V，再按发送。'));
+          h('button', { type: 'button', disabled: idle || savingAsk, onClick: () => setDialog({ kind: 'drop', name: item.name }), 'aria-label': `删除常用提问 ${item.name}` }, '×'))),
+        h('button', { type: 'button', className: 'ww-chip ww-ai-keep', disabled: idle || savingAsk, onClick: keepAsk }, '保存为常用提问')),
+      h('p', { className: 'ww-ai-desk-safe' }, carried ? '已附带背景或笔记：完整内容仅复制到剪贴板，不会写入网址；可在“预览提问内容”中确认，打开网页后按 Ctrl+V 粘贴并发送。' : '完整内容将复制到剪贴板并打开对应网站，请在各网站按 Ctrl+V 粘贴并发送。'));
     const dialogs = active && ask && dialog && (dialog.kind === 'notes' ? h(NotePicker, { ask, picked: notes, notify, onClose: () => setDialog(null), onDone: value => { setNotes(value); setDialog(null); } })
-      : dialog.kind === 'preview' ? h(Modal, { title: '发之前看一眼', busy: sending, onClose: () => setDialog(null), className: 'ww-ai-preview' }, h('div', { className: 'ww-ai-preview-body' },
-        h('p', { className: 'ww-muted' }, `下面是要带过去的全部内容，共 ${dialog.text.length} 个字。${carried ? '里面有你的背景或笔记，只放进剪贴板，不放进网址。' : ''}`),
+      : dialog.kind === 'preview' ? h(Modal, { title: '预览提问内容', busy: sending, onClose: () => setDialog(null), className: 'ww-ai-preview' }, h('div', { className: 'ww-ai-preview-body' },
+        h('p', { className: 'ww-muted' }, `以下为将复制到剪贴板的完整内容，共 ${dialog.text.length} 个字符。${carried ? '包含背景或笔记，不会写入网址。' : ''}`),
         h('pre', { className: 'ww-ai-payload', tabIndex: 0 }, dialog.text),
-        h('p', { className: 'ww-muted' }, `发给：${lineupEntries.map(entry => entry.name).join('、')}。放进剪贴板后依次打开，进去按 Ctrl V，再按发送。`),
+        h('p', { className: 'ww-muted' }, `目标网站：${lineupEntries.map(entry => entry.name).join('、')}。点击确认后将复制到剪贴板并依次打开，请在各网站按 Ctrl+V 粘贴并发送。`),
         h('footer', { className: 'ww-dialog-actions' }, h('button', { type: 'button', disabled: sending, onClick: () => setDialog(null) }, '取消'),
-          h('button', { type: 'button', className: 'ww-primary', disabled: sending, onClick: () => send(dialog.text) }, sending ? '正在准备…' : `复制并打开 ${lineupEntries.length} 家`))))
-        : h(ConfirmDialog, { title: '删除常用问法', message: `确认删除“${dialog.name}”？只删这条常用问法，已经存的笔记不动。`, confirmLabel: '确认删除', cancelLabel: '取消', danger: true, busy: savingAsk, onCancel: () => setDialog(null), onConfirm: () => dropAsk(dialog.name) }));
+          h('button', { type: 'button', className: 'ww-primary', disabled: sending, onClick: () => send(dialog.text) }, sending ? '正在准备…' : `复制并打开 ${lineupEntries.length} 个网站`))))
+        : h(ConfirmDialog, { title: '删除常用提问', message: `确认删除常用提问“${dialog.name}”？仅删除这条本机模板，已保存的知识库笔记不受影响。`, confirmLabel: '确认删除', cancelLabel: '取消', danger: true, busy: savingAsk, onCancel: () => setDialog(null), onConfirm: () => dropAsk(dialog.name) }));
     return h('section', { hidden: !active, 'aria-label': 'AI 网页', className: 'ww-ai-web' },
-      h('header', { className: 'ww-pagehead' }, h('div', null, h('h2', null, 'AI 网页'), h('p', null, current ? `正在用 ${current.name} · 登录和额度由各家决定，鲸翼不读 Cookie` : `${catalog.length} 个入口 · 登录和额度由各家决定，鲸翼不读 Cookie`)),
+      h('header', { className: 'ww-pagehead' }, h('div', null, h('h2', null, 'AI 网页'), h('p', null, current ? `正在用 ${current.name} · 登录与额度由对应网站提供，鲸翼不读取 Cookie` : `${catalog.length} 个入口 · 登录与额度由对应网站提供，鲸翼不读取 Cookie`)),
         h('div', { className: 'ww-pagehead-actions' }, status,
-          h('label', { className: 'ww-ai-search' }, h('span', null, '查找 AI'), h('input', { type: 'search', value: query, placeholder: '名字、厂商或拿手戏', onChange: event => setQuery(event.target.value) })),
+          h('label', { className: 'ww-ai-search' }, h('span', null, '查找 AI'), h('input', { type: 'search', value: query, placeholder: '搜索名称、厂商或擅长场景', onChange: event => setQuery(event.target.value) })),
           current && h('button', { type: 'button', className: 'ww-primary', disabled: busy || !active, onClick: resume }, '继续使用'))),
       desk, sceneRow,
       // 名录和选了场景后的大卡都放进一块，在这块里滚，页面本身一屏放得下。

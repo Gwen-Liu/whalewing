@@ -195,7 +195,7 @@ export function createAiWebClient(bridge, t, z, workbenchSession, knowledge) {
         copied = document.execCommand('copy');
       } catch { copied = false; }
       finally { area?.remove(); }
-      if (!copied) throw failure('没能放进剪贴板（DSH 或系统没放行）。请点“看一眼要发的内容”，在里面全选后自己复制', 'clipboard_denied');
+      if (!copied) throw failure('未能写入剪贴板（DSH 或系统未放行）。请点击“预览提问内容”，全选后手动复制', 'clipboard_denied');
     }
     /** 读不了剪贴板时返回空串，由界面改成“在这里按 Ctrl V”。 */
     async function readClipboard() { try { return String(await globalThis.navigator.clipboard.readText() || ''); } catch { /* 剪贴板无权限时改由界面引导手动粘贴 */ return ''; } }
@@ -268,18 +268,18 @@ export function createAiWebClient(bridge, t, z, workbenchSession, knowledge) {
     const savedAsks = () => {
       let raw;
       try { raw = window.localStorage.getItem(asksKey); }
-      catch { throw failure('常用问法的本机存储读不出来，请检查浏览器存储后重试', 'asks_storage'); }
+      catch { throw failure('常用提问的本机存储无法读取，请检查浏览器存储后重试', 'asks_storage'); }
       if (raw == null) return [];
       let list;
       try { list = JSON.parse(raw); }
-      catch { throw failure('常用问法数据已损坏，原数据未改，请先检查本机存储', 'asks_invalid'); }
-      if (!Array.isArray(list) || list.some(item => !item || typeof item.name !== 'string' || (item.question != null && typeof item.question !== 'string') || (item.entries != null && (!Array.isArray(item.entries) || item.entries.some(id => typeof id !== 'string'))) || (item.notes != null && (!Array.isArray(item.notes) || item.notes.some(note => !note || typeof note.path !== 'string' || (note.title != null && typeof note.title !== 'string'))))) || new Set(list.map(item => item.name)).size !== list.length) throw failure('常用问法数据格式不对，原数据未改，请先检查本机存储', 'asks_invalid');
+      catch { throw failure('常用提问数据已损坏，原数据未改，请先检查本机存储', 'asks_invalid'); }
+      if (!Array.isArray(list) || list.some(item => !item || typeof item.name !== 'string' || (item.question != null && typeof item.question !== 'string') || (item.entries != null && (!Array.isArray(item.entries) || item.entries.some(id => typeof id !== 'string'))) || (item.notes != null && (!Array.isArray(item.notes) || item.notes.some(note => !note || typeof note.path !== 'string' || (note.title != null && typeof note.title !== 'string'))))) || new Set(list.map(item => item.name)).size !== list.length) throw failure('常用提问数据格式不对，原数据未改，请先检查本机存储', 'asks_invalid');
       return list;
     };
     const saveAsks = async (list, expected) => {
-      if (list.length > askLimits.saved) throw failure(`常用问法最多保存 ${askLimits.saved} 条，请先删除不需要的`, 'asks_full');
+      if (list.length > askLimits.saved) throw failure(`常用提问最多保存 ${askLimits.saved} 条，请先删除不需要的条目`, 'asks_full');
       const write = () => {
-        if (JSON.stringify(savedAsks()) !== JSON.stringify(expected)) throw failure('常用问法已在其他窗口改变，列表已更新，请重新操作', 'asks_changed');
+        if (JSON.stringify(savedAsks()) !== JSON.stringify(expected)) throw failure('常用提问已在其他窗口更新，列表已刷新，请重新操作', 'asks_changed');
         return writeJson(asksKey, list);
       };
       // 同源窗口共享原生锁，比较和写入都必须在锁内；没有原生锁时仍检查陈旧快照。
@@ -340,7 +340,7 @@ export function findAiWebEntries(query = '', entries = aiWebEntries) {
 export async function openAiWebsite(id, openBrowser, signal, entries = aiWebEntries) {
   const entry = entries.find(item => item.id === id);
   if (!entry) throw new Error('此 AI 入口不存在，请重新选择');
-  if (typeof openBrowser !== 'function') throw new Error('DSH 浏览器尚未就绪，请启用宿主浏览器后重试');
+  if (typeof openBrowser !== 'function') throw new Error('DSH 内置浏览器尚未就绪，请在「插件」页启用浏览器后重试');
   signal?.throwIfAborted();
   await openBrowser(entry.url, signal, entry.id);
   signal?.throwIfAborted();

@@ -81,7 +81,7 @@ export function describeFile(file) {
   if (file.pages !== undefined) facts.push(`${file.pages} 页`);
   if (file.width && file.height) facts.push(`${file.width}×${file.height}`);
   if (file.seconds !== undefined) facts.push(`${Math.round(file.seconds)} 秒`);
-  if (file.pasted) facts.push('员工粘贴的截图');
+  if (file.pasted) facts.push('用户粘贴的截图');
   if (file.folder) facts.push(`在 ${file.folder}`);
   if (file.rows !== undefined) facts.push(`数据 ${file.rows} 行`);
   if (file.headers?.length) facts.push(`表头：${file.headers.join('、')}`);
@@ -92,7 +92,7 @@ export function describeFile(file) {
 /** 员工这次说的话加上这次放进来的文件，作为员工的消息发进这一单的会话。 */
 export function composeMessage({ text, files }) {
   const said = String(text ?? '').trim();
-  const parts = [said || '（员工没写要求，只放了文件）'];
+  const parts = [said || '（未填写具体要求，仅提供文件）'];
   if (files.length) parts.push(['【办公工坊】这次放进来的文件（编号给 whalewing_toolbox 用）：', ...files.map(describeFile)].join('\n'));
   return parts.join('\n\n');
 }
@@ -137,7 +137,7 @@ export class ToolboxBroker {
       const done = () => { this.listeners.delete(check); signal?.removeEventListener('abort', onAbort); this.clearTimer(timer); };
       const check = () => { if (this.watchers || this.closed) { done(); this.closed ? reject(Object.assign(new Error('办公工坊已关闭'), { code: 'TOOLBOX_CLOSED' })) : resolve(); } };
       const onAbort = () => { done(); reject(signal.reason ?? new Error('已取消')); };
-      const timer = this.setTimer(() => { done(); reject(Object.assign(new Error('办公工坊页面没开着：请员工打开鲸翼的办公工坊页，再让你接着做'), { code: 'TOOLBOX_PAGE_CLOSED' })); }, this.pageWaitMs);
+      const timer = this.setTimer(() => { done(); reject(Object.assign(new Error('办公工坊页面尚未打开：请先打开鲸翼的「办公工坊」页面再继续处理'), { code: 'TOOLBOX_PAGE_CLOSED' })); }, this.pageWaitMs);
       this.listeners.add(check);
       signal?.addEventListener('abort', onAbort, { once: true });
     });

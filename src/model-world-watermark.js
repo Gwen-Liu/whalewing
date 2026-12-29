@@ -1,4 +1,4 @@
-import { logoColors, logoFluke, logoStem, logoWave } from './brand-mark.js';
+import { logoBody, logoAccent, logoColors } from './brand-mark.js';
 
 /** 保存的立绘右下角带鲸翼水印：一行，鲸翼标志加“WhaleWing”。按 1440 宽设计，其他尺寸等比缩放。 */
 export const watermarkText = Object.freeze({ brand: 'WhaleWing' });
@@ -16,8 +16,8 @@ export function watermarkLayout(width, height, measure) {
   const title = { size: 30 * u, font: `600 ${30 * u}px ${sans}` };
   const right = width - margin, bottom = height - margin, textWidth = measure(title.font, watermarkText.brand);
   const logoBox = { x: right - textWidth - gap - logo, y: bottom - logo, size: logo };
-  // 文字对齐标志的鲸尾部分（标志下半是水纹），看起来和标志在同一条线上。
-  return { u, right, logo: logoBox, title: { ...title, y: bottom - logo * 0.47 }, box: { x: logoBox.x, y: logoBox.y, width: right - logoBox.x, height: logo } };
+  // 文字对齐飞鲸标志的视觉中心，与图形保持同一行。
+  return { u, right, logo: logoBox, title: { ...title, y: bottom - logo * 0.48 }, box: { x: logoBox.x, y: logoBox.y, width: right - logoBox.x, height: logo } };
 }
 
 /** 画在已经铺好立绘的画布上；Path 可替换，方便在没有浏览器的测试里检查位置。 */
@@ -30,11 +30,8 @@ export function drawWatermark(g, width, height, { Path = globalThis.Path2D } = {
   g.font = layout.title.font; g.fillStyle = 'rgba(22,62,134,0.9)'; g.fillText(watermarkText.brand, layout.right, layout.title.y);
   g.shadowBlur = 0;
   g.translate(layout.logo.x, layout.logo.y); g.scale(layout.logo.size / 64, layout.logo.size / 64);
-  const fluke = new Path(logoFluke);
-  g.fillStyle = logoColors.deep; g.fill(fluke);
-  g.save(); g.transform(-1, 0, 0, 1, 64, 0); g.fill(fluke); g.restore();
-  g.fill(new Path(logoStem));
-  g.strokeStyle = logoColors.sky; g.lineWidth = 3.2; g.lineCap = 'round'; g.stroke(new Path(logoWave));
+  g.fillStyle = logoColors.deep; g.fill(new Path(logoBody), 'evenodd');
+  g.fillStyle = logoColors.sky; g.fill(new Path(logoAccent));
   g.restore();
   return layout;
 }

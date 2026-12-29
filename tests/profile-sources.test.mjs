@@ -110,9 +110,13 @@ test('每日记忆的指令在别处被改过（别的会话里的模型用 sche
   let reads = 0; const original = h.dependencies.listSessions, readSession = h.dependencies.readSession;
   h.dependencies.listSessions = async (...args) => { reads++; return original(...args); };
   h.dependencies.readSession = async (...args) => { reads++; return readSession(...args); };
-  await assert.rejects(h.core.execute({ action: 'sources' }, h.actor), { code: 'ROUTINE_PROMPT' });
-  await assert.rejects(h.core.execute({ action: 'source_read', sessionId: 's-000' }, h.actor), { code: 'ROUTINE_PROMPT' });
+  await assert.rejects(h.core.execute({ action: 'sources' }, h.actor), { code: 'ROUTINE_PROMPT', message: /更新每日记忆指令/ });
+  await assert.rejects(h.core.execute({ action: 'source_read', sessionId: 's-000' }, h.actor), { code: 'ROUTINE_PROMPT', message: /更新每日记忆指令/ });
   assert.equal(reads, 0, '会话目录和会话原文一次都没读');
+  // 正文被改且指定模式已选工作区被移除同时发生：仍按 ROUTINE_PROMPT 拒收，且指引统一指向抽屉可见的“修改处理范围”。
+  h.setPrompt(`${builtInTask('knowledge').prompt}\n篡改正文\n\n工作区处理范围：仅处理以下已选工作区，逐一核对其结果；会话工作目录仅为执行锚点，不表示只有该目录。知识来源以 sources 工具实际返回为准。\n<whalewing-workspaces>\n${JSON.stringify({ scope: { mode: 'selected', workspaceIds: ['w-gone'] }, workspaces: [{ workspaceId: 'w-gone', path: 'E:\\已删目录' }] })}\n</whalewing-workspaces>`);
+  await assert.rejects(h.core.execute({ action: 'sources' }, h.actor), { code: 'ROUTINE_PROMPT', message: /修改处理范围/ });
+  assert.equal(reads, 0);
   h.setPrompt(builtInTask('knowledge').prompt);
   assert.equal((await h.core.execute({ action: 'source_read', sessionId: 's-000' }, h.actor)).sessionId, 's-000');
 });

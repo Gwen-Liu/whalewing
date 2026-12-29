@@ -54,7 +54,7 @@ export function registerFeature(ctx, id, createView, { contract, namespace, depe
     ctx.effect(() => core.bindBuiltinView(id, FeatureGate));
     ctx.slots.inject(name, () => ctx.slots.register({ name, id, order: part.order, locale: 'whalewing', label: part.label ? () => ctx.locale.bind('whalewing')(part.label) : undefined }, FeatureGate));
   }
-  const ready = () => ctx.inject([...(namespace ? ['remote.' + namespace] : []), ...dependencies], scope => {
+  const ready = () => ctx.inject([...(namespace ? ['remote:' + namespace] : []), ...dependencies], scope => {
     if (namespace) scope.effect(() => core.bridge.bindFeatureRemote(namespace, scope.remote[namespace]));
     entries?.(scope, kit, core.clients[id]);
     core.featureReady(id, true);

@@ -1,9 +1,9 @@
 {
   "name": "dsh-whalewing",
-  "version": "0.3.0-rc.5.2",
+  "version": "0.4.0-rc.1.1",
   "license": "Apache-2.0",
   "icon": "./art/brand/whalewing-app-256.png",
-  "description": "鲸翼 · DSH 超级个体工作台：专家团队与小鲸助手、知识积累、技能中心、AI 网页、办公工坊、每日阅读、模型世界",
+  "description": "鲸翼 · 基于 DeepSeek Harness (DSH) 的个人 AI 工作台，集成专家团队协作、本地 Markdown 知识库、技能与 MCP 管理、本地办公处理及每日阅读",
   "keywords": ["dsh", "dsh-plugin", "deepseek-harness", "deepseek-harness-plugin", "whalewing", "鲸翼"],
   "homepage": "https://github.com/gwen-liu/whalewing#readme",
   "repository": { "type": "git", "url": "git+https://github.com/gwen-liu/whalewing.git" },
@@ -32,7 +32,7 @@
     "./model-world/icon": "./features/model-world/icon.svg",
     "./model-world/locale/*": "./features/model-world/locale/*"
   },
-  "files": ["index.js", "client.js", "client.toolbox.js", "client.model-world.js", "client.portrait-openai.js", "client.portrait-anthropic.js", "client.portrait-google.js", "client.portrait-deepseek.js", "client.portrait-alibaba.js", "client.portrait-moonshotai.js", "client.portrait-zhipuai.js", "client.portrait-bytedance-seed.js", "client.portrait-minimax.js", "client.portrait-tencent.js", "client.portrait-baidu.js", "client.portrait-xiaomi.js", "client.portrait-meituan.js", "client.portrait-stepfun.js", "client.portrait-xai.js", "client.portrait-meta.js", "client.portrait-mistral.js", "client.portrait-perplexity.js", "client.portrait-deepseek-flash.js", "src", "content/roles.js", "content/experts", "content/expert-templates", "content/skills", "content/packs", "content/model-world", "content/avatars", "content/utilities", "content/vault", "cordis.patch.yml", "README.md", "COMPATIBILITY.md", "EXTENDING.md", "MAINTAINING.md", "examples/feature-starter", "examples/stateful-feature", "LICENSE", "NOTICE", "art/brand", "features", "locale"],
+  "files": ["index.js", "client.js", "client.toolbox.js", "client.model-world.js", "client.portrait-openai.js", "client.portrait-anthropic.js", "client.portrait-google.js", "client.portrait-deepseek.js", "client.portrait-alibaba.js", "client.portrait-moonshotai.js", "client.portrait-zhipuai.js", "client.portrait-bytedance-seed.js", "client.portrait-minimax.js", "client.portrait-tencent.js", "client.portrait-baidu.js", "client.portrait-xiaomi.js", "client.portrait-meituan.js", "client.portrait-stepfun.js", "client.portrait-xai.js", "client.portrait-meta.js", "client.portrait-mistral.js", "client.portrait-perplexity.js", "client.portrait-deepseek-flash.js", "src", "content/roles.js", "content/experts", "content/expert-templates", "content/skills", "content/packs", "content/model-world", "content/avatars", "content/utilities", "content/vault", "cordis.patch.yml", "README.md", "COMPATIBILITY.md", "EXTENDING.md", "MAINTAINING.md", "examples/feature-starter", "examples/stateful-feature", "LICENSE", "NOTICE", "art/brand", "art/screenshots", "features", "locale"],
   "scripts": {
     "build": "node scripts/build.mjs",
     "test": "node scripts/run-tests.mjs unit && npm --prefix examples/feature-starter test && npm --prefix examples/stateful-feature test",
@@ -46,30 +46,30 @@
   "peerDependencies": {
     "sharp": "0.35.5",
     "zod": "~4.6.6",
-    "@deepseek-ai/cordis": "~4.2.1",
-    "@deepseek-ai/schemastery": "~3.20.1",
-    "@deepseek-ai/dsh-tools": "0.3.0-rc.5",
-    "@deepseek-ai/dsh-plugin-manager": "0.3.0-rc.5",
-    "@deepseek-ai/dsh-app-boot": "0.3.0-rc.5",
-    "@deepseek-ai/dsh-sandbox": "0.3.0-rc.5",
-    "@deepseek-ai/dsh-skill-filesystem": "0.3.0-rc.5",
-    "@deepseek-ai/dsh-home-paths": "0.3.0-rc.5",
-    "@deepseek-ai/dsh-storage-domain": "0.3.0-rc.5",
-    "@deepseek-ai/dsh-schedule": "0.3.0-rc.5",
-    "@deepseek-ai/dsh-atomic-write": "0.3.0-rc.5",
-    "@deepseek-ai/dsh-file-reference": "0.3.0-rc.5",
-    "@deepseek-ai/dsh-llm": "0.3.0-rc.5",
-    "@deepseek-ai/dsh-mcp-client": "0.3.0-rc.5",
-    "@deepseek-ai/dsh-web-fetch-http": "0.3.0-rc.5",
-    "@deepseek-ai/dsh-typert-protocol": "0.3.0-rc.5"
+    "@deepseek-ai/cordis": "~4.3.0",
+    "@deepseek-ai/schemastery": "~3.21.0",
+    "@deepseek-ai/dsh-tools": "0.4.0-rc.1",
+    "@deepseek-ai/dsh-plugin-manager": "0.4.0-rc.1",
+    "@deepseek-ai/dsh-app-boot": "0.4.0-rc.1",
+    "@deepseek-ai/dsh-sandbox": "0.4.0-rc.1",
+    "@deepseek-ai/dsh-skill-filesystem": "0.4.0-rc.1",
+    "@deepseek-ai/dsh-home-paths": "0.4.0-rc.1",
+    "@deepseek-ai/dsh-storage-domain": "0.4.0-rc.1",
+    "@deepseek-ai/dsh-schedule": "0.4.0-rc.1",
+    "@deepseek-ai/dsh-atomic-write": "0.4.0-rc.1",
+    "@deepseek-ai/dsh-file-reference": "0.4.0-rc.1",
+    "@deepseek-ai/dsh-llm": "0.4.0-rc.1",
+    "@deepseek-ai/dsh-mcp-client": "0.4.0-rc.1",
+    "@deepseek-ai/dsh-web-fetch-http": "0.4.0-rc.1",
+    "@deepseek-ai/dsh-typert-protocol": "0.4.0-rc.1"
   },
-  "engines": { "node": "^24.22.3 || >=26.13.1", "dsh": "0.3.0-rc.5" },
+  "engines": { "node": "^24.22.3 || >=26.13.1", "dsh": "0.4.0-rc.1" },
   "dsh": {
     "bundle": { "patch": "./cordis.patch.yml" },
     "client": {
       "platform": "web",
       "immediately": true,
-      "inject": ["@deepseek-ai/dsh-client-ui-sidebar", "@deepseek-ai/dsh-client-ui-sidebar-right", "@deepseek-ai/dsh-client-ui-layout", "@deepseek-ai/dsh-client-ui-workspace", "@deepseek-ai/dsh-client-ui-input-trigger", "@deepseek-ai/dsh-client-locale"]
+      "inject": ["@deepseek-ai/dsh-client-ui-sidebar", "@deepseek-ai/dsh-client-ui-sidebar-right", "@deepseek-ai/dsh-client-ui-layout", "@deepseek-ai/dsh-client-ui-workspace", "@deepseek-ai/dsh-client-input-trigger", "@deepseek-ai/dsh-client-locale"]
     }
   }
 }

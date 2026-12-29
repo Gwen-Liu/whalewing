@@ -548,7 +548,7 @@ for (const editing of [false, true]) test(`${editing ? '编辑' : '添加'} AI �
   assert.equal(submit.props.form, form.props.id, '提交按钮属于这张表单：点它或在输入框里按回车都提交');
   if (!editing) {
     const fill = (label, value) => nodes(form).find(node => node.type === 'label' && node.props.children[0] === label).props.children[1].props.onChange({ target: { value } });
-    fill('名字', '办公助手'); fill('网址', 'https://example.com/');
+    fill('名称', '办公助手'); fill('网址', 'https://example.com/');
   }
   // 浏览器提交时触发的是表单的 submit 事件，保存仍走原来那条路。
   await nodes(f.editor(modal)).find(node => node.type === 'form').props.onSubmit({ preventDefault() {} });

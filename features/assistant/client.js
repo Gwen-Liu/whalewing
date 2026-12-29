@@ -243,7 +243,7 @@ export function createView(kit) {
     const newConversation = () => run(async () => {
       const id = await api.newAssistant();
       operation.current.controller.signal.throwIfAborted();
-      const reference = api.retain(id);
+      const reference = api.retain(id, { conversation: true });
       setAssistantId(id); setAssistantReference(reference);
       return () => notify(t('assistantNewDone'));
     });
@@ -253,7 +253,7 @@ export function createView(kit) {
         await run(async () => {
           const id = await api.ensureAssistant();
           operation.current.controller.signal.throwIfAborted();
-          const reference = assistantReference?.sessionId === id ? assistantReference : (acquired = api.retain(id));
+          const reference = assistantReference?.sessionId === id ? assistantReference : (acquired = api.retain(id, { conversation: true }));
           setAssistantId(id); setAssistantReference(reference); showAssistant(); acquired = undefined;
           if (typeof proposal === 'string') await api.proposeDiscussion(reference, proposal, operation.current.controller.signal);
         }, typeof proposal === 'string' ? 'draftPrepared' : undefined);
@@ -295,4 +295,4 @@ export function createView(kit) {
 
 export const name = 'whalewing-assistant';
 export const inject = ['slots', 'locale', 'remote', 'whalewingWorkbench'];
-export function apply(ctx) { return registerFeature(ctx, 'assistant', createView, { entries: registerEntries, dependencies: ['remote.whalewingExperts'], requires: ['experts'] }); }
+export function apply(ctx) { return registerFeature(ctx, 'assistant', createView, { entries: registerEntries, dependencies: ['remote:whalewingExperts'], requires: ['experts'] }); }

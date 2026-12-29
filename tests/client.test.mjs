@@ -79,10 +79,10 @@ test('根级只读笔记保留阅读与导出，编辑保存删除和该笔记�
 
 test('严格Remote夹具拒绝未声明的新命名空间，子scope只继承明确依赖', () => {
   const raw = { remote: { whalewingKnowledge: {}, whalewingCards: {} } };
-  const scope = remoteScope(raw, ['remote', 'remote.whalewingKnowledge']);
+  const scope = remoteScope(raw, ['remote', 'remote:whalewingKnowledge']);
   assert.equal(scope.remote.whalewingKnowledge, raw.remote.whalewingKnowledge);
-  assert.throws(() => scope.remote.whalewingCards, /remote.whalewingCards.*without inject/);
-  scope.inject(['remote.whalewingCards'], child => {
+  assert.throws(() => scope.remote.whalewingCards, /remote:whalewingCards.*without inject/);
+  scope.inject(['remote:whalewingCards'], child => {
     assert.equal(child.remote.whalewingKnowledge, raw.remote.whalewingKnowledge);
     assert.equal(child.remote.whalewingCards, raw.remote.whalewingCards);
   });
@@ -147,7 +147,7 @@ function openPane(f, name) {
   const open = nodes(f.render()).find(node => node.type === 'button' && node.props['aria-label'] === `打开${name}`);
   assert.ok(open, `专家库里有${name}`);
   open.props.onClick();
-  const pane = nodes(f.render()).find(node => node.type === 'section' && node.props['aria-label'] === `${name}说的话`);
+  const pane = nodes(f.render()).find(node => node.type === 'section' && node.props['aria-label'] === `${name}的工作区`);
   assert.ok(pane, `中间那栏是${name}`);
   return pane;
 }
@@ -581,7 +581,7 @@ test('AI网页认领确认未返回时小鲸取得再释放呈现身份，确认
 test('AI网页浏览器类型未注册时公开查询显示缺服务，不准备工作台且不猜错误字符串', async () => {
   const sidebar = browserService(); const f = await fixture({ sidebarRight: sidebar.service, browserTabs: { get: () => undefined } });
   f.render(); f.flushEffects(); await button(f.render(), 'AI 网页').props.onClick(); await browserCommit(f);
-  await assert.rejects(aiOpen(f)('https://chat.deepseek.com/'), /内置浏览器还没就绪/);
+  await assert.rejects(aiOpen(f)('https://chat.deepseek.com/'), /内置浏览器尚未就绪/);
   // 起始页专家团队读一次定时任务目录（只读），不算。
   assert.equal(f.calls.filter(([kind, input]) => !(kind === 'automation' && input?.action === 'catalog')).length, 0); assert.deepEqual(sidebar.leases, []); assert.deepEqual(sidebar.opened, []);
 });
@@ -631,7 +631,7 @@ async function openExpertSchedule(f) {
 // 专家详情“定时任务”子页底部的“+ 加定时任务”按钮（内含图标 span 和文字 span）。
 const addExpertScheduleButton = f => {
   const node = nodes(f.render()).find(item => item.type === 'button' && item.props?.className === 'ww-card ww-add-card ww-add-inline');
-  assert.ok(node && JSON.stringify(node).includes('加定时任务'), '加定时任务按钮存在');
+  assert.ok(node && JSON.stringify(node).includes('新增定时任务'), '新增定时任务按钮存在');
   return node;
 };
 
@@ -725,7 +725,7 @@ test('定时内置整理只提交时间选择，采用北京时间默认且不�
 // 2026-11-01 照第二大脑改版新增：每周思考默认每周一 07:00，只读知识库，没有处理范围，名称和指令由插件给。
 test('每周思考：默认每周一 07:00 北京时间，不带处理范围，只提交时间', async () => {
   const tasks = []; let submitted;
-  const workspaceState = { items: [{ workspaceId: 'w0', name: '甲', path: 'E:/甲', sessionIds: [] }] };
+  const workspaceState = { items: [{ workspaceId: 'w0', title: '甲', path: 'E:/甲', sessionIds: [] }] };
   const f = await fixture({ workspaceState, automation: async input => {
     if (input.action === 'catalog') return taskCatalog(tasks);
     submitted = input;
@@ -761,14 +761,14 @@ test('升级前的“DSH 工作知识整理”：知识抽屉展示“换成每�
   } });
   await openKnowledgeTasks(f);
   const page = JSON.stringify(f.render());
-  assert.ok(page.includes('“DSH 工作知识整理”已换成每日记忆'));
-  assert.ok(page.includes('处理范围和时间照旧'));
-  await button(f.render(), '换成每日记忆').props.onClick();
+  assert.ok(page.includes('每日记忆的任务指令需要更新或恢复'));
+  assert.ok(page.includes('处理范围和时间规则保持不变'));
+  await button(f.render(), '更新每日记忆指令').props.onClick();
   assert.deepEqual(Object.keys(updated).sort(), ['action', 'expected', 'expectedStatus', 'id', 'sessionId'], '不带名称、指令和处理范围，由插件换上新版');
   assert.deepEqual(updated.expected, taskRecord({ title: 'DSH 工作知识整理', prompt: '旧版指令' }));
   const done = JSON.stringify(f.render());
-  assert.equal(done.includes('换成每日记忆'), false);
-  assert.ok(done.includes('已换成新版'));
+  assert.equal(done.includes('更新每日记忆指令'), false);
+  assert.ok(done.includes('任务指令已更新'));
 });
 
 test('定时创建回执未知只保存身份，刷新和重载回读已接受计划不重投', async () => {
@@ -833,7 +833,7 @@ test('定时创建期间取消保留原身份，迟到会话回执不继续claim
 });
 
 test('每日记忆修改处理范围使用完整原生record做CAS，真实版本冲突后点读取最新版本保留草稿再保存，回读失败保留表单不自动重投', async () => {
-  const workspaceState = { items: ['甲', '乙'].map((name, i) => ({ workspaceId: 'w' + i, name, path: 'E:/' + name, sessionIds: [] })) };
+  const workspaceState = { items: ['甲', '乙'].map((title, i) => ({ workspaceId: 'w' + i, title, path: 'E:/' + title, sessionIds: [] })) };
   let record = taskRecord({ title: '每日记忆', prompt: '后端知识指令' }), scope = { mode: 'all', excludedWorkspaceIds: [] }, breakRead = false;
   const updates = [];
   const f = await fixture({ workspaceState, automation: async input => {
@@ -879,7 +879,7 @@ test('定时旧计划只定位历史与取消，明确说明历史影响，失�
   assert.equal(button(knowledgeTaskCard(f, '每日记忆'), '设置并启用').props.disabled, true);
   button(f.render(), '取消计划').props.onClick();
   assert.equal(f.calls.some(([kind, input]) => kind === 'automation' && input.action === 'delete'), false);
-  assert.ok(nodes(f.render()).some(node => node.props.children.some(value => typeof value === 'string' && value.includes('执行记录会一并删除'))));
+  assert.ok(nodes(f.render()).some(node => node.props.children.some(value => typeof value === 'string' && value.includes('删除该计划的执行记录'))));
   const confirm = () => nodes(f.render()).filter(node => node.type === 'button' && node.props.children.includes('取消计划')).at(-1);
   await confirm().props.onClick();
   assert.equal(button(knowledgeTaskCard(f, '每日记忆'), '设置并启用').props.disabled, true, '取消失败仍保留旧计划并阻止并行启用');
@@ -906,7 +906,7 @@ test('定时历史按nextBefore加载，游标错误保留原页且投递不冒�
   failPage = false; await button(f.render(), '加载更早记录').props.onClick();
   assert.equal(inputs[1].before, 'newest'); assert.equal(inputs[2].before, 'newest');
   const history = nodes(f.render()).find(node => node.type === 'section' && node.props['aria-label'] === '执行记录');
-  assert.deepEqual(rows(), ['10/12 08:00 · 结果未知', '10/11 08:00 · 完成 · 10/11 09:30 补上']);
+  assert.deepEqual(rows(), ['10/12 08:00 · 结果未知', '10/11 08:00 · 已完成 · 10/11 09:30 补上']);
   const shown = nodes(history).flatMap(node => [node.props?.children].flat().filter(value => typeof value === 'string')).join('|');
   for (const raw of ['newest', 'older', '已投递原文', 'whalewing-workspaces', '2026-10-1']) assert.equal(shown.includes(raw), false, raw);
   assert.equal(nodes(f.render()).some(node => node.type === 'button' && node.props.children.includes('加载更早记录')), false);
@@ -1186,7 +1186,7 @@ test('专家团队页开始新任务默认不登记知识来源，在中间那�
   const f = await fixture();
   await button(f.render(), '开始新任务').props.onClick();
   assert.deepEqual(f.calls, [['create', { workspaceId: 'default-workspace' }], ['projections', 'new-session'], ['expert', 'new-session', { expertId: 'development' }], ['projections', 'new-session'], ['projections', 'new-session'], ['roster', 'development', 'picked']]);
-  assert.ok(nodes(f.render()).some(node => node.type === 'section' && node.props['aria-label'] === '研发专家说的话'));
+  assert.ok(nodes(f.render()).some(node => node.type === 'section' && node.props['aria-label'] === '研发专家的工作区'));
 });
 
 test('重复点击 pending 创建按钮不会创建第二个会话', async () => {
@@ -1800,20 +1800,20 @@ test('知识积累的页签：关掉有没保存修改的页签先居中确认�
   nodes(f.render()).find(node => node.type === 'textarea').props.onChange({ target: { value: '改了没保存' } });
   assert.ok(nodes(f.render()).some(node => node.props?.className === 'ww-kn-dot'), '页签上标出没保存');
   assert.equal(button(f.render(), '关系图谱').props.disabled, true, '有草稿时不能切去图谱');
-  button(f.render(), '关掉“甲”').props.onClick();
+  button(f.render(), '关闭“甲”').props.onClick();
   const dialog = () => nodes(f.render()).find(node => node.type === 'dialog' && node.props['aria-label'] === '放弃草稿');
   assert.ok(dialog(), '居中确认');
   button(dialog(), '取消').props.onClick();
   assert.equal(nodes(f.render()).find(node => node.type === 'textarea').props.value, '改了没保存');
-  button(f.render(), '关掉“甲”').props.onClick();
+  button(f.render(), '关闭“甲”').props.onClick();
   button(dialog(), '放弃当前草稿').props.onClick();
   assert.deepEqual(knowledgeTabs(f.render()), ['*关系图谱']);
-  button(f.render(), '关掉“关系图谱”').props.onClick();
+  button(f.render(), '关闭“关系图谱”').props.onClick();
   assert.deepEqual(knowledgeTabs(f.render()), ['*新页签']);
-  assert.equal(button(f.render(), '关掉这个页签').props.disabled, true, '只剩一个空白页签时不用再关');
+  assert.equal(button(f.render(), '关闭此页签').props.disabled, true, '只剩一个空白页签时不用再关');
   await button(f.render(), '打开关系图谱').props.onClick();
   assert.deepEqual(knowledgeTabs(f.render()), ['新页签', '*关系图谱']);
-  button(f.render(), '开新页签').props.onClick();
+  button(f.render(), '新建页签').props.onClick();
   button(f.render(), '新建一篇笔记').props.onClick();
   assert.equal(knowledgeTabs(f.render()).at(-1).startsWith('*'), true);
   assert.match(nodes(f.render()).find(node => node.type === 'textarea').props.value, /type: capture/);
@@ -1841,7 +1841,7 @@ test('快速切换：Ctrl O 打开，敲名字按名字开头、名字里、别�
   const keydown = event => [...(f.windowEvents.get('keydown') || [])].forEach(fn => fn({ preventDefault() {}, ...event }));
   keydown({ key: 'o', ctrlKey: true });
   f.render(); f.flushEffects(); await new Promise(setImmediate);
-  const input = () => nodes(f.render()).find(node => node.type === 'input' && node.props['aria-label'] === '敲笔记名，回车打开');
+  const input = () => nodes(f.render()).find(node => node.type === 'input' && node.props['aria-label'] === '输入笔记名称，按回车打开');
   const options = () => nodes(f.render()).filter(node => node.props?.role === 'option').map(node => `${node.props['aria-selected'] ? '*' : ''}${nodes(node).find(child => child.type === 'span').props.children[0]}`);
   assert.ok(input(), 'Ctrl O 打开了快速切换');
   assert.deepEqual(options(), ['*丙', '乙', '甲'], '没输入时新建的在前');
@@ -1971,7 +1971,7 @@ test('专家新增默认跟随系统，必填项先校验，冲突保留输入�
     if (input.action === 'catalog') return { ok: true, value: { models: [{ id: 'deepseek-official', name: 'DeepSeek', models: [{ id: 'deepseek-flash', name: 'DeepSeek v4.1 flash' }] }], defaultModel: { provider: 'deepseek-official', model: 'deepseek-flash' }, skills: [{ name: 'existing-skill', description: '可复用方法' }], mcpServers: [], issues: [] } };
     return { ok: false, error: { code: 'conflict', message: '配置已有新版本' } };
   } });
-  button(f.render(), '自己填写').props.onClick();
+  button(f.render(), '手动创建').props.onClick();
   const editor = nodes(f.render()).find(node => typeof node.type === 'function' && node.type.name === 'ExpertEditor');
   const render = f.isolate(editor); render(); f.flushEffects(); await new Promise(setImmediate);
   await button(render(), '创建专家').props.onClick();
@@ -2002,7 +2002,7 @@ test('新增专家可从模板库或导入的模板文件开始，只保留当�
     if (input.action === 'catalog') return { ok: true, value: { models: [], defaultModel: null, skills: [{ name: 'existing-skill', description: '可复用方法' }], mcpServers: [], issues: [] } };
     return { ok: true, value: { expert: { ...input.expert, id: input.id, revision: 1, builtin: false } } };
   } });
-  button(f.render(), '自己填写').props.onClick();
+  button(f.render(), '手动创建').props.onClick();
   const render = f.isolate(nodes(f.render()).find(node => node.type.name === 'ExpertEditor'));
   render(); f.flushEffects(); await new Promise(setImmediate);
   const value = label => nodes(nodes(render()).find(node => node.type === 'label' && node.props.children.includes(label))).find(node => ['input', 'textarea'].includes(node.type)).props.value;
@@ -2053,7 +2053,7 @@ test('专家新增已提交但列表读回失败，后续保存复用返回身�
     saved = { ...input.expert, id: input.id || 'custom-one', revision: input.expectedRevision + 1, builtin: false };
     return { ok: true, value: { expert: saved } };
   } });
-  button(f.render(), '自己填写').props.onClick();
+  button(f.render(), '手动创建').props.onClick();
   const render = f.isolate(nodes(f.render()).find(node => node.type.name === 'ExpertEditor'));
   render(); f.flushEffects(); await new Promise(setImmediate);
   for (const [label, value] of [['专家名字', '同一专家'], ['一句话介绍', '工作'], ['系统提示词（必填）', '完成工作']]) {
@@ -2085,7 +2085,7 @@ for (const type of ['jpeg', 'webp']) test(`新增${type}头像规范化且回执
       saved = { ...input.expert, avatar: 'data:image/png;base64,cG5n', id: input.id, revision: input.expectedRevision + 1, builtin: false };
       return writes.length === 1 ? { ok: false, error: { code: 'transport', message: '回执丢失' } } : { ok: true, value: { expert: saved } };
     } });
-    button(f.render(), '自己填写').props.onClick();
+    button(f.render(), '手动创建').props.onClick();
     const render = f.isolate(nodes(f.render()).find(node => node.type.name === 'ExpertEditor'));
     render(); f.flushEffects(); await new Promise(setImmediate);
     for (const [label, value] of [['专家名字', '带头像专家'], ['一句话介绍', '工作'], ['系统提示词（必填）', '员工原提示词']]) {
@@ -3055,7 +3055,7 @@ test('技能删除与系统覆盖重置均确认、CAS写入及读回，原件�
     await button(f.render(), '技能中心').props.onClick(); await button(f.render(), 'my-skill').props.onClick();
     const label = action === 'reset' ? '恢复系统原件' : '删除用户技能';
     button(f.render(), label).props.onClick(); assert.equal(changes.length, 0);
-    const confirm = nodes(f.render()).find(node => node.type === 'dialog' && JSON.stringify(node).includes(action === 'reset' ? '清除个人修改并恢复系统原件？' : '删除这项用户技能？'));
+    const confirm = nodes(f.render()).find(node => node.type === 'dialog' && JSON.stringify(node).includes(action === 'reset' ? '确认清除个人修改并恢复系统原件？' : '确认删除这项个人技能？'));
     await button(confirm, label).props.onClick();
     assert.deepEqual(changes, [{ action, id: chosen.id, expectedHash: chosen.hash, ...(action === 'reset' ? { expectedBaseHash: original.hash } : {}) }]);
     assert.equal(original.content, '系统原件');
@@ -3452,7 +3452,7 @@ test('在 DSH 管理跳转：已挂载该会话直接开 scheduleTask，否则�
   const cardSlot = f.registrations.get('tool.call.toolview').find(entry => entry.options.key === 'whalewing_expert_schedule');
   sidebar.mounted = undefined;
   const cardTree = cardSlot.Component({ phase: 'done', block: { kind: 'result', isError: false, meta: { expertId: 'development', expertName: '研发专家', taskId: 'sched-9', title: '巡检', sessionId: 'auto-exp', when: '每天 09:00', nextRun: '2026-10-13T01:00:00.000Z', status: 'active' } } });
-  const viewBtn = nodes(cardTree).find(node => node.type === 'button' && node.props.children.includes('到自动化任务看看'));
+  const viewBtn = nodes(cardTree).find(node => node.type === 'button' && node.props.children.includes('打开 DSH 自动化任务'));
   assert.ok(viewBtn);
   viewBtn.props.onClick();
   assert.deepEqual(f.calls.at(-1), ['panel', 'schedules']);
@@ -3578,7 +3578,7 @@ const checkboxLabel = (f, label) => {
 };
 
 test('专家定时任务每日每周和Cron始终显示固定北京时间，无可编辑时区、无处理范围并传入上海时区', async () => {
-  const workspaceState = { items: [{ workspaceId: 'w0', name: '甲', path: 'E:/甲', sessionIds: [] }] };
+  const workspaceState = { items: [{ workspaceId: 'w0', title: '甲', path: 'E:/甲', sessionIds: [] }] };
   for (const rule of ['daily', 'weekly', 'cron']) {
     let submitted; const tasks = [];
     const f = await fixture({ workspaceState, rosterMarks: { development: { state: 'picked', at: Date.now() } }, automation: async input => {
@@ -3604,7 +3604,7 @@ test('专家定时任务每日每周和Cron始终显示固定北京时间，无�
 });
 
 test('定时多选全选与排除通过真实表单传入API，新增工作区仍受全选语义覆盖', async () => {
-  const workspaceState = { items: ['甲', '乙', '丙'].map((name, i) => ({ workspaceId: 'w' + i, name, path: 'E:/'+name, sessionIds: [] })) }; const tasks=[]; let submitted;
+  const workspaceState = { items: ['甲', '乙', '丙'].map((title, i) => ({ workspaceId: 'w' + i, title, path: 'E:/'+title, sessionIds: [] })) }; const tasks=[]; let submitted;
   const f=await fixture({workspaceState,automation:async input=>{
     if(input.action==='catalog')return taskCatalog(tasks);
     submitted=input;const task=taskRecord({title:'每日记忆'});tasks.push({...task,sessionId:input.sessionId,purpose:'knowledge',status:'active',workspaceScope:input.workspaceScope});return {ok:true,value:{task,recovered:false}};
@@ -3614,13 +3614,13 @@ test('定时多选全选与排除通过真实表单传入API，新增工作区�
   button(dailyCard,'设置并启用').props.onClick();
   assert.equal(checkboxLabel(f,'全部工作区').props.checked,true);assert.ok(nodes(f.render()).some(node=>node.props['aria-haspopup']==='dialog'&&node.props['aria-label']==='已选 3 个工作区'));
   checkboxLabel(f,'乙').props.onChange({target:{checked:false}});assert.equal(checkboxLabel(f,'乙').props.checked,false);assert.equal(checkboxLabel(f,'甲').props.checked,true);
-  workspaceState.items.push({workspaceId:'w3',name:'丁',path:'E:/丁',sessionIds:[]});assert.equal(checkboxLabel(f,'丁').props.checked,true);
+  workspaceState.items.push({workspaceId:'w3',title:'丁',path:'E:/丁',sessionIds:[]});assert.equal(checkboxLabel(f,'丁').props.checked,true);
   await button(f.render(),'确认创建计划').props.onClick();
   assert.deepEqual(submitted.workspaceScope,{mode:'all',excludedWorkspaceIds:['w1']});assert.deepEqual(submitted.spec,{daily:{time:'01:00:00',time_zone:'Asia/Shanghai'}});
 });
 
 test('定时显式多选和编辑保留处理范围，空选择拒收且不创建会话',async()=>{
-  const workspaceState={items:['甲','乙','丙'].map((name,i)=>({workspaceId:'w'+i,name,path:'E:/'+name,sessionIds:[]}))};let scope={mode:'selected',workspaceIds:['w0','w2']};const record=taskRecord({title:'每日记忆'});let updated;
+  const workspaceState={items:['甲','乙','丙'].map((title,i)=>({workspaceId:'w'+i,title,path:'E:/'+title,sessionIds:[]}))};let scope={mode:'selected',workspaceIds:['w0','w2']};const record=taskRecord({title:'每日记忆'});let updated;
   const f=await fixture({workspaceState,automation:async input=>{
     if(input.action==='catalog')return taskCatalog([{...record,sessionId:'task-one',purpose:'knowledge',status:'active',workspaceScope:scope}]);
     if(input.action==='read')return {ok:true,value:{task:record,purpose:'knowledge',status:'active',displayPrompt:record.prompt,workspaceScope:scope}};
@@ -3828,7 +3828,7 @@ test('今日一招的 AI 技巧卡：“往期”进技巧历史并定位当天�
   assert.deepEqual(cells().map(cell => cell.props['data-day']), [...Array(11).fill('none'), 'partial', 'none', 'issued']);
   assert.deepEqual(cells().map(cell => Boolean(cell.props['data-today'])), [...Array(13).fill(false), true]);
   assert.equal(card().type, 'article', '技巧卡不再整卡可点，动作各有按钮');
-  assert.deepEqual(nodes(card()).filter(node => node.type === 'button').map(node => node.props.children.join('')), ['让小鲸试一下', '存一条', '往期']);
+  assert.deepEqual(nodes(card()).filter(node => node.type === 'button').map(node => node.props.children.join('')), ['将提问填入小鲸的输入框', '剪藏到收件箱', '往期']);
   for (const content of ['写长文档前先让 AI 列提纲', '先给结构，再逐节展开。', '宝玉', '近 14 天']) assert.ok(JSON.stringify(card()).includes(content), content);
   const before = f.calls.length;
   button(card(), '往期').props.onClick();
@@ -3859,7 +3859,7 @@ test('今日一招的 AI 技巧卡：“往期”进技巧历史并定位当天�
   await button(f.render(), '刷新').props.onClick();
   assert.ok(JSON.stringify(card()).includes('AI 使用技巧已停用'));
   assert.equal(cells().length, 0);
-  await button(card(), '到阅读设置开启').props.onClick();
+  await button(card(), '前往阅读设置开启').props.onClick();
   assert.deepEqual(f.calls.at(-1), ['news', { action: 'list' }]);
   assert.ok(nodes(f.render()).some(node => node.type === 'dialog' && node.props['aria-label'] === '编辑领域'));
   assert.equal(taskField(f, '领域名称').props.value, 'AI 使用技巧');
@@ -3874,7 +3874,7 @@ test('今日一招的 AI 技巧卡：“往期”进技巧历史并定位当天�
   await button(f.render(), '刷新').props.onClick();
   assert.equal(card(), undefined);
   const left = nodes(f.render()).filter(node => node.props?.className === 'ww-read-tipcard');
-  assert.equal(left.length, 1); assert.ok(JSON.stringify(left[0]).includes('鲸翼的用法') && JSON.stringify(left[0]).includes('随鲸翼带的，不用模型'));
+  assert.equal(left.length, 1); assert.ok(JSON.stringify(left[0]).includes('鲸翼的用法') && JSON.stringify(left[0]).includes('内置使用技巧，无需调用模型'));
   assert.equal(nodes(f.render()).some(node => node.type === 'button' && node.props.className === 'ww-chip' && node.props.children.includes('AI 技巧')), false);
   f.unmount();
 });
@@ -4045,7 +4045,7 @@ test('常看已满时设第三本弹出替换弹窗：不预选，选中后主�
   assert.deepEqual(radios().map(radio => radio.props['aria-checked']), [false, false], '打开时不预选');
   assert.deepEqual(radios().map(radio => radio.props.tabIndex), [0, -1]);
   assert.ok(JSON.stringify(radios()[0]).includes('读到第 6 / 12 章'));
-  assert.equal(primary().props.disabled, true); assert.ok(JSON.stringify(primary()).includes('选一本换下'));
+  assert.equal(primary().props.disabled, true); assert.ok(JSON.stringify(primary()).includes('选择要替换的书'));
   radios()[0].props.onClick();
   assert.ok(JSON.stringify(primary()).includes('换下《极简项目管理》')); assert.equal(primary().props.disabled, false);
   await primary().props.onClick();
@@ -4276,10 +4276,10 @@ test('AI网页消费正式RPC，十个默认图标不可删除，自定义仅名
  // 聊天十个有官方图标和角色小像；专门的工具里有立绘的用角色小像，其余三个（即梦、秘塔 AI 搜索、Gemini Notebook）没有随包图标，用名字首字。
  const pictured=cards.filter(card=>nodes(card).some(node=>node.type==='img'&&node.props.src.startsWith('data:image/')));assert.equal(pictured.length,aiWebEntries.length-3);
  for(const card of cards)assert.equal(nodes(card).some(node=>node.type==='button'&&['编辑','删除'].includes(node.props.children[0])),false);
- nodes(view()).find(node=>node.type==='button'&&node.props.className==='ww-card ww-add-card').props.onClick();taskField(f,'名字','自定义入口');taskField(f,'网址','https://example.org/');let dialog=nodes(view()).find(node=>node.type==='dialog');await nodes(dialog).find(node=>node.type==='form').props.onSubmit({preventDefault(){}});
+ nodes(view()).find(node=>node.type==='button'&&node.props.className==='ww-card ww-add-card').props.onClick();taskField(f,'名称','自定义入口');taskField(f,'网址','https://example.org/');let dialog=nodes(view()).find(node=>node.type==='dialog');await nodes(dialog).find(node=>node.type==='form').props.onSubmit({preventDefault(){}});
  assert.deepEqual(requests.at(-1).entry,{name:'自定义入口',url:'https://example.org/',description:'',avatar:null});assert.equal(requests.at(-1).expectedRevision,0);
  let custom=nodes(view()).find(node=>node.type==='article'&&node.props.key===entries.at(-1).id);assert.ok(nodes(custom).some(node=>node.type==='span'&&node.props.children.includes('自')));assert.equal(nodes(custom).some(node=>node.type==='p'&&node.props.children[0]===''),false);
- button(custom,'编辑').props.onClick();taskField(f,'描述（选填）','用户自己的描述');dialog=nodes(view()).find(node=>node.type==='dialog');await nodes(dialog).find(node=>node.type==='form').props.onSubmit({preventDefault(){}});assert.equal(requests.at(-1).expectedRevision,1);
+ button(custom,'编辑').props.onClick();taskField(f,'说明（选填）','用户自己的描述');dialog=nodes(view()).find(node=>node.type==='dialog');await nodes(dialog).find(node=>node.type==='form').props.onSubmit({preventDefault(){}});assert.equal(requests.at(-1).expectedRevision,1);
  custom=nodes(view()).find(node=>node.type==='article'&&node.props.key===entries.at(-1).id);assert.ok(JSON.stringify(custom).includes('用户自己的描述'));button(custom,'删除').props.onClick();dialog=nodes(view()).find(node=>node.type==='dialog');await nodes(dialog).find(node=>node.type==='form').props.onSubmit({preventDefault(){}});
  assert.equal(requests.at(-1).action,'remove');assert.equal(requests.at(-1).expectedRevision,2);assert.equal(entries.length,aiWebEntries.length);assert.equal(f.calls.some(([kind])=>['create','prompt','knowledge'].includes(kind)),false);f.unmount();
 });
@@ -4292,7 +4292,7 @@ test('专家和AI实际上传入口共同拒收任一边300px，并保留先前2
  globalThis.createImageBitmap=async file=>{const bitmap={width:file.width,height:file.height,closed:false,close(){this.closed=true;}};decoded.push(bitmap);return bitmap;};
  for(const kind of ['expert','ai']){
   const f=await fixture({expand:kind==='expert'?['ExpertEditor']:['AiWebView']});
-  if(kind==='expert')button(f.render(),'自己填写').props.onClick();else{await button(f.render(),'AI 网页').props.onClick();f.render();f.flushEffects();await new Promise(setImmediate);nodes(f.render()).find(node=>node.type==='button'&&node.props.className==='ww-card ww-add-card').props.onClick();}
+  if(kind==='expert')button(f.render(),'手动创建').props.onClick();else{await button(f.render(),'AI 网页').props.onClick();f.render();f.flushEffects();await new Promise(setImmediate);nodes(f.render()).find(node=>node.type==='button'&&node.props.className==='ww-card ww-add-card').props.onClick();}
   f.render();f.flushEffects();await new Promise(setImmediate);
   const dialog=()=>nodes(f.render()).find(node=>node.type==='dialog');const input=()=>nodes(dialog()).find(node=>node.type==='input'&&node.props.type==='file'&&node.props.accept.startsWith('image/'));
   const good={type:'image/png',size:3,data:'data:image/png;base64,AQID',width:299,height:299};await input().props.onChange({target:{files:[good],value:'selected'}});assert.ok(nodes(dialog()).some(node=>node.type==='img'&&node.props.src===good.data));
@@ -4344,7 +4344,7 @@ test('外部页签使用同一列表插槽，先进全部功能不占页头，�
   const off = f.ctx.slots.register({ name: 'whalewing.workbench.tab', id: 'reports', order: 75, label: () => title }, ExternalView);
   let tree = f.render();
   assert.equal(tabLabels(tree).includes('扩展报表'), false, '扩展的页签不占页头');
-  assert.ok(nodes(tree).some(node => node.props.children?.includes('「扩展报表」装好了，在“全部功能”里；常用的话可以钉到页头')), '第一次出现时右上角说一声');
+  assert.ok(nodes(tree).some(node => node.props.children?.includes('「扩展报表」已安装，可在「全部功能」中打开或固定到页头')), '第一次出现时右上角说一声');
   assert.equal(nodes(tree).some(node => node.props['data-external']), false);
   await openFromLauncher(f, '扩展报表');
   tree = f.render();
@@ -4800,8 +4800,8 @@ test('MCP：我的按来源分组、状态下面写原因，升级后有搬家�
   const types = nodes(f.render()).filter(node => node.props?.className === 'ww-kit-type').map(node => [node.props.children].flat()[0]);
   assert.deepEqual(types, ['本机程序', '远程服务']);
   const text = JSON.stringify(nodes(f.render()).filter(node => ['small', 'span', 'p'].includes(node.type)).map(node => node.props.children));
-  assert.match(text, /配置文件里写的/); assert.match(text, /等密钥/); assert.match(text, /凭据库里还没有它要的密钥，补上后自己连上/);
-  assert.match(text, /原来的 2 个已经搬过去/); assert.match(text, /要处理 1/);
+  assert.match(text, /配置文件里写的/); assert.match(text, /待配置密钥/); assert.match(text, /DSH 凭据库中尚未配置所需密钥，补齐后会自动连接/);
+  assert.match(text, /原来的 2 个已经搬过去/); assert.match(text, /待处理 1/);
   await button(f.render(), '知道了').props.onClick();
   for (let i = 0; i < 2; i++) { f.render(); f.flushEffects(); await new Promise(setImmediate); }
   assert.ok(requests.some(item => item.action === 'dismiss'));
@@ -4809,7 +4809,7 @@ test('MCP：我的按来源分组、状态下面写原因，升级后有搬家�
   // 详情：密钥只说存没存、存在哪个名字下；配置文件里写的那条缺密钥，在这里补。
   await skillRow(f.render(), 'github').props.onClick();
   assert.match(JSON.stringify(nodes(f.render()).filter(node => node.type === 'small').map(node => node.props.children)), /凭据库里的名字：GITHUB_PAT/);
-  button(f.render(), '填密钥').props.onClick();
+  button(f.render(), '配置密钥').props.onClick();
   nodes(f.render()).find(node => node.type === 'input' && node.props['aria-label'] === '请求头 Authorization的值').props.onChange({ target: { value: 'ghp-new' } });
   await button(f.render(), '保存').props.onClick();
   await new Promise(setImmediate);
@@ -4872,10 +4872,10 @@ test('插件包：我的列出装好的包和来源，详情里看技能、MCP �
   const row = skillRow(f.render(), 'trip-planner');
   assert.ok(row, '装好的包');
   assert.ok(nodes(row).some(node => node.props?.className === 'ww-kit-type' && node.props.children.includes('鲸翼精选')));
-  assert.match(nodes(f.render()).find(node => node.type === 'p' && String(node.props.children).startsWith('插件包')).props.children[0], /^插件包 1 个 · 开着 1 · 技能 1 项 · MCP 1 个$/);
+  assert.match(nodes(f.render()).find(node => node.type === 'p' && String(node.props.children).startsWith('插件包')).props.children[0], /^插件包 1 个 · 已启用 1 · 技能 1 项 · MCP 1 个$/);
   row.props.onClick();
   const drawer = JSON.stringify(nodes(f.render()).filter(node => ['strong', 'small', 'li', 'p'].includes(node.type)).map(node => node.props.children));
-  assert.match(drawer, /trip-plan/); assert.match(drawer, /已连上 · 1 个工具/); assert.match(drawer, /variflight：安装时没勾选/);
+  assert.match(drawer, /trip-plan/); assert.match(drawer, /已连接 · 1 个工具/); assert.match(drawer, /variflight：安装时没勾选/);
   assert.doesNotMatch(drawer, /命令/, 'DSH 用不上的命令不写（用户定：用不了的就不写）');
   await button(f.render(), '停用').props.onClick();
   await settle(f);
@@ -4883,7 +4883,7 @@ test('插件包：我的列出装好的包和来源，详情里看技能、MCP �
   assert.ok(button(f.render(), '启用'), '停用后按钮换成启用');
   assert.match(JSON.stringify(nodes(f.render()).filter(node => node.type === 'small').map(node => node.props.children)), /包已停用/);
   button(f.render(), '卸载').props.onClick();
-  assert.match(nodes(f.render()).find(node => node.props?.className === 'ww-confirm-body').props.children[0], /1 项技能和 1 个 MCP 一起删掉/);
+  assert.match(nodes(f.render()).find(node => node.props?.className === 'ww-confirm-body').props.children[0], /同时移除包内的 1 项技能和 1 个 MCP 服务/);
   assert.equal(requests.some(item => item.action === 'remove'), false, '确认前不删');
   await nodes(f.render()).find(node => node.type === 'button' && node.props.className === 'ww-danger').props.onClick();
   await settle(f);
@@ -4973,7 +4973,7 @@ test('我的·技能：已安装先露 6 项，“查看…另有 N 项”展开
   assert.equal(less.props.children[0], '收起');
   less.props.onClick();
   assert.equal(names(installed()).length, 6);
-  const chips = nodes(f.render()).find(node => node.props?.role === 'group' && node.props['aria-label'] === '按来源和项目看');
+  const chips = nodes(f.render()).find(node => node.props?.role === 'group' && node.props['aria-label'] === '按来源筛选');
   assert.deepEqual(nodes(chips).filter(node => node.type === 'button').map(node => [node.props.children[0], node.props.children[1].props.children[0]]), [['个人', '1'], ['共用', '1'], ['内置', '9'], ['blog', '1']]);
   nodes(chips).find(node => node.type === 'button' && node.props.children[0] === 'blog').props.onClick();
   const project = nodes(f.render()).find(node => node.type === 'section' && node.props['aria-label'] === 'blog');
@@ -4981,7 +4981,7 @@ test('我的·技能：已安装先露 6 项，“查看…另有 N 项”展开
   assert.ok(nodes(project).some(node => node.props?.className === 'ww-kit-type' && node.props.children.includes('项目 · blog')));
   await skillRow(f.render(), 'scope:C:/work/blog/.agents/skills/blog-helper/SKILL.md').props.onClick();
   assert.deepEqual(reads, ['C:/work/blog/.agents/skills/blog-helper/SKILL.md']);
-  assert.ok(nodes(f.render()).some(node => node.props?.role === 'status' && String(node.props.children).includes('只有在这个项目里干活时 DSH 才会用')));
+  assert.ok(nodes(f.render()).some(node => node.props?.role === 'status' && String(node.props.children).includes('仅在该项目工作区内生效，此处只读')));
   assert.equal(nodes(f.render()).some(node => node.type === 'button' && node.props.children.includes('编辑技能')), false, '只读');
   assert.match(nodes(f.render()).find(node => node.type === 'p' && String(node.props.children).startsWith('技能')).props.children[0], /^技能 12 项 · 个人 1 · 共用 1 · 内置 9 · 项目里 1$/);
   f.unmount();
@@ -4996,7 +4996,7 @@ test('打开原会话：任务会话还空白（没跑过、没人说过话）�
   await button(f.render(), '打开原会话').props.onClick();
   assert.equal(opened(), false, '不打开一段空白会话（DSH 会当成“新会话”显示）');
   const toast = () => JSON.stringify(f.render('shell.overlay'));
-  assert.match(toast(), /「每日记忆」还没运行过，任务会话里还没有内容；下一次是 10\/14 00:15，跑过一次后再打开/);
+  assert.match(toast(), /「每日记忆」尚未运行，任务会话中暂无内容；下一次是 10\/14 00:15，执行一次后再打开/);
   // 会话列表里标着空白：同样不打开。
   const current = f.ctx.sessions.list.getSnapshot();
   f.ctx.sessions.list.set({ ...current, byId: { ...current.byId, 'task-s': { id: 'task-s', title: '', blank: true, updatedAt: Date.now() } } });
@@ -5230,7 +5230,7 @@ const drawerStatus = tree => {
 test('回归 F4/G2/G3：退役个人技能在列表与打开的详情抽屉状态严格一致（覆盖同哈希列表诊断继承、发现未知、变哈希与单项新错误优先）', async () => {
   const baseBody = '---\nname: old-skill\ndescription: 旧内置改过的个人版\n---\n正文\n';
   const cases = [
-    { label: 'available同版', listDiscovery: 'available', listIssue: undefined, readHash: 'h-ret', readIssue: undefined, expectListStatus: '', expectDrawerStatus: '可以用', expectUsable: true, expectNotice: null },
+    { label: 'available同版', listDiscovery: 'available', listIssue: undefined, readHash: 'h-ret', readIssue: undefined, expectListStatus: '', expectDrawerStatus: '可用', expectUsable: true, expectNotice: null },
     { label: 'shadowed同版', listDiscovery: 'shadowed', listIssue: undefined, readHash: 'h-ret', readIssue: undefined, expectListStatus: '被同名顶替', expectDrawerStatus: '被同名顶替', expectUsable: false, expectNotice: null },
     { label: 'unavailable同版', listDiscovery: 'unavailable', listIssue: undefined, readHash: 'h-ret', readIssue: undefined, expectListStatus: '没生效', expectDrawerStatus: '没生效', expectUsable: false, expectNotice: null },
     // G2 真实网页场景：同目录另一文件坏 UTF-8 导致列表给候选读取暂停 issue，而真实宿主 read 返回 discovery:'unknown' 且无 issue。
@@ -5411,7 +5411,7 @@ test('回归 B6：真实专家详情表单提交在会话创建、认领和提�
     const attachStarted = Promise.withResolvers(), attachRelease = Promise.withResolvers();
     const f = await fixture({
       rosterMarks: { development: { state: 'picked', at: Date.now() } },
-      attach: async id => { attachStarted.resolve(id); await attachRelease.promise; return success({ sessionId: id, workspaceId: 'host-workspace' }); },
+      attach: async id => { attachStarted.resolve(id); await attachRelease.promise; return success({ sessionId: id, workspaceId: 'host-workspace', path: 'E:\\DSH\\whalewing-tasks' }); },
     });
     await openExpertSchedule(f);
     addExpertScheduleButton(f).props.onClick();
@@ -5694,14 +5694,14 @@ test('回归 B9：已结束资讯、身份待核对（issues）及初始化后�
     ]) {
       let stage = 'failAttach';
       const pendingSessionId = 'whalewing-auto-pending-news-1';
-      const workspaceState = { items: [{ workspaceId: 'w-task', name: '鲸翼定时任务', path: 'E:\\DSH\\whalewing-tasks', sessionIds: [] }] };
+      const workspaceState = { items: [{ workspaceId: 'w-task', title: '鲸翼定时任务', path: 'E:\\DSH\\whalewing-tasks', sessionIds: [] }] };
       const f = await fixture({
         workspaceState,
         attach: async id => {
           if (stage === 'failAttach') return { ok: false, error: { code: 'IO', message: '关联工作区中断' } };
           if (timing === 'duringAttach') stage = 'conflict';
           if (!workspaceState.items[0].sessionIds.includes(id)) workspaceState.items[0].sessionIds.push(id);
-          return { ok: true, value: { result: { kind: 'success', text: JSON.stringify({ sessionId: id, workspaceId: 'w-task' }) } } };
+          return { ok: true, value: { result: { kind: 'success', text: JSON.stringify({ sessionId: id, workspaceId: 'w-task', path: 'E:\\DSH\\whalewing-tasks' }) } } };
         },
         bridge: {
           session: {
@@ -5776,12 +5776,12 @@ test('回归 B9：已结束资讯、身份待核对（issues）及初始化后�
     const issues = [{ sessionId: 'other-s', message: '用途未核实' }];
     let stage = 'failAttach', migration = false, projectionCalls = 0;
     const pendingSessionId = 'whalewing-auto-pending-news-mig';
-    const workspaceState = { items: [{ workspaceId: 'w-task', name: '鲸翼定时任务', path: 'E:\\DSH\\whalewing-tasks', sessionIds: [] }] };
+    const workspaceState = { items: [{ workspaceId: 'w-task', title: '鲸翼定时任务', path: 'E:\\DSH\\whalewing-tasks', sessionIds: [] }] };
     const f = await fixture({
       workspaceState,
       attach: async id => stage === 'failAttach'
         ? { ok: false, error: { code: 'IO', message: '关联工作区中断' } }
-        : { ok: true, value: { result: { kind: 'success', text: JSON.stringify({ sessionId: id, workspaceId: 'w-task' }) } } },
+        : { ok: true, value: { result: { kind: 'success', text: JSON.stringify({ sessionId: id, workspaceId: 'w-task', path: 'E:\\DSH\\whalewing-tasks' }) } } },
       // 使用夹具实际读取的顶层 projections 覆盖，确保真正命中 migration-required 分支。
       projections: async () => {
         projectionCalls += 1;
@@ -5825,14 +5825,14 @@ test('回归 B9：已结束资讯、身份待核对（issues）及初始化后�
   for (const mode of ['fresh', 'resume']) {
     let stage = mode === 'resume' ? 'failAttach' : 'ready';
     let available = true;
-    const workspaceState = { items: [{ workspaceId: 'w-task', name: '鲸翼定时任务', path: 'E:\\DSH\\whalewing-tasks', sessionIds: [] }] };
+    const workspaceState = { items: [{ workspaceId: 'w-task', title: '鲸翼定时任务', path: 'E:\\DSH\\whalewing-tasks', sessionIds: [] }] };
     const f = await fixture({
       workspaceState,
       attach: async id => {
         if (stage === 'failAttach') return { ok: false, error: { code: 'IO', message: '关联工作区中断' } };
         available = false;
         if (!workspaceState.items[0].sessionIds.includes(id)) workspaceState.items[0].sessionIds.push(id);
-        return { ok: true, value: { result: { kind: 'success', text: JSON.stringify({ sessionId: id, workspaceId: 'w-task' }) } } };
+        return { ok: true, value: { result: { kind: 'success', text: JSON.stringify({ sessionId: id, workspaceId: 'w-task', path: 'E:\\DSH\\whalewing-tasks' }) } } };
       },
       projections: async () => ({ ok: true, value: { asOfSeq: 0, values: { whalewingAutomation: null, whalewingExpert: null } } }),
       automation: async input => {
@@ -5863,7 +5863,7 @@ test('回归 B9：已结束资讯、身份待核对（issues）及初始化后�
 });
 
 test('回归 B10 + S1：知识抽屉草稿互斥、编辑期间任务删除或替换可恢复或单独放弃、无来源标签的扩展优先展示包名', async () => {
-  const workspaceState = { items: ['甲', '乙'].map((name, i) => ({ workspaceId: 'w' + i, name, path: 'E:/' + name, sessionIds: [] })) };
+  const workspaceState = { items: ['甲', '乙'].map((title, i) => ({ workspaceId: 'w' + i, title, path: 'E:/' + title, sessionIds: [] })) };
   const extNoLabel = {
     ...taskRecord({ id: 'ext-r', title: '扩展整理', time: '02:00:00.000', scheduledAt: '2026-10-13T18:00:00.000Z' }),
     sessionId: 'ext-reader-s', status: 'active', purpose: 'extension',
@@ -6086,4 +6086,184 @@ test('技能中心遇到目录联接与失效联接共存时正常显示其余�
   } finally {
     await fs.rm(root, { recursive: true, force: true });
   }
+});
+
+test('每日记忆工作区目录变化提示“刷新处理范围”并一键恢复，已结束任务不显示刷新按钮', async () => {
+  const scope = { mode: 'all', excludedWorkspaceIds: [] };
+  let record = taskRecord({ title: '每日记忆', prompt: '旧目录指令' }), outdated = true, status = 'active', updated;
+  const f = await fixture({
+    workspaceState: { items: [{ workspaceId: 'w1', title: '项目甲', path: 'E:/new-dir', sessionIds: [] }] },
+    automation: async input => {
+      if (input.action === 'catalog') return taskCatalog([{ ...record, sessionId: 'knowledge-1', purpose: 'knowledge', status, workspaceScope: scope, ...(outdated ? { outdated: true, outdatedReason: 'workspaces' } : {}) }]);
+      if (input.action === 'read') return { ok: true, value: { task: record, purpose: 'knowledge', status, displayPrompt: record.prompt, workspaceScope: scope } };
+      assert.equal(input.action, 'update'); updated = input;
+      record = { ...record, prompt: '新目录指令' }; outdated = false;
+      return { ok: true, value: { id: record.id, updated: true, record } };
+    },
+  });
+  await openKnowledgeTasks(f);
+  const page = JSON.stringify(f.render());
+  assert.ok(page.includes('工作区目录有变化，需要刷新处理范围'));
+  assert.equal(page.includes('换成每日记忆'), false);
+  await button(f.render(), '刷新处理范围').props.onClick();
+  assert.deepEqual(Object.keys(updated).sort(), ['action', 'expected', 'expectedStatus', 'id', 'sessionId']);
+  const doneTree = f.render();
+  assert.equal(nodes(doneTree).some(node => node.type === 'button' && JSON.stringify(node).includes('刷新处理范围')), false);
+  assert.ok(JSON.stringify(doneTree).includes('已按当前工作区目录刷新处理范围'));
+
+  // 已结束（inactive）任务即使仍带 outdated 也不再提供不可编辑的刷新按钮。
+  status = 'inactive'; outdated = true;
+  await button(f.render(), '刷新').props.onClick();
+  assert.equal(nodes(f.render()).some(node => node.type === 'button' && JSON.stringify(node).includes('刷新处理范围')), false);
+  f.unmount();
+});
+
+test('每日记忆指定工作区被移除时引导“修改处理范围”，打开编辑仅滤掉已移除项且不自动扩大到全部工作区', async () => {
+  let scope = { mode: 'selected', workspaceIds: ['w1', 'w-gone'] };
+  let record = taskRecord({ title: '每日记忆', prompt: '旧指定范围指令' }), outdatedReason = 'workspaces-missing', updated;
+  const f = await fixture({
+    workspaceState: {
+      items: [
+        { workspaceId: 'w1', title: '保留区', path: 'E:/keep', sessionIds: [] },
+        { workspaceId: 'w2', title: '其他区', path: 'E:/other', sessionIds: [] },
+      ],
+    },
+    automation: async input => {
+      if (input.action === 'catalog') {
+        return taskCatalog([{ ...record, sessionId: 'knowledge-missing', purpose: 'knowledge', status: 'active', workspaceScope: scope, ...(outdatedReason ? { outdated: true, outdatedReason } : {}) }]);
+      }
+      if (input.action === 'read') {
+        return { ok: true, value: { task: record, purpose: 'knowledge', status: 'active', displayPrompt: record.prompt, workspaceScope: scope, ...(outdatedReason ? { missingWorkspaceIds: ['w-gone'] } : {}) } };
+      }
+      assert.equal(input.action, 'update');
+      updated = input;
+      scope = input.workspaceScope;
+      record = { ...record, prompt: '新指定范围指令' };
+      outdatedReason = undefined;
+      return { ok: true, value: { id: record.id, updated: true, record } };
+    },
+  });
+  await openKnowledgeTasks(f);
+  const banner = nodes(f.render()).find(node => node.props?.className === 'ww-schedule-off');
+  assert.ok(banner, '应显示指定工作区已移除提示横幅');
+  assert.ok(JSON.stringify(banner).includes('已选中的工作区已被移除，需要重新选择处理范围'));
+  assert.ok(JSON.stringify(banner).includes('不会自动扩大到全部工作区'));
+  assert.equal(JSON.stringify(banner).includes('刷新处理范围'), false, '不应误导用户点直接刷新');
+  await button(banner, '修改处理范围').props.onClick();
+  assert.equal(checkboxLabel(f, '全部工作区').props.checked, false, '不得自动扩大为全部工作区');
+  assert.equal(checkboxLabel(f, '保留区').props.checked, true);
+  assert.equal(checkboxLabel(f, '其他区').props.checked, false);
+  await button(f.render(), '保存').props.onClick();
+  assert.deepEqual(updated.workspaceScope, { mode: 'selected', workspaceIds: ['w1'] }, '已移除的工作区标识已滤除且保持 selected 模式');
+  assert.equal(nodes(f.render()).some(node => node.props?.className === 'ww-schedule-off'), false, '保存后过期横幅消失');
+  f.unmount();
+});
+
+test('回归 B4：客户端工作区列表尚未同步完整时打开指定范围编辑，绝不静默删减宿主仍存在的有效工作区', async () => {
+  const scope = { mode: 'selected', workspaceIds: ['wA', 'wB'] };
+  const record = taskRecord({ title: '每日记忆', prompt: '指定 A 和 B' });
+  // 宿主中 wA、wB 均存在（read 不返回 missingWorkspaceIds），但客户端快照暂时只同步到 wA 和无关的 wC。
+  const workspaceState = {
+    items: [
+      { workspaceId: 'wA', title: '工作区 A', path: 'E:/a', sessionIds: [] },
+      { workspaceId: 'wC', title: '工作区 C', path: 'E:/c', sessionIds: [] },
+    ],
+  };
+  let savedScope;
+  const f = await fixture({
+    workspaceState,
+    automation: async input => {
+      if (input.action === 'catalog') return taskCatalog([{ ...record, sessionId: 'kn-sync', purpose: 'knowledge', status: 'active', workspaceScope: scope }]);
+      if (input.action === 'read') return { ok: true, value: { task: record, purpose: 'knowledge', status: 'active', displayPrompt: record.prompt, workspaceScope: scope } };
+      assert.equal(input.action, 'update');
+      savedScope = input.workspaceScope;
+      return { ok: true, value: { id: record.id, updated: true, record } };
+    },
+  });
+  await openKnowledgeTasks(f);
+  await button(f.render(), '修改处理范围').props.onClick();
+  // 保存前客户端补齐 wB，原本选中的 wB 必须保持勾选，直接保存不得缩小成仅剩 wA。
+  workspaceState.items.push({ workspaceId: 'wB', title: '工作区 B', path: 'E:/b', sessionIds: [] });
+  assert.equal(checkboxLabel(f, '工作区 A').props.checked, true);
+  assert.equal(checkboxLabel(f, '工作区 B').props.checked, true, '客户端补齐后原有效选择 wB 必须仍为勾选状态');
+  assert.equal(checkboxLabel(f, '工作区 C').props.checked, false);
+  await button(f.render(), '保存').props.onClick();
+  assert.deepEqual(savedScope, { mode: 'selected', workspaceIds: ['wA', 'wB'] });
+  f.unmount();
+});
+
+test('同目录及同名同目录工作区在每日记忆和专家选择器中均可区分，且按真实 title 字段展示', async () => {
+  // 使用真实 DSH WorkspaceView 字段（title + path + workspaceId，无 name）。
+  const sharedPath = 'E:/shared-repo';
+  const workspaceState = {
+    items: [
+      { workspaceId: 'ws-front-1', title: '前端', path: sharedPath, sessionIds: [] },
+      { workspaceId: 'ws-back-2', title: '后端', path: sharedPath, sessionIds: [] },
+      { workspaceId: 'ws-same-1001', title: '重叠区', path: sharedPath, sessionIds: [] },
+      { workspaceId: 'ws-same-1002', title: '重叠区', path: sharedPath, sessionIds: [] },
+    ],
+  };
+  let submittedScope;
+  const f = await fixture({
+    workspaceState,
+    rosterMarks: { development: { state: 'picked', at: Date.now() } },
+    automation: async input => {
+      if (input.action === 'catalog') return taskCatalog([]);
+      submittedScope = input.workspaceScope;
+      const task = taskRecord({ title: '每日记忆' });
+      return { ok: true, value: { task, recovered: false } };
+    },
+  });
+
+  // 1) 专家团队高级设置工作区下拉框：显示真实 title + path，同名同路径带唯一标识后缀。
+  const select = nodes(f.render()).find(node => node.type === 'select' && nodes(node).some(opt => opt.type === 'option' && opt.props.value === 'ws-front-1'));
+  assert.ok(select, '专家高级设置包含工作区下拉框');
+  const options = nodes(select).filter(node => node.type === 'option' && node.props.value);
+  const optionTexts = options.map(opt => String(opt.props.children));
+  assert.equal(new Set(optionTexts).size, 4, `四个同目录工作区下拉文字必须各不相同：${optionTexts.join(' | ')}`);
+  assert.equal(optionTexts[0], `前端 · ${sharedPath}`);
+  assert.equal(optionTexts[1], `后端 · ${sharedPath}`);
+  assert.match(optionTexts[2], /^重叠区 \(#.+\) · E:\/shared-repo$/);
+  assert.match(optionTexts[3], /^重叠区 \(#.+\) · E:\/shared-repo$/);
+  assert.notEqual(optionTexts[2], optionTexts[3]);
+
+  // 2) 知识抽屉每日记忆处理范围选择器：四项主文字各不相同，且取消勾选仅排除对应 workspaceId。
+  await openKnowledgeTasks(f);
+  const dailyCard = nodes(f.render()).filter(node => node.props?.className === 'ww-section ww-kn-task-card').find(node => JSON.stringify(node).includes('每日记忆'));
+  button(dailyCard, '设置并启用').props.onClick();
+  const pickerBox = nodes(f.render()).find(node => node.props?.className === 'ww-workspace-options');
+  const labels = nodes(pickerBox).filter(node => node.type === 'label');
+  const primaryTexts = labels.map(label => String(nodes(label).find(node => node.type === 'span').props.children[0]));
+  assert.equal(new Set(primaryTexts).size, 4, `四个同目录工作区复选文字必须各不相同：${primaryTexts.join(' | ')}`);
+  assert.equal(primaryTexts[0], '前端');
+  assert.equal(primaryTexts[1], '后端');
+  assert.match(primaryTexts[2], /^重叠区 \(#.+\)$/);
+  assert.match(primaryTexts[3], /^重叠区 \(#.+\)$/);
+  // 只取消“后端”和第二个“重叠区”（每次勾选后重新渲染，避免闭包读取旧草稿）
+  const pickerLabels = () => nodes(nodes(f.render()).find(node => node.props?.className === 'ww-workspace-options')).filter(node => node.type === 'label');
+  nodes(pickerLabels()[1]).find(node => node.type === 'input').props.onChange({ target: { checked: false } });
+  nodes(pickerLabels()[3]).find(node => node.type === 'input').props.onChange({ target: { checked: false } });
+  await button(f.render(), '确认创建计划').props.onClick();
+  assert.deepEqual(submittedScope, { mode: 'all', excludedWorkspaceIds: ['ws-back-2', 'ws-same-1002'] });
+  f.unmount();
+});
+
+test('DSH 0.4.0 嵌入会话保留时仅对渲染正文的会话传 conversation retain 子要素', async () => {
+  const f = await fixture();
+  const retained = [];
+  const rawRetain = f.ctx.sessions.retain;
+  f.ctx.sessions.retain = (id, options) => {
+    retained.push({ id, options });
+    return rawRetain(id, options);
+  };
+  const plain = f.bridge.retain('s-plain');
+  const conv = f.bridge.retain('s-conv', { conversation: true });
+  const expertConv = f.clients.experts.retain('s-expert', { conversation: true });
+  assert.deepEqual(retained, [
+    { id: 's-plain', options: { source: 'whalewingAssistant' } },
+    { id: 's-conv', options: { source: 'whalewingAssistant', facets: { conversation: true } } },
+    { id: 's-expert', options: { source: 'whalewingAssistant', facets: { conversation: true } } },
+  ]);
+  plain.release(); conv.release(); expertConv.release();
+  f.unmount();
 });

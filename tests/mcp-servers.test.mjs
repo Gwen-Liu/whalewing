@@ -85,7 +85,7 @@ test('状态照 DSH 报的说：已连上几个工具、正在连第几次、重
   h.statuses.set('echo-test', { state: 'reconnecting', attempt: 3, maxAttempts: 10, nextRetryAtMs: 5000, lastError: 'mcp-client(echo-test): connect: fetch failed' });
   view = await one(h.mcp, 'echo-test');
   assert.deepEqual([view.status, view.attempt, view.maxAttempts, view.nextRetryAt], ['retrying', 3, 10, 5000]);
-  assert.match(view.error, /连不上对方服务器/);
+  assert.match(view.error, /连接失败（网络问题或对方无响应）/);
   h.statuses.set('echo-test', { state: 'waiting-credentials', lastError: 'credential "X" is not configured' });
   assert.equal((await one(h.mcp, 'echo-test')).status, 'waiting');
   h.statuses.set('echo-test', { state: 'failed', reason: 'gave-up', lastError: 'spawn node ENOENT' });
@@ -457,9 +457,9 @@ test('连接失败的原因说成大白话', () => {
   // DSH 0.2.2-rc.3 报的原因都带“startup:”阶段名：不能因为这个词就说成“下载慢”（2026-11-15 走查发现）。
   assert.match(explainConnect(new Error('mcp-client(x): startup: SdkError: Connection closed'), stdio), /一启动就退出了.*命令「npx」/);
   assert.match(explainConnect(new Error('mcp-client(x): startup: SdkError: Request timed out'), stdio), /第一次用要先下载/);
-  assert.match(explainConnect(new Error('mcp-client(x): startup: SdkError: Version negotiation probe failed: fetch failed, cause: bad port'), { transport: 'streamable-http' }), /连不上对方服务器/);
-  assert.match(explainConnect(new Error('fetch failed'), {}), /连不上对方服务器/);
+  assert.match(explainConnect(new Error('mcp-client(x): startup: SdkError: Version negotiation probe failed: fetch failed, cause: bad port'), { transport: 'streamable-http' }), /连接失败（网络问题或对方无响应）/);
+  assert.match(explainConnect(new Error('fetch failed'), {}), /连接失败（网络问题或对方无响应）/);
   assert.match(explainConnect(Object.assign(new Error('failed'), { cause: new Error('[ { "code": "invalid_union", "path": [ "jsonrpc" ] } ]') }), {}), /不是 MCP 的格式.*密钥/);
-  assert.match(explainConnect(Object.assign(new Error('failed'), { cause: new Error('{"weird":1}') }), {}), /对方没说明原因/);
+  assert.match(explainConnect(Object.assign(new Error('failed'), { cause: new Error('{"weird":1}') }), {}), /对方未说明原因/);
   assert.equal(maskUrl('https://u:p@mcp.amap.com/mcp?key=abc&x=1'), 'https://mcp.amap.com/mcp?key=•••&x=•••');
 });

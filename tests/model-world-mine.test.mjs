@@ -49,17 +49,18 @@ test('国产模型价格逐项采用官网按量价，未核实的型号不套�
     ['bytedance-seed/seed-evolving', 3, 0.15, 15], ['bytedance-seed/seed-2.2-turbo', 3, 0.15, 15],
     ['bytedance-seed/coze-2.2-turbo', 3, 0.15, 15], ['bytedance-seed/seed-2.1-lite', 0.8, 0.16, 2.7],
     ['baidu/ernie-light-dt-1.0', 8, 0.8, 28],
+    ['moonshotai/kimi-k3.2-flash', 2, 0.04, 8], ['tencent/hy4.1-flash', 0.5, 0.02, 2],
   ];
   for (const [id, input, cached, output] of rows) {
     assert.deepEqual(worldPriceOf(world(id, id)), { currency: 'CNY', input, cached, output }, id);
     assert.equal(worldPriceText(world(id, id), 'inputPerMTok'), `¥${input}`, id);
   }
-  assert.equal(worldCnyPriceAsOf, '2026-11-05 至 2026-12-26 分批');
+  assert.equal(worldCnyPriceAsOf, '2026-11-05 至 2026-12-29 分批');
   assert.equal(worldCnyPrice('alibaba/qwen4-max').cachedInputPerMTok, null, '官网未单列缓存金额不能自行估算');
   assert.equal(worldPriceText(world('meituan/longcat-2.5', 'LongCat'), 'outputPerMTok'), '¥8（限时价）');
   assert.equal(worldPriceText(world('zhipuai/glm-4.5-air', 'GLM'), 'outputPerMTok'), '¥2 起');
   assert.equal(worldPriceText(world('zhipuai/glm-4.6v', 'GLM'), 'outputPerMTok'), '¥3 起');
-  for (const id of ['moonshotai/kimi-k3.2-flash', 'meituan/longcat-2.6-flash-preview', 'bytedance-seed/seed-2.0-code', 'deepseek/deepseek-v4.1-flash-1017', 'baidu/ernie-5.5-flash-preview']) {
+  for (const id of ['meituan/longcat-2.6-flash-preview', 'bytedance-seed/seed-2.0-code', 'deepseek/deepseek-v4.1-flash-1017', 'baidu/ernie-5.5-flash-preview']) {
     assert.equal(worldPriceOf(world(id, id)), null, `${id} 不显示未核实、官网未列或界面不能说明的价格`);
   }
   const m4 = world('minimax/MiniMax-M4', 'MiniMax-M4');

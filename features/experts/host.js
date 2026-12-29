@@ -437,7 +437,7 @@ export async function apply(ctx, config) {
         if (!id) return;
         try {
           const role = registry.get(id);
-          if (hiddenFor(exec.name, role)) return `${role.name}不用浏览器工具：要上网查资料请交给研究专家；要看鲸翼或 DSH 的界面，请员工自己在 DSH 里看一眼`;
+          if (hiddenFor(exec.name, role)) return `${role.name}不用浏览器工具：要上网查资料请交给研究专家；要看鲸翼或 DSH 的界面，请用户在 DSH 中自行查看`;
           const current = facts(agent, role);
           if (!current) return;
           if (policy.error) return policy.error.message;

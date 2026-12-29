@@ -13,7 +13,7 @@ const guide = [
   [/^(PATH|SYMLINK|ROOT_NOT_EMPTY|DIRECTORY_LIMIT)$/, '目标位置不能使用（本机文件问题）', '请换一个普通文件夹（不要用快捷方式、网络盘或系统目录）后重试'],
   [/^(ENCODING|INVALID_TEXT)$/, '文件编码无法识别（文件内容问题）', '请把文件另存为 UTF-8 编码后重试'],
   [/^(SIZE|QUESTION_LIMIT)$|_LIMIT$/, '内容超出了允许的大小或数量（填写内容问题）', '请缩短内容或减少数量后重试'],
-  [/^(CONFLICT|EXPECTED_HASH)$|_CONFLICT$|_CHANGED$|_EXISTS$/, '这项内容刚在别处被修改过（数据已变化）', '你的修改仍在编辑区，请先「重新读取」查看最新内容，再决定如何保存'],
+  [/^(CONFLICT|EXPECTED_HASH)$|_CONFLICT$|_CHANGED$|_EXISTS$/, '这项内容刚在别处被修改过（数据已变化）', '你的修改仍在编辑区，请先点「读取最新内容」查看最新内容，再决定如何保存'],
   [/READBACK|_UNKNOWN$|^(PERSISTENCE|RECOVERY|RECOVERY_MOVE)$/, '操作已提交，但没能确认结果（本机文件问题）', '请刷新查看是否已生效，不要重复提交'],
   [/NOT_FOUND$|_MISSING$|^(NO_RECOVERY|SESSION)$/, '要操作的内容已经不存在（数据已变化）', '请刷新列表后重试'],
   [/^(BUSY)$|_BUSY$/, '上一项操作还在进行中', '请等它完成后再试'],

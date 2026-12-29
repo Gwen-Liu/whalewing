@@ -37,7 +37,7 @@ export function memoryNote(expert, date = localDate()) {
   return [
     '---', 'type: area', 'status: active', `created: ${date}`, `updated: ${date}`, 'aliases: []', `expert: ${JSON.stringify(expert.id)}`, '---', '',
     `# ${title}`, '',
-    `> ${expert.name}的记忆：每次开工前都会先读这一篇。员工定下的做法写在“规矩”，手上长期的事做到哪了写在“进度”；一条一行，前面写日期。可以直接改、删。`, '',
+    `> ${expert.name}的记忆：每次开工前都会先读这一篇。你定下的做法写在“规矩”，手上长期的事做到哪了写在“进度”；一条一行，前面写日期。可以直接修改或删除。`, '',
     '## 规矩', '', '## 进度', '',
   ].join('\n');
 }
@@ -265,7 +265,7 @@ export class ExpertMemory {
     await this.ensureVault(signal);
     const note = await this.placed(expert, await this.locateForWrite(expert), signal);
     const relative = note?.path ?? memoryFileName(expert);
-    if (!note && await this.vault.readInternal(relative)) fail('MEMORY_TAKEN', `${relative} 已经是另一篇笔记，属性里没写这位专家；请员工改掉那篇的名字，或在它的属性里加上 expert: ${expert.id}`);
+    if (!note && await this.vault.readInternal(relative)) fail('MEMORY_TAKEN', `${relative} 已经是另一篇笔记，属性中未标注这位专家；请修改该笔记文件名，或在属性中添加 expert: ${expert.id}`);
     const written = await this.update(relative, content => touch(appendEntry(content ?? memoryNote(expert), section, entry)), signal);
     this.scan = null;
     return { path: written.path, section, entry };
@@ -279,7 +279,7 @@ export class ExpertMemory {
     await this.ensureVault(signal);
     const note = await this.placed(expert, await this.locateForWrite(expert), signal);
     const relative = note?.path ?? memoryFileName(expert);
-    if (!note && await this.vault.readInternal(relative)) fail('MEMORY_TAKEN', `${relative} 已经是另一篇笔记，属性里没写这位专家；请员工改掉那篇的名字，或在它的属性里加上 expert: ${expert.id}`);
+    if (!note && await this.vault.readInternal(relative)) fail('MEMORY_TAKEN', `${relative} 已经是另一篇笔记，属性中未标注这位专家；请修改该笔记文件名，或在属性中添加 expert: ${expert.id}`);
     const written = await this.update(relative, content => touch(replaceSection(content ?? memoryNote(expert), section, lines)), signal);
     this.scan = null;
     return { path: written.path, section, count: lines.length };
@@ -362,8 +362,8 @@ export class ExpertMemory {
     const entry = freshEntry(text);
     await this.ensureVault(signal);
     const written = await this.update(aboutMePath, content => {
-      if (content === null) fail('MEMORY_GLOBAL', `知识积累里找不到 ${aboutMePath}；请员工先在知识积累里建好“关于我”，再记全局记忆`);
-      if (!sectionLines(frontmatter(content).body, '怎样和我协作')) fail('MEMORY_GLOBAL', '“关于我”里没有“怎样和我协作”这一节；请员工先加上这一节，再记全局记忆');
+      if (content === null) fail('MEMORY_GLOBAL', `知识积累中找不到 ${aboutMePath}；请先在知识积累中创建“关于我”，再记录全局记忆`);
+      if (!sectionLines(frontmatter(content).body, '怎样和我协作')) fail('MEMORY_GLOBAL', '“关于我”中缺少“怎样和我协作”小节；请先添加该小节，再记录全局记忆');
       return touch(appendEntry(content, '怎样和我协作', entry));
     }, signal);
     return { path: written.path, section: '怎样和我协作', entry };

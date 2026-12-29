@@ -355,7 +355,7 @@ export function createUtilityViews(React, workerSource, services = {}) {
           const thumb = thumbs.get(entry.page), label = `原第 ${entry.page + 1} 页`;
           return h('li', { key: entry.page, className: entry.removed ? 'ww-pdf-removed' : '', ...pageSort.item(entry.page) },
             h('div', { className: 'ww-pdf-thumb', onPointerDown: event => pageSort.start(event, entry.page) }, thumb && h('img', { src: thumb.url, alt: label, draggable: false, style: { transform: `rotate(${entry.rotate}deg)` } })),
-            h('span', { className: 'ww-pdf-caption' }, pageSort.grip(entry.page, { label: `拖动${label}调整顺序，也可以按左右方向键`, title: '按住拖动，换位置' }), `${index + 1}. ${label}${entry.rotate ? ` · 转 ${entry.rotate}°` : ''}`),
+            h('span', { className: 'ww-pdf-caption' }, pageSort.grip(entry.page, { label: `拖动${label}调整顺序，也可以按左右方向键`, title: '按住拖动调整顺序' }), `${index + 1}. ${label}${entry.rotate ? ` · 转 ${entry.rotate}°` : ''}`),
             h('div', { className: 'ww-pdf-actions' },
               h('button', { type: 'button', disabled: state.busy || entry.removed, onClick: () => changePage(index, current => ({ rotate: (current.rotate + 90) % 360 })), 'aria-label': `${label}顺时针旋转` }, '旋转'),
               h('button', { type: 'button', disabled: state.busy, onClick: () => changePage(index, current => ({ removed: !current.removed })), 'aria-label': `${entry.removed ? '恢复' : '删除'}${label}` }, entry.removed ? '恢复' : '删除')));
@@ -372,10 +372,10 @@ export function createUtilityViews(React, workerSource, services = {}) {
       files.length > 0 && (item.multiple ? h('div', { className: 'ww-tool-files' },
         // 多选时可拖动调整顺序、单独移除或继续添加；顺序即处理和合并的顺序。
         h('ol', { ...fileSort.list }, files.map((file, index) => h('li', { key: fileId(file), ...fileSort.item(fileId(file)) },
-          fileSort.grip(fileId(file), { label: `拖动 ${file.name} 调整顺序，也可以按上下方向键`, title: '按住拖动，换位置' }), h('span', null, file.name),
+          fileSort.grip(fileId(file), { label: `拖动 ${file.name} 调整顺序，也可以按上下方向键`, title: '按住拖动调整顺序' }), h('span', null, file.name),
           h('button', { type: 'button', disabled: state.busy, onClick: () => setFiles(previous => previous.filter((_, i) => i !== index)), 'aria-label': `移除 ${file.name}` }, '移除')))),
-        h('div', { className: 'ww-row' }, h('label', { className: 'ww-field' }, '继续添加', h('input', { type: 'file', accept, multiple: true, disabled: state.busy, onChange: event => { const more = Array.from(event.target.files || []); event.target.value = ''; setFiles(previous => [...previous, ...more]); } })), h('button', { type: 'button', disabled: state.busy, onClick: clearFiles }, '清除选件')))
-        : h('div', { className: 'ww-row' }, h('span', null, files.map(file => file.name).join('；')), h('button', { type: 'button', disabled: state.busy, onClick: clearFiles }, '清除选件'))),
+        h('div', { className: 'ww-row' }, h('label', { className: 'ww-field' }, '继续添加', h('input', { type: 'file', accept, multiple: true, disabled: state.busy, onChange: event => { const more = Array.from(event.target.files || []); event.target.value = ''; setFiles(previous => [...previous, ...more]); } })), h('button', { type: 'button', disabled: state.busy, title: '仅清空当前文件列表，不删除原文件', onClick: clearFiles }, '清空文件选择')))
+        : h('div', { className: 'ww-row' }, h('span', null, files.map(file => file.name).join('；')), h('button', { type: 'button', disabled: state.busy, title: '仅清空当前文件列表，不删除原文件', onClick: clearFiles }, '清空文件选择'))),
       formatHints.size > 0 && h('div', { className: 'ww-tool-hint', role: 'status' }, [...formatHints].map(([reason, names]) => h('p', { key: reason }, `${names.join('、')}：${reason}`))),
       item.region && h(RegionPicker, { file: files[0], value: settings, disabled: state.busy, onChange: area => setSettings(previous => ({ ...previous, ...area })) }),
       excel && h('div', { className: 'ww-row' }, h('button', { type: 'button', disabled: state.busy || !files.length, onClick: () => run('excel-sheets') }, '读取工作表'), field('工作表', h('select', { value: sheet, disabled: state.busy || !state.sheets.length, onChange: event => setSheet(event.target.value) }, h('option', { value: '' }, '请选择工作表'), state.sheets.map(name => h('option', { key: name, value: name }, name))))),
@@ -440,12 +440,12 @@ export function createUtilityViews(React, workerSource, services = {}) {
     // 进度连同功能项名字报给页面（页头胶囊、做好了的提示、页签上的点都看它）。
     const report = next => { setStatus(next); onStatus?.({ ...next, title: item.title }); };
     const minimize = () => { onCancelClose?.(); onMinimize(true); };
-    const askText = status.kind === 'running' ? '还在处理，关掉窗口就停了，放进来的文件也要重新放。' : '做好的结果还没下载，关掉窗口就没了。';
+    const askText = status.kind === 'running' ? '正在处理中，关闭窗口将终止当前任务，已选文件不会保留（原文件不受影响）。' : '处理结果尚未下载，关闭窗口后这些结果将被清除（原文件不受影响）。';
     return h(React.Fragment, null,
       h('dialog', { ref: modal, className: 'ww-tool-modal', 'aria-label': tool.title, onCancel: event => { event.preventDefault(); if (asking) onCancelClose?.(); else minimize(); }, onClick: event => { if (event.target === event.currentTarget) { const rect = event.currentTarget.getBoundingClientRect(); if (event.clientX < rect.left || event.clientX > rect.right || event.clientY < rect.top || event.clientY > rect.bottom) minimize(); } } },
-        h('header', null, h(ToolIcon, { tool, size: 18 }), h('h2', null, tool.title), h('button', { type: 'button', onClick: minimize, 'aria-label': '最小化窗口', title: '收起来，输入和结果都留着' }, '最小化'), h('button', { type: 'button', onClick: () => (status.kind === 'running' || status.kind === 'done') && onAsk ? onAsk() : closeWindow(), 'aria-label': '关闭窗口' }, '关闭'),
+        h('header', null, h(ToolIcon, { tool, size: 18 }), h('h2', null, tool.title), h('button', { type: 'button', onClick: minimize, 'aria-label': '最小化窗口', title: '收起窗口，输入和结果会保留' }, '最小化'), h('button', { type: 'button', onClick: () => (status.kind === 'running' || status.kind === 'done') && onAsk ? onAsk() : closeWindow(), 'aria-label': '关闭窗口' }, '关闭'),
           asking && h('div', { className: 'ww-tool-ask', role: 'alertdialog', 'aria-label': '关闭窗口' }, h('span', null, askText), h('span', { className: 'ww-grow' }),
-            h('button', { type: 'button', className: 'ww-chip', onClick: closeWindow }, '仍然关闭'), h('button', { type: 'button', className: 'ww-primary', autoFocus: true, onClick: onCancelClose }, '先不关'))),
+            h('button', { type: 'button', className: 'ww-chip', onClick: closeWindow }, '仍然关闭'), h('button', { type: 'button', className: 'ww-primary', autoFocus: true, onClick: onCancelClose }, '取消关闭'))),
         h('div', { className: 'ww-tool-layout' },
           h('nav', { className: 'ww-tool-nav', 'aria-label': `${tool.title}的功能项` }, tool.functions.map(entry => h('button', { type: 'button', key: entry.id, 'aria-current': entry.id === item.id, onClick: () => setCurrent(entry.id) }, entry.title, h('small', null, entry.brief)))),
           h(FunctionPanel, { key: item.id, item, active, runnerRef: panelRunner, onStatus: report }))),
@@ -488,10 +488,10 @@ export function createUtilityViews(React, workerSource, services = {}) {
       const kind = status?.kind ?? 'idle', before = lastKind.current;
       lastKind.current = kind;
       if (before !== 'running' || !opened || !away.current || !host.notify) return;
-      const go = { label: '去看看', run: restore };
+      const go = { label: '查看结果', run: restore };
       noticed.current = Date.now();
-      if (kind === 'done') host.notify(`「${status.title}」做好了，结果还没下载`, { duration: 10000, action: go });
-      else if (kind === 'failed') host.notify(`「${status.title}」没做成：${status.error || '请回去看看'}`, { kind: 'error', action: go });
+      if (kind === 'done') host.notify(`「${status.title}」已完成，结果尚未下载`, { duration: 10000, action: go });
+      else if (kind === 'failed') host.notify(`「${status.title}」执行失败：${status.error || '请返回查看'}`, { kind: 'error', action: go });
     }, [status?.kind]);
     // 员工回来看窗口了（恢复、或回到这一页时窗口开着）：刚才那条“做好了”的提示收掉，免得盖在窗口右上角的按钮上。
     // 只收自己 10 秒内发的那条（提示本身 10 秒后也会自己收起），不碰别的功能后来发的提示。
@@ -500,7 +500,7 @@ export function createUtilityViews(React, workerSource, services = {}) {
       if (active && !minimized) noticed.current = 0;
     }, [active, minimized]);
     // 不在办公工坊页时，页头的办公工坊页签上标个点：处理中、做好了没下载、没做成；回来就消失。
-    const mark = opened && !active ? ({ running: ['busy', '办公工坊：还在处理'], done: ['done', '办公工坊：做好了，结果还没下载'], failed: ['failed', '办公工坊：没做成'] })[status?.kind] : null;
+    const mark = opened && !active ? ({ running: ['busy', '办公工坊：正在处理'], done: ['done', '办公工坊：已完成，结果尚未下载'], failed: ['failed', '办公工坊：执行失败'] })[status?.kind] : null;
     React.useEffect(() => { host.setAttention?.(mark ? { tone: mark[0], label: mark[1] } : null); }, [mark?.[0]]);
     React.useEffect(() => () => host.setAttention?.(null), []);
     const commitOpen = (tool, functionId, target) => {
@@ -521,7 +521,7 @@ export function createUtilityViews(React, workerSource, services = {}) {
     const hits = keyword ? searchUtilities(keyword) : [], gaps = keyword ? utilityGapsFor(keyword) : [];
     const total = tools.reduce((sum, tool) => sum + tool.functions.length, 0);
     const shelf = h('aside', { className: onClose ? 'ww-tool-drawer' : 'ww-tool-inline', role: onClose ? 'dialog' : undefined, 'aria-label': '全部功能项' },
-      h('header', { className: 'ww-tool-shelf-head' }, h('div', null, h('h2', null, '全部功能项'), h('p', null, `${total} 项 · 知道要用哪个就自己点开用，不经过小鲸，不花 token`)),
+      h('header', { className: 'ww-tool-shelf-head' }, h('div', null, h('h2', null, '全部功能项'), h('p', null, `${total} 项 · 直接调用本地功能项处理，未调用模型，不消耗 token`)),
         onClose && h('button', { type: 'button', className: 'ww-chip', onClick: onClose }, '关闭')),
       h('label', { className: 'ww-field ww-tool-search' }, h('input', { type: 'search', value: query, placeholder: '搜索功能项或格式，如“PDF 合并”“AVIF”“转 WAV”', 'aria-label': copy.search, onChange: event => setQuery(event.target.value) })),
       keyword ? h('div', null, hits.length ? h('div', { className: 'ww-tool-results' }, hits.map(({ tool, item }) => h('button', { type: 'button', key: item.id, className: 'ww-tool-hit', 'data-tool-id': tool.id, onClick: event => open(tool, item.id, event), 'aria-haspopup': 'dialog' }, h(ToolIcon, { tool, size: 16 }), h('span', null, item.title), h('small', null, `${tool.title} · ${item.brief}`))))

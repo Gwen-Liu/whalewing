@@ -346,7 +346,7 @@ test('已满两本时设第三本：居中弹窗选一本换下，换下的书�
     assert.ok(await isCentered(page, dialog), '居中弹窗');
     assert.match(await textOf(dialog.locator('.ww-confirm-body > p')), new RegExp(`把《${titleOf(c)}》设为常看，需要换下一本`));
     assert.deepEqual((await dialog.getByRole('radio').allInnerTexts()).map(text => text.split('\n')[0]).sort(), [titleOf(a), titleOf(b)].sort());
-    assert.equal(await dialogButton(dialog, '选一本换下').isDisabled(), true, '没选时不能确认');
+    assert.equal(await dialogButton(dialog, '选择要替换的书').isDisabled(), true, '没选时不能确认');
     await dialog.getByRole('radio', { name: new RegExp(titleOf(a)) }).click();
     await dialogButton(dialog, `换下《${titleOf(a)}》`).click();
     const notice = toast(page, `《${titleOf(c)}》已设为常看，换下了《${titleOf(a)}》`);
@@ -875,7 +875,7 @@ test('反例：某个领域本期没有日报时，首页仍显示它的上一�
     // 一次看一个领域：在标题旁点这个领域的小片。
     await newsPane(page).getByRole('group', { name: '看哪个领域' }).getByRole('button', { name: plan.stale.fieldName }).click();
     assert.equal(await homeHead(page).locator('.ww-read-stepper b').innerText(), learningDate(plan.stale.date), '页头写的是那一期的日期，不写成本期的');
-    assert.match(await textOf(homeHead(page).locator('p')), new RegExp(`^今天这一期还没出，下面是 ${plan.stale.date.slice(5).replace('-', '/')} 那一期`));
+    assert.match(await textOf(homeHead(page).locator('p')), new RegExp(`^本期尚未生成，当前显示 ${plan.stale.date.slice(5).replace('-', '/')} 期`));
     assert.equal(await textOf(newsPane(page).locator('.ww-read-head small')), `${plan.stale.count} 条`);
     assert.deepEqual([await newsPane(page).locator('.ww-read-lead-t').innerText(), ...await newsPane(page).locator('.ww-read-q .ww-read-q-t').allInnerTexts()], [newsTitle(plan.stale.fieldName, plan.stale.date, 0), newsTitle(plan.stale.fieldName, plan.stale.date, 1)]);
     assert.doesNotMatch(await textOf(newsPane(page).locator('.ww-read-lead .ww-read-hint').first()), /今天/, '来源时间不写成今天');
@@ -891,7 +891,7 @@ test('还没有任何日报时，每日资讯写明“今日日报尚未生成�
     await newsPane(page).locator('.ww-read-today[data-kind="none"]').waitFor();
     assert.equal(await textOf(newsPane(page).locator('.ww-read-blank')), '今日日报尚未生成。当前按「每天 08:00」自动整理，DSH 需要开着（资讯按北京时间 08:00 分期）。');
     assert.equal(await newsPane(page).locator('.ww-read-lead, .ww-read-q').count(), 0);
-    assert.match(await textOf(homeHead(page).locator('p')), /^今天这一期还没出/);
+    assert.match(await textOf(homeHead(page).locator('p')), /^本期尚未生成/);
     assert.deepEqual(external, []); assert.deepEqual(errors, []);
   });
 });
@@ -914,7 +914,7 @@ test('今日资讯：头条一条加快讯七条，第 9 和 10 条不显示；�
     assert.equal(await first.locator('.ww-read-q-n').innerText(), '2');
     assert.equal(await textOf(first.locator('.ww-read-q-d')), `${plan.news.date} 第 2 条的一句话说明。`);
     assert.equal(await textOf(first.locator('.ww-read-tag-plain')), '官方');
-    await first.getByRole('button', { name: '存一条' }).waitFor();
+    await first.getByRole('button', { name: '剪藏到收件箱' }).waitFor();
     // 来源时间是本期前一天的北京 20:00。北京 0—8 点本期还是前一天那期，这时它已经是前天，界面写日期而不是“昨天”。
     const sourceDay = shiftDate(plan.news.date, -1), today = beijingDate(Date.now());
     const sourceLabel = sourceDay === shiftDate(today, -1) ? '昨天' : sourceDay === today ? '今天' : sourceDay.slice(5).replace('-', '/');
@@ -990,7 +990,7 @@ test('阅读设置：添加自己的领域出现在加号卡前面，编辑关�
     const confirm = modal(page, '删除领域');
     await confirm.waitFor();
     assert.ok(await isCentered(page, confirm), '居中确认');
-    assert.match(await textOf(confirm.locator('.ww-confirm-body')), /删除后不再采集这个领域，已有日报保留/);
+    assert.match(await textOf(confirm.locator('.ww-confirm-body')), /确认删除此领域？删除后不再采集该领域，已保存的历史日报会保留/);
     assert.ok(await isRed(dialogButton(confirm, '确认修改领域')), '确认按钮是红色');
     await dialogButton(confirm, '确认修改领域').click();
     await toast(page, '资讯领域已删除', 'success').waitFor();

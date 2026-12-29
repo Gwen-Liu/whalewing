@@ -1,6 +1,6 @@
 ---
 name: grilling
-description: 对计划、方案、决定或想法做连续追问式的压力测试时使用：按决策树一轮轮提问并给出推荐答案，直到双方理解一致。员工说“帮我拷问一下”“挑挑毛病”“把方案问透”时加载。
+description: 对计划、方案、决定或想法做连续追问式的压力测试时使用：按决策树一轮轮提问并给出推荐答案，直到双方理解一致。用户说“帮我拷问一下”“挑挑毛病”“把方案问透”时加载。
 ---
 
 Interview the user relentlessly until you reach a shared understanding. Map this as a **design tree**: every decision branches into the decisions that hang off it.

@@ -715,7 +715,7 @@ test('反例：不是周一、开关关着或上周没有日报时不给清单�
 
 test('技能和工具说明写了《关于我》只用来写关联、上周回顾只交编号', async () => {
   const skill = await readFile(new URL('../content/skills/whalewing-news/SKILL.md', import.meta.url), 'utf8');
-  assert.match(skill, /`me\.about` 是员工自己写的《关于我》/);
+  assert.match(skill, /`me\.about` 是用户自己写的《关于我》/);
   assert.match(skill, /不写进标题和说明，不在回复里复述/);
   assert.match(skill, /## 上周回顾（只在周一）/);
   assert.match(skill, /只交编号。标题和链接由工具从已保存的日报里取/);

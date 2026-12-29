@@ -69,7 +69,7 @@ test('生成Client只注册延迟工厂，模块加载阶段不访问DOM或创�
   const plugin = registrations[0].factory((name) => { requests.push(name); return {}; });
   assert.deepEqual(requests, ['react', 'react-dom']);
   assert.equal(typeof plugin.apply, 'function');
-  assert.ok(plugin.inject.includes('remote.commands') && plugin.inject.includes('remote.session'));
+  assert.ok(plugin.inject.includes('remote:commands') && plugin.inject.includes('remote:session'));
 });
 
 test('真实生成知识视图自带唯一D3闭包及全部许可，推进画布不修改有向响应', async t => {
@@ -285,7 +285,7 @@ test('AI网页Remote挂载失败只隔离AI网页，核心与兄弟仍可用且�
 
 test('分发清单只包含运行内容与公开扩展资料，不将含隐私检测样例的测试封装进去', async () => {
   const manifest = JSON.parse(await readFile(new URL('../package.json', import.meta.url), 'utf8'));
-  assert.deepEqual(manifest.files, ['index.js', 'client.js', 'client.toolbox.js', 'client.model-world.js', 'client.portrait-openai.js', 'client.portrait-anthropic.js', 'client.portrait-google.js', 'client.portrait-deepseek.js', 'client.portrait-alibaba.js', 'client.portrait-moonshotai.js', 'client.portrait-zhipuai.js', 'client.portrait-bytedance-seed.js', 'client.portrait-minimax.js', 'client.portrait-tencent.js', 'client.portrait-baidu.js', 'client.portrait-xiaomi.js', 'client.portrait-meituan.js', 'client.portrait-stepfun.js', 'client.portrait-xai.js', 'client.portrait-meta.js', 'client.portrait-mistral.js', 'client.portrait-perplexity.js', 'client.portrait-deepseek-flash.js', 'src', 'content/roles.js', 'content/experts', 'content/expert-templates', 'content/skills', 'content/packs', 'content/model-world', 'content/avatars', 'content/utilities', 'content/vault', 'cordis.patch.yml', 'README.md', 'COMPATIBILITY.md', 'EXTENDING.md', 'MAINTAINING.md', 'examples/feature-starter', 'examples/stateful-feature', 'LICENSE', 'NOTICE', 'art/brand', 'features', 'locale']);
+  assert.deepEqual(manifest.files, ['index.js', 'client.js', 'client.toolbox.js', 'client.model-world.js', 'client.portrait-openai.js', 'client.portrait-anthropic.js', 'client.portrait-google.js', 'client.portrait-deepseek.js', 'client.portrait-alibaba.js', 'client.portrait-moonshotai.js', 'client.portrait-zhipuai.js', 'client.portrait-bytedance-seed.js', 'client.portrait-minimax.js', 'client.portrait-tencent.js', 'client.portrait-baidu.js', 'client.portrait-xiaomi.js', 'client.portrait-meituan.js', 'client.portrait-stepfun.js', 'client.portrait-xai.js', 'client.portrait-meta.js', 'client.portrait-mistral.js', 'client.portrait-perplexity.js', 'client.portrait-deepseek-flash.js', 'src', 'content/roles.js', 'content/experts', 'content/expert-templates', 'content/skills', 'content/packs', 'content/model-world', 'content/avatars', 'content/utilities', 'content/vault', 'cordis.patch.yml', 'README.md', 'COMPATIBILITY.md', 'EXTENDING.md', 'MAINTAINING.md', 'examples/feature-starter', 'examples/stateful-feature', 'LICENSE', 'NOTICE', 'art/brand', 'art/screenshots', 'features', 'locale']);
   assert.ok(!manifest.files.some(item => item === 'content' || item.includes('test')));
   // 示例的独立测试属于可复制开发材料；主项目测试和本地依赖仍不分发。
   const exampleFiles = await readdir(new URL('../examples/feature-starter/', import.meta.url), { recursive: true });

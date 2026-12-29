@@ -71,9 +71,12 @@ test('全栏改版后的双语词条与样式快照', () => {
   // 2026-12-24 全面审查修复：每日阅读帮助文案每期上限由“十条”改回与实现一致的“八条”，模型世界拉取失败提示数据源由 OpenRouter 改为实际的 models.dev。
   // 同名书另存、旧批注已同步、旧笔记待核对和未找到来源笔记，各加一个中英文词条。
   // 撤独立「定时任务」页签改用 DSH 官方「自动化任务」：移除独立页签导航与旧列表/编辑词条，补充知识自动整理抽屉、每日阅读首页与设置真实计划状态及 08:00 分期区分、DSH 跳转与孤立草稿恢复词条；保留下沉共用样式，移除旧独立列表死样式。
-  assert.equal(Object.keys(zh).length, 1177); assert.equal(Object.keys(en).length, 1177);
-  assert.equal(hash(sorted(zh)), 'ba9a7ab78d8840062accb96458915f3e88f940b6ccc5d37797a222458fd6fc60');
-  assert.equal(hash(sorted(en)), '2a1f94716e14faf68d0aef5ec7cdb9b758ad09c4f9eba0bbe651b0dc30ad1430');
+  // 2026-12-28 适配 DSH 0.4.0-rc.1：工作区切换主目录时每日记忆提示“刷新处理范围”（新增 4 个中英文词条），指定模式已选工作区被移除时引导“修改处理范围”（新增 2 个中英文词条），共净增 6 个词条，样式不变。
+  // 2026-12-29 产品文案与术语统一：按界面术语表统一按钮、页签、状态、删除/授权/外部调用/个性化提示及报错引导，并补充关系图谱 7 项参数滑块帮助词条（中英文各净增 7 条），样式不变。
+  // 2026-12-29 产品展示精修：进一步清理专家库、办公工坊、模型世界、技能中心、知识积累、定时任务、每日阅读及 AI 网页剩余口语表达，中英文词条数与样式不变。
+  assert.equal(Object.keys(zh).length, 1190); assert.equal(Object.keys(en).length, 1190);
+  assert.equal(hash(sorted(zh)), '494242c8d3abba861ac9146c1caab827bcc9ab2135e175559a4236ff169106b9');
+  assert.equal(hash(sorted(en)), '6d6cd49f3feee5554a53092e88fe828679cd6d97db3a2d4ae8f0d65b19512109');
   // 没有扩展改名时，界面上的名字和原来逐字相同。
   const fill = text => text.replaceAll('{assistant}', '小鲸助手').replaceAll('{assistantShort}', '小鲸');
   assert.deepEqual([zh.question, zh.assistantOpen, zh.assistantStart, zh.skillEdit].map(fill), ['小鲸助手', '打开小鲸助手', '开始与小鲸协作', '与小鲸编辑技能']);
@@ -118,7 +121,8 @@ test('全栏改版后的双语词条与样式快照', () => {
   // 模型世界综合条上标榜首分数的竖线（ww-mw-dim i u）和生图模型卡片的底色。
   // 2026-12-24 全面审查修复：AI 使用技巧做法块 --ww-tips-guide 改为半透明跟随皮肤，详情主按钮 .ww-tips-open a 改用 --ww-fill/--ww-on-fill。
   // 2026-12-27 撤独立定时任务页签：清理 .ww-schedules/.ww-task-split/.ww-task-list/.ww-task-row/.ww-task-editor/.ww-task-fact-err 等死样式，保留共用样式与下沉卡片表单样式（automation.styles[5]）。
-  assert.equal(hash(css), 'dc71ab741f44928cc2dfb35fdd4cb810a1f080ce53f6644f3b993049abb95f0a');
+  // 2026-12-29 扶摇飞鲸品牌视觉升级：更新 .ww-logo 与悬浮球深色配色（#f0f7ff/#68c4f4）、.ww-whale 与悬浮球飞鲸 evenodd 蒙版，并微调悬浮球水面与审批角标间距避免遮挡鲸头与尾鳍。
+  assert.equal(hash(css), '4a4245bce9745c6d7968b16f381ab87d4fc7785d86dd3d237fc4b296ff87a8c3');
   assert.ok(css.includes('.ww-book-scroll{--dsh-scrollbar-width:14px;--dsh-scrollbar-thumb-border:4px;'), '正文滚动条够宽好拖');
   assert.equal(zh.newsHeadline, '来源标题'); assert.equal(en.newsHeadline, 'Source headline'); assert.equal(zh.newsViewSource, '查看来源');
   assert.equal(zh.library, '书架'); assert.equal(zh.learningTip, 'AI 使用技巧'); assert.equal(zh.libraryAll, '全部'); assert.equal(zh.libraryDailyBadge, '常看');
@@ -254,9 +258,11 @@ const codes = [
 // 2026-10-25 审查过的变化只有两项：LEGACY_SCHEDULE 改说“旧版留下的知识整理计划”，AUTOMATION_IDENTITY 不再当作填写错误。
 // 2026-11-01 只改了 LEGACY_SCHEDULE 的说法：新的每天整理任务叫“每日记忆”，“不能和每日记忆同时启用”“再启用每日记忆”。
 // 2026-12-24 审查修复：WORLD_FETCH 数据源提示由 OpenRouter 改为实际使用的 models.dev。
+// 2026-12-29 产品文案与术语统一：对齐冲突与停用报错中的实际按钮名（读取最新内容、加载已保存版本、读取最新版本（保留草稿）、启用）。
+// 2026-12-29 产品展示精修：AI 网页浏览器未就绪错误改为“尚未就绪”。
 test('领域错误归位保留原122项错误及未知码的显示与优先级', () => {
   assert.equal(explainError('LEGACY_SCHEDULE', '测试原文').text.includes('每日记忆'), true);
-  assert.equal(hash(codes.map(code => [code, explainError(code, '测试原文')])), 'a8f78d94ff18b080566b807687dbb476411955b7b979c7ec9e0e480d28e1db44');
+  assert.equal(hash(codes.map(code => [code, explainError(code, '测试原文')])), '27473c96a787f0cc19481fea2b697048fa312e15edc3f45fb96b375a7b295763');
 });
 
 
@@ -355,10 +361,21 @@ test('各领域的每一段样式都拼进了总样式表', () => {
 
 test('“更多”的三个点用粗笔画，16px 下也看得见', () => {
   const React = { createElement: (type, props, ...children) => ({ type, props: { ...props, children } }), useState: value => [value, () => {}], useRef: current => ({ current }), useEffect: () => {} };
-  const { Glyph } = createSharedUi(React, {});
+  const { Glyph, Logo } = createSharedUi(React, {});
   assert.equal(Glyph({ name: 'more' }).props.strokeWidth, 3.6);
   assert.equal(Glyph({ name: 'file' }).props.strokeWidth, 1.6);
   for (const name of ['outline', 'backlink', 'outlink', 'panel']) assert.notEqual(Glyph({ name }).props.children[0].props.d, Glyph({ name: 'more' }).props.children[0].props.d, name);
+  const mono = Logo({ size: 16 });
+  const monoPaths = mono.props.children.filter(Boolean);
+  assert.equal(monoPaths.length, 1);
+  assert.equal(monoPaths[0].props.fill, 'currentColor');
+  assert.equal(monoPaths[0].props.fillRule, 'evenodd');
+  const brand = Logo({ size: 24, tone: 'brand' });
+  const brandPaths = brand.props.children.filter(Boolean);
+  assert.equal(brandPaths.length, 2);
+  assert.equal(brandPaths[0].props.fill, 'var(--ww-logo-deep, currentColor)');
+  assert.equal(brandPaths[0].props.fillRule, 'evenodd');
+  assert.equal(brandPaths[1].props.fill, 'var(--ww-logo-sky, currentColor)');
 });
 
 test('技能详情的正文铺满抽屉，不在右边留一大片空白', () => {

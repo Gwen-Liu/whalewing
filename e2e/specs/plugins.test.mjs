@@ -67,7 +67,7 @@ test('上传插件包：预览里看技能和 MCP、填密钥再装；装好后�
       await preview.locator('input[type=password]').fill('SECRET-PACK-42');
       await preview.getByRole('button', { name: '安装' }).click();
       await toast(page, '已装好「echo-pack」', 'success').waitFor({ timeout: 60_000 });
-      const detail = drawer(page).filter({ hasText: '已连上 · 1 个工具' });
+      const detail = drawer(page).filter({ hasText: '已连接 · 1 个工具' });
       await detail.waitFor({ timeout: 60_000 });
       assert.match(await textOf(detail), /没装的 MCP|技能（1）/);
       assert.deepEqual(holders('SECRET-PACK-42'), ['.credentials.yaml'], '密钥只在 DSH 凭据库');
@@ -127,16 +127,16 @@ test('插件包原地更新：再传新版，预览写“更新到这一版”�
       await preview.locator('input[type=password]').fill('SECRET-PACK-UPDATE');
       await preview.getByRole('button', { name: '安装' }).click();
       await toast(page, '已装好「echo-pack」', 'success').waitFor({ timeout: 60_000 });
-      await drawer(page).filter({ hasText: '已连上 · 1 个工具' }).waitFor({ timeout: 60_000 });
+      await drawer(page).filter({ hasText: '已连接 · 1 个工具' }).waitFor({ timeout: 60_000 });
       await page.keyboard.press('Escape');
       preview = await upload(v2);
       const text = await textOf(preview);
-      assert.ok(text.includes('已经装了这个包（0.1.0）') && text.includes('原来装好的 MCP 沿用原来的设置和密钥'), text);
+      assert.ok(text.includes('已安装此插件包（0.1.0）') && text.includes('原有 MCP 沿用现有配置与密钥'), text);
       assert.ok(text.includes('已经装好，沿用原来的设置和密钥'));
       assert.equal(await preview.locator('input[type=password]').count(), 0, '原来的 MCP 不用再填密钥');
       await preview.getByRole('button', { name: '更新到这一版' }).click();
       await toast(page, '已更新「echo-pack」到 0.2.0', 'success').waitFor({ timeout: 60_000 });
-      const detail = drawer(page).filter({ hasText: '已连上 · 1 个工具' });
+      const detail = drawer(page).filter({ hasText: '已连接 · 1 个工具' });
       await detail.waitFor({ timeout: 60_000 });
       assert.match(await textOf(detail), /echo-more/, '新版加的技能在');
       assert.deepEqual(holders('SECRET-PACK-UPDATE'), ['.credentials.yaml'], '密钥还在凭据库');

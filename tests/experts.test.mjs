@@ -113,9 +113,14 @@ async function harness(t, persistence = true, expertConfig = {}, beforeMount = n
   // 专家测试只用到技能名：按自带技能的目录名给出候选（技能候选本身在 skill-library 测试里测），个别测试再自己替换。
   const bundled = (await readdir(new URL('../content/skills/', import.meta.url), { withFileTypes: true })).filter(item => item.isDirectory()).map(item => ({ name: item.name, description: '' }));
   ctx.whalewing.skillCandidates = async () => ({ skills: bundled, issues: [] });
-  // 普通身份由真实Controller安装模型投影与选择器；子任务和种子使用原生Agent入口。
+  // 普通身份由真实Controller安装模型投影与选择器；子任务和种子使用原生Agent入口（DSH 0.4.0 起带历史种子经 sessionData.create + agents.createFromData）。
   const create = async (id, extra = {}) => {
-    if (!persistence || extra.parentAgent || extra.seed) return (await ctx.agents.create({ sessionId: id, meta: { agentPreset: 'standard' }, agentOptions: { provider: 'fixture', model: 'fixture' }, ...extra })).agent;
+    if (extra.seed) {
+      const { seed, inheritedEventCount, meta = {}, agentOptions = {} } = extra;
+      const data = await ctx.sessionData.create(id, { cwd: directory, agentPreset: 'standard', ...meta }, { seed, ...(inheritedEventCount !== undefined ? { inheritedEventCount } : {}) });
+      return (await ctx.agents.createFromData(data, { agentOptions: { provider: 'fixture', model: 'fixture', ...agentOptions } })).agent;
+    }
+    if (!persistence || extra.parentAgent) return (await ctx.agents.create({ sessionId: id, meta: { agentPreset: 'standard' }, agentOptions: { provider: 'fixture', model: 'fixture' }, ...extra })).agent;
     const receipt = await ctx.sessionController.create({ sessionId: id, cwd: directory, agentPreset: 'standard' });
     assert.equal(receipt.sessionId, id);
     return (await ctx.sessionController.resolveAgent(id)).agent;

@@ -5,7 +5,7 @@
 export const officeItems = Object.freeze(['office-pdf', 'office-images', 'office-upgrade']);
 
 function need(services, name) {
-  if (typeof services?.[name] !== 'function') throw new Error('办公工坊还没连上主机，用不了 DSH 自带的 Office 转换');
+  if (typeof services?.[name] !== 'function') throw new Error('办公工坊尚未连接 DSH 后台服务，暂无法使用 DSH 自带的 Office 转换');
   return services[name];
 }
 

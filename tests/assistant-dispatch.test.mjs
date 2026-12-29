@@ -95,12 +95,12 @@ test('派出去的卡片只占一行，按任务的实时进度显示，按钮�
   };
   const nodes = tree => !tree || typeof tree !== 'object' ? [] : Array.isArray(tree) ? tree.flatMap(nodes) : [tree, ...nodes(tree.props?.children)];
   const textOf = tree => nodes(tree).flatMap(node => (node.props.children ?? []).filter(child => typeof child === 'string')).join('');
-  assert.match(textOf(render()), /已派给产品专家：整理需求文档/);
+  assert.match(textOf(render()), /已委派给产品专家（结果未知）：整理需求文档/);
   live = { title: '整理需求文档', from: 'a', status: 'running', reply: '', turns: 1 };
-  assert.match(textOf(render()), /产品专家正在做：整理需求文档/);
+  assert.match(textOf(render()), /产品专家进行中：整理需求文档/);
   live = { ...live, status: 'waiting' };
   const waiting = render();
-  assert.match(textOf(waiting), /产品专家在等你审批/);
+  assert.match(textOf(waiting), /产品专家待审批/);
   const approve = nodes(waiting).find(node => node.type === 'button');
   assert.equal(approve.props.children[0], '去审批');
   approve.props.onClick();
@@ -108,7 +108,7 @@ test('派出去的卡片只占一行，按任务的实时进度显示，按钮�
   assert.ok(nodes(waiting).some(node => node.type === 'Avatar' && node.props.expert.id === 'requirements'), '带专家头像');
   live = { ...live, status: 'completed', reply: '需求文档写好了\n在 docs/需求.md' };
   const done = render();
-  assert.match(textOf(done), /产品专家做完了：整理需求文档/);
+  assert.match(textOf(done), /产品专家已完成：整理需求文档/);
   assert.equal(nodes(done).some(node => node.type === 'details'), false, '交付和交接说明不在小鲸对话里展开，到专家团队页中间那栏看');
   // 专家改名后仍按不变的 expertId 匹配头像，不丢失。
   api.experts = () => ({ experts: [{ id: 'requirements', name: '产品负责人（改名）' }] });
@@ -125,7 +125,7 @@ test('员工在审批里点了拒绝：三张卡片都说“你没有批准”�
   // DSH 沙箱被拒时抛的原话（2026-11-14 真模型手测时的工具结果）。
   const rejected = subject => ({ kind: 'result', call: { argsRaw: JSON.stringify({ title: '修复导出乱码', name: '周报整理员' }) }, isError: true, content: [{ type: 'text', text: `Error: the user rejected escalating this ${subject} to "danger-full-access"; it stays denied, so stop and explain instead of working around it` }] });
   const [handoff, edit, schedule] = registered.map(item => item.Component);
-  const cases = [[handoff, '鲸翼派工', '你没有批准，没有交给专家'], [edit, '鲸翼专家', '你没有批准，专家没有保存'], [schedule, '鲸翼定时任务', '你没有批准，定时任务没有加上']];
+  const cases = [[handoff, '鲸翼派工', '你没有批准，没有交给专家'], [edit, '鲸翼专家', '你没有批准，专家没有保存'], [schedule, '鲸翼定时任务', '你没有批准，定时任务未创建']];
   for (const [Row, subject, expected] of cases) {
     const shown = Row({ phase: 'result', block: rejected(subject) });
     assert.equal(textOf(shown), expected);

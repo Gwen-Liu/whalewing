@@ -5,7 +5,7 @@
     "commit": "3ccff5338ea700537839b21900aa5358a0402c98",
     "path": "skills/obsidian-markdown",
     "license": "MIT",
-    "description": "写或改 Obsidian 风格的 Markdown 笔记时使用：双链、嵌入、标注块（callout）、属性（frontmatter）、标签等 Obsidian 专有语法。员工的个人知识库就是这种格式。"
+    "description": "写或改 Obsidian 风格的 Markdown 笔记时使用：双链、嵌入、标注块（callout）、属性（frontmatter）、标签等 Obsidian 专有语法。个人知识库采用此格式。"
   },
   {
     "name": "obsidian-bases",
@@ -21,7 +21,7 @@
     "commit": "5beb35b040e3de97e54fa9e386d7e42d15c295c2",
     "path": "skills/productivity/grilling",
     "license": "MIT",
-    "description": "对计划、方案、决定或想法做连续追问式的压力测试时使用：按决策树一轮轮提问并给出推荐答案，直到双方理解一致。员工说“帮我拷问一下”“挑挑毛病”“把方案问透”时加载。"
+    "description": "对计划、方案、决定或想法做连续追问式的压力测试时使用：按决策树一轮轮提问并给出推荐答案，直到双方理解一致。用户说“帮我拷问一下”“挑挑毛病”“把方案问透”时加载。"
   },
   {
     "name": "codebase-design",

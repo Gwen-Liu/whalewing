@@ -139,7 +139,7 @@ export async function pickImageModel(services, wanted, signal) {
   const list = await imageModels(services, signal);
   const text = typeof wanted === 'string' ? wanted.trim() : '';
   if (!text) {
-    if (!list.length) fail('IMAGE_NO_MODEL', 'DSH 的模型设置里还没有生图模型。请员工在 DSH 设置的“模型”里，给 OpenAI 兼容的渠道加上生图模型（比如 gpt-image-2、doubao-seedream、cogview、flux，或者 OpenRouter 上的 Gemini 出图模型），加好后再来');
+    if (!list.length) fail('IMAGE_NO_MODEL', 'DSH 的模型设置中尚未配置生图模型。请在 DSH 设置的“模型”中，为 OpenAI 兼容渠道添加生图模型（例如 gpt-image-2、doubao-seedream、cogview、flux，或 OpenRouter 上的 Gemini 出图模型），添加后重试');
     return list[0];
   }
   const slash = text.indexOf('/');
@@ -345,7 +345,7 @@ export async function generateImage(services, request, exec, options = {}) {
     const hit = await services.credentials?.resolve?.(name);
     if (hit?.value) { key = hit.value; break; }
   }
-  if (!key) fail('IMAGE_AUTH', `渠道 ${chosen.provider} 没有配 key，或者 key 是空的。请员工在 DSH 设置的“模型”里给这条渠道填上 key`);
+  if (!key) fail('IMAGE_AUTH', `渠道 ${chosen.provider} 未配置密钥或密钥为空。请在 DSH 设置的“模型”中为该渠道填写密钥`);
   const method = imageMethod(channel, chosen.model);
   // 百炼原生生图只接文生图；参考图改图是另一套接口，没接。发请求和审批之前就说清，不白花钱。
   if (method === 'dashscope' && request.images.length) fail('IMAGE_INPUT', `${chosen.model} 走的是百炼原生生图接口，鲸翼还不支持带参考图改图；去掉 images 只按描述出图，或者换一个生图模型`);

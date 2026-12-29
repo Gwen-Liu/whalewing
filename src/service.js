@@ -87,7 +87,7 @@ export class WhalewingCore {
     if (input.domain !== undefined && input.domain !== 'skill') fail('DOMAIN', '未知动作域');
     // 旧入口仅返回恢复导航；不得在统一自动任务 owner 外创建、取消或投递。
     if (!input.domain && retiredSchedules.has(input.action)) fail('SCHEDULE_RETIRED', '旧知识定时入口已停用；请到鲸翼「知识积累」的“自动整理”或 DSH「自动化任务」管理原计划与新任务');
-    if (caller.kind !== 'human' && humanOnly.has(input.action) && input.domain !== 'skill') fail('USER_ONLY', '此动作由员工在鲸翼面板明确操作');
+    if (caller.kind !== 'human' && humanOnly.has(input.action) && input.domain !== 'skill') fail('USER_ONLY', '此操作需由用户在鲸翼面板中手动执行');
     const signal = AbortSignal.any([this.closing.signal, ...(caller.signal ? [caller.signal] : []), AbortSignal.timeout(this.vault.limits.operationMs)]);
     abort(signal);
     const operation = (async () => {
@@ -170,9 +170,9 @@ export class WhalewingCore {
     const sources = this.dependencies.sources?.();
     // 以 @ 开头的路径是扩展提供的只读笔记；扩展自己调用时只碰个人知识。
     if (isSourceNotePath(args.path) && args.action !== 'submit') {
-      if (caller.kind === 'plugin') fail('EXTENSION_NOTE_PLUGIN', '扩展只能读取员工自己的知识库，不能读取其它扩展提供的笔记');
-      // 维护人只能在知识积累里自己改团队笔记，模型不能替员工改；删除和恢复都交给提供它的扩展。
-      if (args.action === 'write' && caller.kind !== 'human') fail('EXTENSION_NOTE_READ_ONLY', '这篇笔记由扩展提供，模型不能改；员工是维护人的话，可以在知识积累里打开它自己改');
+      if (caller.kind === 'plugin') fail('EXTENSION_NOTE_PLUGIN', '扩展只能读取用户的个人知识库，不能读取其他扩展提供的笔记');
+      // 维护人只能在知识积累里自己改团队笔记，模型不能替用户改；删除和恢复都交给提供它的扩展。
+      if (args.action === 'write' && caller.kind !== 'human') fail('EXTENSION_NOTE_READ_ONLY', '这篇笔记由扩展提供，模型不能修改；如果你是维护人，可在「知识积累」中打开编辑');
       if (['remove', 'restore'].includes(args.action)) fail('EXTENSION_NOTE_READ_ONLY', '这篇笔记由扩展提供，在鲸翼里不能删除或恢复；要删请到提供它的扩展里删');
       if (args.action === 'graph') fail('EXTENSION_NOTE_GRAPH', '扩展提供的笔记不在知识积累的关系图谱里');
       if (!sources) fail('EXTENSION_SOURCE_CLOSED', '这篇笔记来自已关闭或卸载的扩展；请重新开启扩展后再打开');
@@ -421,7 +421,7 @@ export class WhalewingCore {
     try {
       const before = await this.vault.settings();
       const source = profile ? this.profileSources.state(before).through.find(item => item.sessionId === id) : before.sources.find(item => item.sessionId === id);
-      if (!profile && !source) fail('SOURCE_SCOPE', '此会话尚未由员工纳入沉淀范围');
+      if (!profile && !source) fail('SOURCE_SCOPE', '此会话尚未纳入知识沉淀范围');
       const snapshot = await this.observation(id, caller.signal);
       const after = await this.vault.settings();
       if (Boolean(this.profileSources.state(after)) !== Boolean(profile)) fail('SOURCE_MODE', '读取期间来源模式已变化，请重新获取来源');

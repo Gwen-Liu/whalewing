@@ -62,8 +62,8 @@ export function createReadGate({ waitMs = readWaitMs, setTimer = setTimeout, cle
     if (kind !== 'once') for (const other of turn.permits.filter(item => item.file === permit.file)) take(turn, other, kind);
     onChange();
     if (live) return '';
-    if (kind === 'deny') return `不给看「${permit.told}」的内容。用名字、表头这些能做的接着做，做不了就告诉我。`;
-    return kind === 'file' ? `可以看「${permit.told}」的内容，这一单里都可以。接着做吧。` : `可以看「${permit.told}」的内容，只这一次。接着做吧。`;
+    if (kind === 'deny') return `拒绝读取「${permit.told}」的内容。请仅基于文件名、表头等已有描述继续处理，如无法完成请直接说明。`;
+    return kind === 'file' ? `允许在本任务内读取「${permit.told}」的内容。请继续处理。` : `仅允许本次读取「${permit.told}」的内容。请继续处理。`;
   }
 
   /** 主机那边已经没有的请求（这一单被停下、超时了）：卡片撤掉，点了也没有用。requests 是还在等的请求编号。 */
@@ -124,8 +124,8 @@ export function readWhere({ sheet, rows } = {}, type) {
 
 /** 这一单上留的记录：读了什么、是按哪次点头读的；没给看的也写。 */
 export function readLine({ name, where, how }) {
-  if (how === 'deny') return `你没让看：小鲸没读「${name}」的内容。`;
-  const what = `小鲸看了「${name}」的内容（${where}）`;
-  if (how === 'file') return `按你前面点的“这一单里这个文件都可以”，${what}，没有再问。`;
-  return `你点了“${how === 'once' ? '只这一次' : '这一单里这个文件都可以'}”：${what}。`;
+  if (how === 'deny') return `已拒绝读取：小鲸未读取「${name}」的内容。`;
+  const what = `小鲸已读取「${name}」的内容（${where}）`;
+  if (how === 'file') return `按“本任务内允许读取此文件”的授权，${what}，未再次询问。`;
+  return `你选择了“${how === 'once' ? '仅允许本次读取' : '本任务内允许读取此文件'}”：${what}。`;
 }

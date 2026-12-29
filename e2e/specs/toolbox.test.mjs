@@ -131,10 +131,10 @@ test('办公工坊开始页和“全部功能项”抽屉：7 个分类共 46 �
     await openTab(page, '办公工坊');
     const section = page.locator('section.ww-ws[aria-label=办公工坊]');
     assert.equal(await textOf(section.locator('.ww-ws-head h2')), '办公工坊');
-    assert.match(await textOf(section.locator('.ww-ws-head p')), /小鲸.*这台电脑/, '页头摘要说明交给小鲸、在这台电脑上处理');
-    // 开始页：放文件、说要求的输入框，“选文件”和“交给小鲸”；功能项不铺在页面上，抽屉要点了才出来。
+    assert.match(await textOf(section.locator('.ww-ws-head p')), /本地处理.*小鲸/, '页头摘要说明在本地处理并可交给小鲸');
+    // 开始页：放文件、说要求的输入框，“选择文件”和“交给小鲸”；功能项不铺在页面上，抽屉要点了才出来。
     await section.getByRole('textbox', { name: '要求' }).waitFor();
-    await section.getByRole('button', { name: '选文件', exact: true }).waitFor();
+    await section.getByRole('button', { name: '选择文件', exact: true }).waitFor();
     await section.getByRole('button', { name: '交给小鲸', exact: true }).waitFor();
     assert.equal(await shelfOf(page).count(), 0, '没点“全部功能项”时抽屉不在');
     assert.equal(await page.locator('.ww-tool-chip:visible').count(), 0, '功能项不铺在页面上');
@@ -333,7 +333,7 @@ test('反例：图片里没有二维码时说明没识别到，不出结果，�
     await finished(dialog);
     assert.match(await textOf(alertOf(dialog)), /没有.*识别到二维码/);
     assert.equal(await resultBox(dialog).count(), 0);
-    await dialog.getByRole('button', { name: '清除选件' }).click();
+    await dialog.getByRole('button', { name: '清空文件选择' }).click();
     await fileInput(dialog).setInputFiles(code);
     await startButton(dialog).click();
     await finished(dialog);
@@ -528,7 +528,7 @@ test('反例：单个文件超过 25 MB 时说明上限、不生成文件，页�
     await finished(dialog);
     assert.match(await textOf(alertOf(dialog)), /25 MiB/);
     assert.equal(await resultBox(dialog).count(), 0);
-    await dialog.getByRole('button', { name: '清除选件' }).click();
+    await dialog.getByRole('button', { name: '清空文件选择' }).click();
     await fileInput(dialog).setInputFiles(small);
     await startButton(dialog).click();
     await finished(dialog);
@@ -606,7 +606,7 @@ test('反例：表格超过 10 万个单元格时读取前就说明上限，不�
     assert.equal(await dialog.getByRole('combobox', { name: '主表（保留它的行）' }).count(), 0, '没有读出表头');
     assert.equal(await startButton(dialog).isDisabled(), true);
     assert.equal(await resultBox(dialog).count(), 0);
-    await dialog.getByRole('button', { name: '清除选件' }).click();
+    await dialog.getByRole('button', { name: '清空文件选择' }).click();
     assert.deepEqual(errors, []);
   });
 });
@@ -744,19 +744,19 @@ test('在输入框贴文件夹路径：读取后列出这一层的文件（不�
     // 资源管理器“复制文件地址”带引号，原样贴进来也认。
     await section.getByRole('textbox', { name: '要求' }).fill(`核对一下这个文件夹里的报名表 "${folder}"`);
     const picker = section.locator('.ww-ws-pathbox');
-    assert.match(await textOf(picker), /认出了路径/);
+    assert.match(await textOf(picker), /已识别路径/);
     await picker.getByRole('button', { name: '读取', exact: true }).click();
     await picker.locator('.ww-ws-pathlist').waitFor();
-    assert.match(await textOf(picker), /里有 2 个文件.*1 个子文件夹（不进去读/, '说清这一层几个文件、子文件夹不进去读');
+    assert.match(await textOf(picker), /中有 2 个文件.*1 个子文件夹（不会递归读取/, '说清这一层几个文件、子文件夹不递归读取');
     const names = await picker.locator('.ww-ws-pathlist label > span').evaluateAll(spans => spans.map(span => span.firstChild.textContent.trim()));
     assert.deepEqual(names, ['报名表.csv', '说明.txt'], '只列这一层的文件，隐藏文件不列');
     // 默认都勾上；去掉“说明.txt”，只放报名表。
     await picker.getByRole('checkbox', { name: /说明\.txt/ }).uncheck();
-    await picker.getByRole('button', { name: '放进来（1 个）', exact: true }).click();
+    await picker.getByRole('button', { name: '导入文件（1 个）', exact: true }).click();
     const tray = section.locator('.ww-ws-tray');
     await tray.waitFor();
     assert.deepEqual(await tray.locator('.ww-ws-file > span').allInnerTexts(), ['报名表.csv'], '放进来的就是勾的那个');
-    assert.equal(await tray.getByRole('button', { name: '拿掉 报名表.csv' }).count(), 1, '和拖进来的一样能拿掉');
+    assert.equal(await tray.getByRole('button', { name: '移除 报名表.csv' }).count(), 1, '和拖进来的一样能移除');
     // 路径还在输入框里，认路径那一栏还会再出现（员工可以接着从同一个文件夹放别的）；路径不对时说清楚。
     await section.getByRole('textbox', { name: '要求' }).fill(`看看 "${path.join(folder, '没有这个')}"`);
     await section.locator('.ww-ws-pathbox').getByRole('button', { name: '读取', exact: true }).click();
@@ -782,7 +782,7 @@ test('功能项窗口收起和恢复：最小化后页头出胶囊、页面不�
     await dialog.waitFor({ state: 'hidden' });
     const dock = section.locator('.ww-ws-head .ww-ws-dock');
     await dock.waitFor();
-    assert.match(await textOf(dock), /^生成二维码\s*· 做好了，没下载$/, '胶囊写功能项名字和进度');
+    assert.match(await textOf(dock), /^生成二维码\s*· 已完成，未下载$/, '胶囊写功能项名字和进度');
     assert.equal(await headTop(), before, '页头没被挤下去（原来插一整行“恢复 / 关闭窗口”，下移 88px）');
     assert.equal(await section.getByRole('button', { name: '恢复', exact: true }).count(), 0, '页面里不再插“恢复”一行');
     // 点胶囊恢复，结果还在。
@@ -806,8 +806,8 @@ test('功能项窗口收起和恢复：最小化后页头出胶囊、页面不�
     await dock.getByRole('button', { name: '关闭生成二维码窗口' }).click();
     await dialog.waitFor();
     const ask = dialog.getByRole('alertdialog', { name: '关闭窗口' });
-    assert.match(await textOf(ask), /做好的结果还没下载，关掉窗口就没了/);
-    await ask.getByRole('button', { name: '先不关', exact: true }).click();
+    assert.match(await textOf(ask), /处理结果尚未下载，关闭窗口后这些结果将被清除/);
+    await ask.getByRole('button', { name: '取消关闭', exact: true }).click();
     assert.equal(await ask.count(), 0);
     assert.equal(await resultBox(dialog).count(), 1);
     // 下载过以后关闭不再问。
@@ -833,10 +833,10 @@ test('收起后切到别的页签，处理照常做完：办公工坊页签上�
     await openTab(page, '专家团队');
     const dot = page.locator('.ww-tabs [data-nav-item="toolbox"] .ww-tab-dot');
     await page.locator('.ww-tabs [data-nav-item="toolbox"] .ww-tab-dot[data-tone="done"]').waitFor({ timeout: 90_000 });
-    assert.equal(await dot.getAttribute('aria-label'), '办公工坊：做好了，结果还没下载');
-    const note = toast(page, '「压缩与转格式」做好了，结果还没下载');
+    assert.equal(await dot.getAttribute('aria-label'), '办公工坊：已完成，结果尚未下载');
+    const note = toast(page, '「压缩与转格式」已完成，结果尚未下载');
     await note.waitFor();
-    await note.getByRole('button', { name: '去看看' }).click();
+    await note.getByRole('button', { name: '查看结果' }).click();
     await dialog.waitFor();
     await resultBox(dialog).waitFor();
     assert.match(await textOf(resultBox(dialog)), /8/, '8 张都处理了');
@@ -855,41 +855,41 @@ test('最近做过：开始页列出记下的做法；换文件再做一遍直�
     await page.evaluate(([key, value]) => localStorage.setItem(key, value), [recentKey, JSON.stringify([recipe])]);
     await openTab(page, '办公工坊');
     const section = page.locator('section.ww-ws[aria-label=办公工坊]');
-    const recent = section.getByRole('region', { name: '最近做过' });
+    const recent = section.getByRole('region', { name: '最近处理记录' });
     await recent.waitFor();
     assert.match(await textOf(recent), /给这份合同加页码\s*添加页码 · (今天|昨天) \d\d:\d\d/);
-    await recent.getByRole('button', { name: '换文件再做一遍', exact: true }).click();
-    const drawer = page.getByRole('dialog', { name: '换文件再做一遍' });
+    await recent.getByRole('button', { name: '更换文件并复用步骤', exact: true }).click();
+    const drawer = page.getByRole('dialog', { name: '更换文件并复用步骤' });
     await drawer.waitFor();
-    assert.match(await textOf(drawer), /上次用的文件：合同\.pdf/);
+    assert.match(await textOf(drawer), /上次使用的文件：合同\.pdf/);
     assert.match(await textOf(drawer), /每个文件照上次的做法各做一遍/);
-    assert.match(await textOf(drawer), /不经过小鲸，不花 token/);
+    assert.match(await textOf(drawer), /未调用模型，不消耗 token/);
     // 类型不对：说清楚，不开始。
-    await drawer.getByLabel('这次要处理的文件').setInputFiles(wrong);
-    await drawer.getByRole('button', { name: /^开始/ }).click();
+    await drawer.getByLabel('本次待处理文件').setInputFiles(wrong);
+    await drawer.getByRole('button', { name: /^开始处理/ }).click();
     assert.equal(await textOf(drawer.getByRole('alert')), '上次处理的是PDF，「说明.txt」不是，换一个再试。');
-    await drawer.getByRole('button', { name: '拿掉 说明.txt' }).click();
+    await drawer.getByRole('button', { name: '移除 说明.txt' }).click();
     // 两个 PDF：照“加页码”各做一遍，成两单。
-    await drawer.getByLabel('这次要处理的文件').setInputFiles([one, two]);
-    await drawer.getByRole('button', { name: '开始（2 个文件）', exact: true }).click();
+    await drawer.getByLabel('本次待处理文件').setInputFiles([one, two]);
+    await drawer.getByRole('button', { name: '开始处理（2 个文件）', exact: true }).click();
     await drawer.waitFor({ state: 'detached' });
     const jobs = section.locator('.ww-ws-job');
     await jobs.nth(1).locator('.ww-ws-result').first().waitFor({ timeout: 60_000 });
     assert.equal(await jobs.count(), 2, '每个文件各做一遍');
     for (const index of [0, 1]) {
       const job = jobs.nth(index);
-      assert.match(await textOf(job), /照上次的做法/);
-      assert.match(await textOf(job), /这一单没经过小鲸：照上次的做法直接交给功能项/);
-      assert.match(await textOf(job), /做完了 · 原文件没动/);
+      assert.match(await textOf(job), /复用上次步骤/);
+      assert.match(await textOf(job), /本次直接调用本地功能项，未调用模型，文件未离开本机/);
+      assert.match(await textOf(job), /已完成 · 原文件未修改/);
       await job.getByRole('button', { name: '保存…' }).waitFor();
-      await job.getByRole('button', { name: '换文件再做一遍', exact: true }).waitFor();
+      await job.getByRole('button', { name: '更换文件并复用步骤', exact: true }).waitFor();
     }
-    // 重新打开：一单一单的记录不留，“最近做过”还是这一件（同一件做法只留一条），能去掉。
+    // 重新打开：一单一单的记录不留，“最近处理记录”还是这一件（同一件做法只留一条），能去掉。
     await openWhaleWing(page, dsh.url);
     await openTab(page, '办公工坊');
     await recent.waitFor();
     assert.equal(await recent.locator('.ww-ws-recent-row').count(), 1);
-    await recent.getByRole('button', { name: '从最近做过里去掉「给这份合同加页码」' }).click();
+    await recent.getByRole('button', { name: '从最近处理记录中移除「给这份合同加页码」' }).click();
     await recent.waitFor({ state: 'detached' });
     assert.equal(await page.evaluate(key => localStorage.getItem(key), recentKey), '[]');
     assert.deepEqual(errors, []);

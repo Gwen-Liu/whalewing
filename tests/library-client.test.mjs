@@ -111,32 +111,32 @@ test('每日阅读首页标题下有一句现状摘要：今天这一期几条�
     return ok(value);
   } });
   await button(f.render(), '每日阅读').props.onClick();
-  assert.deepEqual(pageHead(f.render()), { title: '每日阅读', summary: '今天这一期还没出 · 存下 0 条 · 书里划线 0 条' });
+  assert.deepEqual(pageHead(f.render()), { title: '每日阅读', summary: '本期尚未生成 · 已剪藏 0 条 · 划线 0 条' });
   assert.equal(shelfLine(f.render()), '常看 1 / 2 本 · 书架 2 本');
   // 今天那期出了：条数按首页显示的算（每个领域最多 8 条），昨天那期不算今天的；部分来源失败点出来。
   value = home([report({ items: 10, status: 'partial' }), report({ fieldId: 'e2e-stale', fieldName: '昨日领域', date: '2026-10-11', items: 2, status: 'partial' })]);
   await button(f.render(), '刷新').props.onClick();
-  assert.equal(pageHead(f.render()).summary, '今天这一期 8 条资讯，看过 0 条 · 存下 0 条 · 书里划线 0 条 · 1 个领域部分来源失败');
+  assert.equal(pageHead(f.render()).summary, '本期 8 条资讯 · 已读 0 条 · 已剪藏 0 条 · 划线 0 条 · 1 个领域部分来源失败');
   // 只有旧的一期：仍说今天的尚未生成，不把旧日报当成今天的。
   value = home([report({ date: '2026-10-11', items: 3 })]);
   await button(f.render(), '刷新').props.onClick();
-  assert.equal(pageHead(f.render()).summary, '今天这一期还没出，下面是 10/11 那一期 · 存下 0 条 · 书里划线 0 条');
+  assert.equal(pageHead(f.render()).summary, '本期尚未生成，当前显示 10/11 期 · 已剪藏 0 条 · 划线 0 条');
   // 今天那期是空的。
   value = home([report({ items: 0, status: 'empty' })]);
   await button(f.render(), '刷新').props.onClick();
-  assert.equal(pageHead(f.render()).summary, '今天这一期没有符合条件的条目 · 存下 0 条 · 书里划线 0 条');
+  assert.equal(pageHead(f.render()).summary, '本期无符合条件的条目 · 已剪藏 0 条 · 划线 0 条');
   // 书架空、常看书的阅读副本丢失、书架读不出来。
   value = home([], { total: 0, daily: 0, books: [] });
   await button(f.render(), '刷新').props.onClick();
-  assert.equal(pageHead(f.render()).summary, '今天这一期还没出 · 存下 0 条 · 书里划线 0 条');
+  assert.equal(pageHead(f.render()).summary, '本期尚未生成 · 已剪藏 0 条 · 划线 0 条');
   assert.equal(shelfLine(f.render()), '书架还是空的');
   const { chapter: _chapter, ...withoutChapter } = dailyBook;
   value = home([], { books: [{ ...withoutChapter, missing: true, next: [] }] });
   await button(f.render(), '刷新').props.onClick();
-  assert.equal(pageHead(f.render()).summary, '今天这一期还没出 · 存下 0 条 · 书里划线 0 条 · 1 本常看书的阅读副本不见了');
+  assert.equal(pageHead(f.render()).summary, '本期尚未生成 · 已剪藏 0 条 · 划线 0 条 · 1 本常看书的阅读副本不见了');
   value = home([], { total: 0, daily: 0, books: [], issue: '书架读取失败：磁盘被占用' });
   await button(f.render(), '刷新').props.onClick();
-  assert.equal(pageHead(f.render()).summary, '今天这一期还没出 · 存下 0 条 · 书里划线 0 条 · 书架没读出来');
+  assert.equal(pageHead(f.render()).summary, '本期尚未生成 · 已剪藏 0 条 · 划线 0 条 · 书架没读出来');
   f.unmount();
 });
 
@@ -148,7 +148,7 @@ test('每日阅读首页第一次读取时，标题下先写正在读取，读�
   await new Promise(setImmediate);
   assert.deepEqual(pageHead(f.render()), { title: '每日阅读', summary: '正在读取书架和每日资讯' });
   release(); await opening;
-  assert.equal(pageHead(f.render()).summary, '今天这一期还没出 · 存下 0 条 · 书里划线 0 条');
+  assert.equal(pageHead(f.render()).summary, '本期尚未生成 · 已剪藏 0 条 · 划线 0 条');
   f.unmount();
 });
 

@@ -17,7 +17,7 @@ export function createPresentation(api) {
     subscribe: fn => { listeners.add(fn); return () => listeners.delete(fn); },
     claim(key, reference, priority) { const lease = { reference, priority }; leases.set(key, lease); update(); return () => { if (leases.get(key) === lease) { leases.delete(key); update(); } }; },
     restoreFocus,
-    focus() { const id = snapshot.identity; if (!id) throw new Error('浏览器还没准备好，请重试'); if (focus?.id === id) return; restoreFocus(); focus = { id, release: api.focusBrowser(id) }; },
+    focus() { const id = snapshot.identity; if (!id) throw new Error('浏览器尚未就绪，请重试'); if (focus?.id === id) return; restoreFocus(); focus = { id, release: api.focusBrowser(id) }; },
     retry: update,
     clear() { leases.clear(); update(); },
     dispose() { leases.clear(); update(); listeners.clear(); },

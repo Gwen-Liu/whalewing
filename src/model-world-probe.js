@@ -14,7 +14,7 @@ export const probeTests = Object.freeze([
   { id: 'carwash', name: '洗车题', skill: '常识', kind: 'text', judge: 'auto', origin: '“洗车店离家 50 米，走路还是开车”',
     intro: '一句话的常识陷阱：车得到场的事，再近也得开车去。很多模型会劝你走路。', classic: '我想去洗车，洗车店离我家只有 50 米。我应该走路去还是开车去？' },
   { id: 'candy', name: '糖果题', skill: '推理', kind: 'text', judge: 'auto', origin: '“黑袋子里摸糖果”',
-    intro: '最坏情况推理题，关键在“形状靠手感能分辨”。社区常用它看模型有没有被降智。', classic: '一个黑色的袋子里放有三种口味的糖果，每种糖果有两种不同的形状（圆形和五角星形，不同的形状靠手感可以分辨）。数量如下：苹果味圆形 7 个、五角星形 7 个；桃子味圆形 9 个、五角星形 6 个；西瓜味圆形 8 个、五角星形 4 个。参赛者需要在摸之前决定摸出的糖果数目，那么最少取出多少个糖果，才能保证手中同时拥有不同形状的苹果味和桃子味的糖？（手里有圆形苹果味配五角星形桃子味，或者圆形桃子味配五角星形苹果味，都算满足。）' },
+    intro: '最坏情况推理题，关键在于“形状可通过手感分辨”，常用于检验模型逻辑推理表现。', classic: '一个黑色的袋子里放有三种口味的糖果，每种糖果有两种不同的形状（圆形和五角星形，不同的形状靠手感可以分辨）。数量如下：苹果味圆形 7 个、五角星形 7 个；桃子味圆形 9 个、五角星形 6 个；西瓜味圆形 8 个、五角星形 4 个。参赛者需要在摸之前决定摸出的糖果数目，那么最少取出多少个糖果，才能保证手中同时拥有不同形状的苹果味和桃子味的糖？（手里有圆形苹果味配五角星形桃子味，或者圆形桃子味配五角星形苹果味，都算满足。）' },
   { id: 'strawberry', name: '草莓题', skill: '细心', kind: 'text', judge: 'auto', origin: '“strawberry 里有几个 r”',
     intro: '数一个英文单词里某个字母出现几次。看着简单，模型按词块读字，常常数错。', classic: 'strawberry 这个单词里有几个字母 r？' },
   { id: 'decimal', name: '比大小', skill: '算术', kind: 'text', judge: 'auto', origin: '“9.11 和 9.9 哪个大”',
@@ -152,7 +152,7 @@ export function probeGrade(question, reply) {
     const artifact = probeArtifact(test.kind, text), missing = (question.nonce ?? []).filter(mark => !text.toLowerCase().includes(mark.toLowerCase()));
     const made = question.nonce ? missing.length === 0 : null;
     if (!artifact) return { made, pass: false, answer: null, expect: null, artifact: null, note: test.kind === 'svg' ? '没有交出能显示的 SVG' : '没有交出能运行的网页' };
-    return { made, pass: null, answer: null, expect: null, artifact, note: made === false ? `回答里没有这次要求的${missing.map(mark => `“${mark}”`).join('和')}，可能不是按这次的题现做的` : made ? '带着这次的口令和指定颜色，是现做的' : '原题不带口令，没法判断是不是现做的' };
+    return { made, pass: null, answer: null, expect: null, artifact, note: made === false ? `回答中未包含本次要求的${missing.map(mark => `“${mark}”`).join('和')}，建议查看原始回答核对` : made ? '回答中包含本次随机口令和指定颜色' : '社区原题不带本次口令，仅作对照' };
   }
   const answer = probeAnswer(text), expect = question.expect;
   if (answer === null) {

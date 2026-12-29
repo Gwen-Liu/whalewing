@@ -29,7 +29,7 @@ async function titleLifecycle(t) {
   const ctx = new Context(), notices = [], pending = deferred(); let reads = 0;
   ctx.provide('locale', { subscribe: () => () => {}, bind: () => key => key });
   ctx.provide('remote', { $on: (name, callback) => ctx.on(name, callback), pluginManager: { listBundles(...args) { assert.equal(args.length, 0); reads++; return pending.promise; } } });
-  const provide = () => ctx.plugin(scope => { scope.provide('remote.pluginManager', {}); });
+  const provide = () => ctx.plugin(scope => { scope.provide('remote:pluginManager', {}); });
   const provider = await provide();
   const titles = createBundleTitles(ctx, { deadline: 20, notify: (...args) => notices.push(args) });
   t.after(async () => { titles.dispose(); await ctx.fiber.dispose(); });

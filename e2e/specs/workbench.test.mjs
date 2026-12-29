@@ -106,7 +106,7 @@ test('全部功能：点按钮从页头下面展开，和页头一样宽，不�
     await launchButton(page).click();
     await page.waitForFunction(() => document.querySelector('.ww-launcher')?.matches(':popover-open'));
     assert.equal(await launchButton(page).getAttribute('aria-expanded'), 'true');
-    assert.equal(await page.evaluate(() => document.activeElement?.getAttribute('aria-label')), '搜功能', '打开就能直接打字搜');
+    assert.equal(await page.evaluate(() => document.activeElement?.getAttribute('aria-label')), '搜索功能', '打开就能直接打字搜');
     const panel = await launcher(page).boundingBox(), head = await header(page).boundingBox();
     assert.ok(Math.abs(panel.x - head.x) <= 1 && Math.abs(panel.width - head.width) <= 1, '和页头一样宽');
     assert.ok(panel.y >= head.y + head.height && panel.y - (head.y + head.height) <= 8, '贴着页头下沿');
@@ -116,9 +116,9 @@ test('全部功能：点按钮从页头下面展开，和页头一样宽，不�
     assert.deepEqual(groups, launcherGroups);
     assert.deepEqual(await pinnedRow(page), pinnedTabs, '“钉在页头的”和页头同一个顺序');
     assert.ok((await launcher(page).locator('.ww-launcher-pin-fixed').innerText()).includes('模型世界 · 固定在最右'));
-    assert.equal(await launcherTile(page, '模型世界').getByRole('button', { name: /钉到页头|从页头取下/ }).count(), 0, '模型世界不能钉、不能取下');
+    assert.equal(await launcherTile(page, '模型世界').getByRole('button', { name: /固定到页头|取消固定/ }).count(), 0, '模型世界不能钉、不能取下');
     for (const [, names] of launcherGroups) for (const name of names) assert.ok((await launcherTile(page, name).locator('.ww-launcher-purpose').innerText()).trim().length > 4, `“${name}”写了一句用途`);
-    assert.ok((await launcherTile(page, '专家团队').innerText()).includes('正在看'));
+    assert.ok((await launcherTile(page, '专家团队').innerText()).includes('当前打开'));
     await page.keyboard.press('Escape');
     await page.waitForFunction(() => !document.querySelector('.ww-launcher')?.matches(':popover-open'));
     assert.equal(await page.evaluate(() => document.activeElement?.classList.contains('ww-launch')), true, 'Esc 后焦点回到按钮');
@@ -148,15 +148,15 @@ test('Ctrl K 搜功能，上下键选、回车打开；没钉住的功能在页�
     await openWhaleWing(page, dsh.url, { assistant: 'float' });
     await page.keyboard.press('Control+k');
     await page.waitForFunction(() => document.querySelector('.ww-launcher')?.matches(':popover-open'));
-    const field = launcher(page).getByRole('searchbox', { name: '搜功能' });
+    const field = launcher(page).getByRole('searchbox', { name: '搜索功能' });
     const options = launcher(page).getByRole('option');
     await field.fill('pdf');
     assert.deepEqual(await options.locator('strong').allInnerTexts(), ['办公工坊'], '按用途搜，不分大小写');
-    assert.ok((await options.first().innerText()).includes('办公 · 在页头'));
+    assert.ok((await options.first().innerText()).includes('办公 · 已固定'));
     assert.equal(await options.first().locator('mark').innerText(), 'PDF', '命中的字标出来');
     await field.fill('报销');
     assert.equal(await options.count(), 0);
-    assert.ok((await launcher(page).innerText()).includes('没找到“报销”。'));
+    assert.ok((await launcher(page).innerText()).includes('未找到与“报销”相关的功能。'));
     await field.fill('每');
     assert.deepEqual(await options.locator('strong').allInnerTexts(), ['每日阅读', '知识积累'], '名字以“每”开头的排前面');
     await page.keyboard.press('ArrowDown');
@@ -178,16 +178,16 @@ test('Ctrl K 搜功能，上下键选、回车打开；没钉住的功能在页�
     // 切到别的页，临时页签还在；关掉它，页头回到五个。
     await openTab(page, '知识积累');
     assert.equal(await tempTab(page).count(), 1);
-    await tempTab(page).getByRole('button', { name: '关掉这个页签' }).click();
+    await tempTab(page).getByRole('button', { name: '关闭临时页签' }).click();
     assert.deepEqual(await shownTabs(page), [...pinnedTabs, '模型世界']);
     // 正在看的临时页签关掉后回到第一个常用页签。
     await openTab(page, 'AI 网页');
-    await tempTab(page).getByRole('button', { name: '关掉这个页签' }).click();
+    await tempTab(page).getByRole('button', { name: '关闭临时页签' }).click();
     await page.locator(':is(.ww-pagehead, .ww-mw-header) h2:visible', { hasText: '专家团队' }).first().waitFor();
     assert.equal(await groupTabs(page).first().getAttribute('aria-pressed'), 'true');
-    // “…”里的“调整常用页签”也打开它。
+    // “…”里的“调整固定页签”也打开它。
     await moreButton(page).click();
-    await page.getByRole('dialog', { name: '更多操作' }).getByRole('button', { name: '调整常用页签' }).click();
+    await page.getByRole('dialog', { name: '更多操作' }).getByRole('button', { name: '调整固定页签' }).click();
     await page.waitForFunction(() => document.querySelector('.ww-launcher')?.matches(':popover-open'));
     assert.deepEqual(errors, []);
   });
@@ -198,11 +198,11 @@ test('钉到页头、按住小点拖到哪放到哪、取下，刷新页面后�
   await withPage(browser, t, async ({ page, errors }) => {
     await openWhaleWing(page, dsh.url, { assistant: 'float' });
     await launchButton(page).click();
-    await launcherTile(page, 'AI 网页').getByRole('button', { name: '把AI 网页钉到页头' }).click();
-    await toast(page, '“AI 网页”钉到页头了').waitFor();
+    await launcherTile(page, 'AI 网页').getByRole('button', { name: '将AI 网页固定到页头' }).click();
+    await toast(page, '已将「AI 网页」固定到页头').waitFor();
     assert.equal(await launcherShown(page), true, '钉上、取下不关面板');
     assert.deepEqual(await texts(groupTabs(page)), [...pinnedTabs, 'AI 网页']);
-    assert.equal(await launcherTile(page, 'AI 网页').getByRole('button', { name: '从页头取下AI 网页' }).getAttribute('aria-pressed'), 'true');
+    assert.equal(await launcherTile(page, 'AI 网页').getByRole('button', { name: '取消固定AI 网页' }).getAttribute('aria-pressed'), 'true');
     const row = launcher(page).locator('.ww-launcher-pins');
     const chip = name => row.locator('.ww-launcher-pin[data-pin]', { hasText: name });
     const grip = name => chip(name).locator('.ww-grip');
@@ -233,9 +233,9 @@ test('钉到页头、按住小点拖到哪放到哪、取下，刷新页面后�
     await grip('AI 网页').focus();
     await page.keyboard.press('ArrowLeft'); await page.keyboard.press('ArrowLeft');
     assert.deepEqual(await pinnedRow(page), ['专家团队', 'AI 网页', '知识积累', '技能中心', '办公工坊']);
-    assert.equal(await page.evaluate(() => document.activeElement?.getAttribute('aria-label')), '拖动AI 网页调整位置，也可以按左右方向键');
-    await row.getByRole('button', { name: '从页头取下办公工坊' }).click();
-    await toast(page, '“办公工坊”从页头取下了，还在全部功能里').waitFor();
+    assert.equal(await page.evaluate(() => document.activeElement?.getAttribute('aria-label')), '拖动AI 网页调整顺序，也可按左右方向键');
+    await row.getByRole('button', { name: '取消固定办公工坊' }).click();
+    await toast(page, '已取消固定「办公工坊」，仍可在「全部功能」中打开').waitFor();
     const order = ['专家团队', 'AI 网页', '知识积累', '技能中心'];
     assert.deepEqual(await texts(groupTabs(page)), order);
     assert.deepEqual(await pinnedRow(page), order);
@@ -246,9 +246,9 @@ test('钉到页头、按住小点拖到哪放到哪、取下，刷新页面后�
     // 取到只剩一个。
     await launchButton(page).click();
     const again = launcher(page).locator('.ww-launcher-pins');
-    for (const name of order.slice(1)) await again.getByRole('button', { name: `从页头取下${name}` }).click();
+    for (const name of order.slice(1)) await again.getByRole('button', { name: `取消固定${name}` }).click();
     assert.deepEqual(await pinnedRow(page), ['专家团队']);
-    assert.equal(await again.getByRole('button', { name: '从页头取下专家团队' }).isDisabled(), true, '页头至少留一个');
+    assert.equal(await again.getByRole('button', { name: '取消固定专家团队' }).isDisabled(), true, '页头至少留一个');
     assert.equal(await again.locator('.ww-grip').first().isDisabled(), true, '只剩一个也没处可拖');
     assert.deepEqual(await texts(groupTabs(page)), ['专家团队']);
     assert.deepEqual(errors, []);
@@ -285,7 +285,7 @@ test('“…”菜单有“调整常用页签”“管理功能”“刷新”�
     await openWhaleWing(page, dsh.url);
     await moreButton(page).click();
     const menu = page.getByRole('dialog', { name: '更多操作' });
-    assert.deepEqual((await menu.getByRole('button').allInnerTexts()).map(text => text.trim()), ['调整常用页签', '管理功能', '刷新', '检查更新']);
+    assert.deepEqual((await menu.getByRole('button').allInnerTexts()).map(text => text.trim()), ['调整固定页签', '管理功能', '刷新', '检查更新']);
     await menu.getByRole('button', { name: '管理功能' }).click();
     await page.getByRole('switch', { name: '启用 鲸翼' }).waitFor();
     const labels = await page.getByRole('switch').evaluateAll(nodes => nodes.map(node => [node.getAttribute('aria-label'), node.getAttribute('aria-checked')]));
@@ -352,7 +352,7 @@ test('关闭再开启 AI 网页：页签撤下又回来，模型世界一直在�
     await page.getByRole('button', { name: /添加 AI/ }).click();
     const name = `鲸翼测试-开关-${Date.now() % 10000}`;
     const form = page.locator('dialog.ww-editor[open]');
-    await form.getByLabel('名字').fill(name);
+    await form.getByLabel('名称').fill(name);
     await form.getByLabel(/网址/).fill('http://127.0.0.1:9/whalewing-e2e');
     await form.locator('footer button', { hasText: '添加' }).click();
     await page.getByText(name).first().waitFor();
@@ -565,7 +565,7 @@ test('窄窗口：钉的页签放不下时收进页签条末尾的“更多”�
     // 点“更多”里最后一个：它换到外面，别的让位。
     await moreTabs(page).getByRole('button').first().click();
     const menu = page.getByRole('dialog', { name: '页头放不下的常用页签' });
-    assert.deepEqual(await texts(menu.getByRole('button')), [...narrow.tucked, '调整常用页签']);
+    assert.deepEqual(await texts(menu.getByRole('button')), [...narrow.tucked, '调整固定页签']);
     const target = narrow.tucked.at(-1);
     await menu.getByRole('button', { name: target }).click();
     await page.locator(':is(.ww-pagehead, .ww-mw-header) h2:visible', { hasText: target }).first().waitFor();

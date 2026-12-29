@@ -48,8 +48,8 @@ function remoteScope(ctx, dependencies, denied = [], cleanups = [], pending = []
   };
   return new Proxy(ctx, { get(target, key) {
     if (key === 'remote') return new Proxy(target.remote, { get(remote, name) {
-      if (typeof name === 'string' && !name.startsWith('$') && !allowed.has(`remote.${name}`)) {
-        const message = `cannot get property "remote.${name}" without inject`;
+      if (typeof name === 'string' && !name.startsWith('$') && !allowed.has(`remote:${name}`)) {
+        const message = `cannot get property "remote:${name}" without inject`;
         denied.push(message); throw new Error(message);
       }
       return Reflect.get(remote, name);
@@ -60,7 +60,7 @@ function remoteScope(ctx, dependencies, denied = [], cleanups = [], pending = []
       return Reflect.get(slots, name);
     } });
     if (key === 'inject') return (keys, fn) => {
-      if (keys.some(name => name.startsWith('remote.') ? !ctx.remote[name.slice(7)] : !ctx[name])) return { dispose: async () => {} };
+      if (keys.some(name => name.startsWith('remote:') ? !ctx.remote[name.slice(7)] : !ctx[name])) return { dispose: async () => {} };
       return fork(keys, fn);
     };
     if (key === 'plugin') return plugin => fork(plugin.inject ?? [], child => plugin.apply(child));
@@ -221,7 +221,7 @@ async function fixture(overrides = {}) {
           let workspace = workspaceState.items.find((item) => item.workspaceId === workspaceId);
           if (!workspace) { workspace = { workspaceId, path: id.startsWith('whalewing-auto-') ? overrides.taskDirectory || 'E:\\DSH\\whalewing-tasks' : 'E:\\宿主实际目录', sessionIds: [] }; workspaceState.items.push(workspace); }
           if (!workspace.sessionIds.includes(id)) workspace.sessionIds.push(id);
-          return success({ sessionId: id, workspaceId });
+          return success({ sessionId: id, workspaceId, path: workspace.path });
         }
         if (input.action === 'workbench_claim') { calls.push(['claim', id]); existing.set(id, true); return success({ claimed: true }); }
         if (input.action === 'workbench_confirm') { calls.push(['confirm', id]); if (overrides.confirmWorkbench) return overrides.confirmWorkbench(id); return success({ action: input.action, persisted: true }); }

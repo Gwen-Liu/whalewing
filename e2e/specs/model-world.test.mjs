@@ -372,7 +372,7 @@ test('反例：同一个模型不会占两边；比一比最多放 4 个，超�
     const adds = page.locator('.ww-mw-table .ww-mw-iconbtn');
     for (const index of [0, 1, 2, 3]) await adds.nth(index).click();
     const bar = page.locator('.ww-mw-selected');
-    assert.equal((await bar.locator('span').first().innerText()).trim(), '比一比 · 4/4');
+    assert.equal((await bar.locator('span').first().innerText()).trim(), '对比列表 · 4/4');
     assert.equal(await adds.nth(4).isDisabled(), true, '第五个放不进去');
     assert.equal(await bar.getByRole('button', { name: '去对决台' }).isDisabled(), true, '超过两位不能直接对决');
     await bar.getByRole('button', { name: '清空' }).click();

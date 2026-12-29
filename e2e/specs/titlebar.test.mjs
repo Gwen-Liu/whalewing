@@ -90,7 +90,7 @@ test('右侧抽屉：小窗和大窗里都从标题栏下面开始，右上角�
     await openWhaleWing(page, dsh.url, { desktop: true });
     // 2026-11-13 起添加专家在专家团队页头右边的“＋ 添加”菜单里（原来在左栏顶上）。
     await page.locator('section.ww-experts > header.ww-pagehead').getByRole('button', { name: '添加专家', exact: true }).click();
-    await page.getByRole('button', { name: '自己填写', exact: true }).click();
+    await page.getByRole('button', { name: '手动创建', exact: true }).click();
     const editor = drawer(page, '添加专家');
     await editor.waitFor();
     const results = await checkBothSizes(page, editor, '添加专家抽屉');

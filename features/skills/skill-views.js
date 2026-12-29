@@ -82,7 +82,7 @@ export function createSkillViews(kit, { labelText }) {
       } finally { saving.current = false; if (!lifetime.current?.signal.aborted) setBusy(false); }
     };
     return h(React.Fragment, null, h('dialog', { ref: modal, className: 'ww-editor ww-page', 'aria-label': t(entry ? 'editSkill' : 'newSkill'), onCancel: event => { event.preventDefault(); requestClose(); }, onClick: event => { if (event.target === event.currentTarget) requestClose(); } },
-      h('header', { className: 'ww-header' }, h('h2', null, t(entry ? 'editSkill' : 'newSkill')), h('button', { type: 'button', disabled: busy, onClick: requestClose, 'aria-label': t('close') }, '×')),
+      h('header', { className: 'ww-header' }, h('h2', null, t(entry ? 'editSkill' : 'newSkill')), h('button', { type: 'button', disabled: busy, onClick: requestClose, 'aria-label': t('closePanel') }, '×')),
       h('div', { className: 'ww-editor-body' }, !entry && h('label', null, t('skillIdentifier'), h('input', { value: name, disabled: busy || Boolean(createdId.current), onChange: event => setName(event.target.value), placeholder: 'my-skill' }), h('small', null, t('skillIdentifierHelp'))), entry?.origin === 'builtin' && h('p', { className: 'ww-notice' }, t('skillBuiltinHelp')), h('label', null, t('skillContent'), h('textarea', { value: content, disabled: busy, onChange: event => setContent(event.target.value), spellCheck: false })), unverified && h('p', { className: 'ww-notice' }, t('skillReadback'), h('button', { type: 'button', onClick: load, disabled: busy }, t('skillLoadSaved')))),
       h('footer', { className: 'ww-row' }, h('button', { type: 'button', disabled: busy, onClick: requestClose }, t('cancelEdit')), h('button', { type: 'button', className: 'ww-primary', disabled: busy || unverified, onClick: save }, t(entry ? 'skillSaveChanges' : 'skillCreate')))), discard);
   }
@@ -104,9 +104,9 @@ export function createSkillViews(kit, { labelText }) {
     if (item.discovery === 'unknown') return { text: '未确认', tone: 'muted', title: '尚未确认 DSH 是否发现这项技能，刷新列表后再看' };
     if (item.origin === 'extension') return { text: item.editable ? '可编辑' : '只读', tone: 'muted' };
     if (item.origin === 'agents') return { text: '', tone: 'ok', title: '放在共用目录，DSH 会用（鲸翼这里只读）' };
-    if (item.origin === 'project') return { text: '', tone: 'ok', title: '在这个项目里干活时 DSH 会用（鲸翼这里只读）' };
-    if (item.origin === 'pack') return item.pack.enabled ? { text: '', tone: 'ok', title: '插件包开着，可以用' } : { text: '包已停用', tone: 'muted', title: '所在的插件包停用了，这项技能暂时用不到' };
-    return { text: '', tone: 'ok', title: item.discovery === 'catalogued' ? t('skillHelp') : '可以用' };
+    if (item.origin === 'project') return { text: '', tone: 'ok', title: '仅在该项目工作区内生效（此处只读）' };
+    if (item.origin === 'pack') return item.pack.enabled ? { text: '', tone: 'ok', title: '插件包已启用，可用' } : { text: '包已停用', tone: 'muted', title: '所在的插件包已停用，这项技能暂时不可用' };
+    return { text: '', tone: 'ok', title: item.discovery === 'catalogued' ? t('skillHelp') : '可用' };
   }
   const matches = (item, filter) => filter === 'all' || (filter === 'updated' ? Boolean(item.baseUpdated) : filter === 'review' ? Boolean(item.review) : filter === 'issue' ? Boolean(item.issue) : groupOf(item) === filter);
 
@@ -177,11 +177,11 @@ ${item.hash}`))), ...extensions.flatMap(extension => extension.skills.map(item =
       h('section', { className: 'ww-kit-group', 'aria-label': '已安装' },
         h('h3', null, '已安装', h('small', null, String(shown.length))),
         h(Tiles, { key: `${filter}|${keyword}|${sortDown}`, items: shown, all: Boolean(keyword), render: tile })),
-      h('div', { className: 'ww-kit-chips', role: 'group', 'aria-label': '按来源和项目看' },
-        ...groups.map(([id, text]) => h('button', { type: 'button', key: id, className: 'ww-chip', 'aria-pressed': id === current, title: id.startsWith('proj:') ? `项目里的技能，只在这个项目里干活时 DSH 才用` : undefined, onClick: () => setPicked(id) }, text, h('small', null, String(shown.filter(item => groupOf(item) === id).length))))),
+      h('div', { className: 'ww-kit-chips', role: 'group', 'aria-label': '按来源筛选' },
+        ...groups.map(([id, text]) => h('button', { type: 'button', key: id, className: 'ww-chip', 'aria-pressed': id === current, title: id.startsWith('proj:') ? `项目内技能，仅在对应项目工作区内生效` : undefined, onClick: () => setPicked(id) }, text, h('small', null, String(shown.filter(item => groupOf(item) === id).length))))),
       h('section', { className: 'ww-kit-group', 'aria-label': label },
         inGroup.length ? h(Tiles, { key: `${current}|${filter}|${keyword}|${sortDown}`, items: inGroup, all: Boolean(keyword), render: tile })
-          : h('p', { className: 'ww-kit-note', role: 'status' }, current === 'mine' && !keyword ? '还没有个人技能。点右上角“添加”新建、上传，或到“发现”里从 skills.sh 装。' : '这一类里没有匹配的技能')));
+          : h('p', { className: 'ww-kit-note', role: 'status' }, current === 'mine' && !keyword ? '暂无个人技能。点击右上角「添加」新建或上传，或在「发现」中浏览技能市场安装。' : '该分类下没有匹配的技能')));
   }
 
   /** 点开一项技能：右侧抽屉看说明、状态、正文和来源，底部是这项能做的操作。 */
@@ -204,11 +204,11 @@ ${item.hash}`))), ...extensions.flatMap(extension => extension.skills.map(item =
         titled(skill) && titleOf(skill) !== skill.name && h(React.Fragment, null, h('dt', null, '技能名'), h('dd', null, h('code', null, skill.name))),
         h('dt', null, '说明'), h('dd', null, skill.description || '没有说明'),
         h('dt', null, '类型'), h('dd', null, typeText(skill), skill.source?.kind === 'skills.sh' && h('a', { href: marketPage(skill.source.id), target: '_blank', rel: 'noreferrer' }, ` · ${skill.source.id}`)),
-        h('dt', null, '状态'), h('dd', { title: status.title }, status.tone === 'ok' ? '可以用' : status.text)),
+        h('dt', null, '状态'), h('dd', { title: status.title }, status.tone === 'ok' ? '可用' : status.text)),
       skill.origin === 'extension' && h('p', { className: 'ww-notice', role: 'status' }, skill.editable ? `这项技能由「${labelText(skill.extension)}」提供；你是维护人，改完保存会交给「${labelText(skill.extension)}」同步给大家` : t('skillExtensionHelp', { name: labelText(skill.extension) })),
       skill.origin === 'builtin' && h('p', { className: 'ww-notice' }, t('skillBuiltinHelp')),
       skill.origin === 'agents' && h('p', { className: 'ww-notice', role: 'status' }, `这项技能放在共用目录（${skill.scope.root}），DSH、Codex 等 AI 工具都会读；鲸翼这里只读，要改就改那个文件夹里的 SKILL.md。`),
-      skill.origin === 'project' && h('p', { className: 'ww-notice', role: 'status' }, `这项技能在项目「${skill.scope.label}」里（${skill.scope.root}），只有在这个项目里干活时 DSH 才会用；鲸翼这里只读。`),
+      skill.origin === 'project' && h('p', { className: 'ww-notice', role: 'status' }, `这项技能位于项目「${skill.scope.label}」（${skill.scope.root}），仅在该项目工作区内生效，此处只读。`),
       skill.origin === 'pack' && h('p', { className: 'ww-notice', role: 'status' }, `这项技能来自插件包「${skill.pack.title}」，只读；${skill.pack.enabled ? '不想用就到“插件”里停用整个包' : '这个包停用了，专家暂时用不到它'}。`),
       skill.issue && h('p', { className: 'ww-notice ww-error', role: 'status' }, `${t('skillIssue')}：${skill.issue}`),
       skill.retired && h('p', { className: 'ww-notice', role: 'status' }, !skill.issue && ['available', 'catalogued'].includes(skill.discovery)
@@ -253,16 +253,16 @@ ${item.hash}`))), ...extensions.flatMap(extension => extension.skills.map(item =
         h('ul', { className: 'ww-kit-cards' }, ...(all ? items : items.slice(0, 6)).map(card)));
     };
     if (query.trim().length >= 2) {
-      if (searching) return h('p', { className: 'ww-kit-empty', role: 'status' }, '正在搜 skills.sh…');
+      if (searching) return h('p', { className: 'ww-kit-empty', role: 'status' }, '正在搜索 skills.sh…');
       if (!results) return null;
-      return results.length ? h('ul', { className: 'ww-kit-cards' }, ...order(results).map(card)) : h('p', { className: 'ww-kit-empty', role: 'status' }, 'skills.sh 上没搜到，换个英文关键词试试（技能大多是英文名）');
+      return results.length ? h('ul', { className: 'ww-kit-cards' }, ...order(results).map(card)) : h('p', { className: 'ww-kit-empty', role: 'status' }, 'skills.sh 中未找到匹配结果，建议换用英文关键词（多数技能为英文命名）');
     }
-    if (!market) return h('p', { className: 'ww-kit-empty', role: 'status' }, '正在读 skills.sh…');
+    if (!market) return h('p', { className: 'ww-kit-empty', role: 'status' }, '正在加载 skills.sh…');
     if (market.issue && !market.total) return h('div', { className: 'ww-kit-empty', role: 'status' }, h('p', null, market.issue), h('button', { type: 'button', onClick: onRefresh }, '重新读取'));
     return h('div', { className: 'ww-kit-shelves' },
       filter !== 'popular' && section('official', '官方技能', market.official),
       filter !== 'official' && section('popular', '安装最多', market.popular),
-      h('p', { className: 'ww-kit-note' }, '技能来自 skills.sh，由各自作者维护；装之前先看一眼说明和带的文件。', h('a', { href: 'https://skills.sh', target: '_blank', rel: 'noreferrer' }, '打开 skills.sh')));
+      h('p', { className: 'ww-kit-note' }, '技能来自 skills.sh，由各自作者维护；安装前请先查看说明及附带文件。', h('a', { href: 'https://skills.sh', target: '_blank', rel: 'noreferrer' }, '打开 skills.sh')));
   }
 
   /** skills.sh 技能预览：说明、来源、带哪些文件（有脚本时提醒），底部“安装”。 */

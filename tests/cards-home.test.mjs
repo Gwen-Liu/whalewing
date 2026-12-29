@@ -56,7 +56,7 @@ test('今天这一期没生成出来：照实说原因，能现在重新生成�
     throw new Error('unexpected automation action ' + input.action);
   } });
   const notice = classed(tree, 'ww-read-today')[0];
-  assert.ok(textOf(notice).includes('今天这一期没生成出来：模型的余额或额度用完了'), textOf(notice));
+  assert.ok(textOf(notice).includes('本期日报未能生成：模型的余额或额度用完了'), textOf(notice));
   assert.equal(textOf(notice).includes('尚未生成'), false, '失败了不再写“尚未生成”');
   await byText(notice, 'button', '现在生成一期').props.onClick();
   const after = await settle(f);
@@ -132,7 +132,7 @@ test('首页：四块是今日资讯、今日一招、接着读、回顾；照�
   const rows = classed(tree, 'ww-read-q');
   assert.deepEqual(rows.map(row => textOf(classed(row, 'ww-read-q-t')[0])), [1, 3, 4].map(n => `AI 与科技 第 ${n} 条`));
   assert.deepEqual(rows.map(row => classed(row, 'ww-read-tag-me').map(textOf)), [[], [], ['和你有关']]);
-  assert.equal(textOf(classed(tree, 'ww-pagehead')[0]).includes('今天这一期 4 条资讯，看过 0 条 · 存下 0 条 · 书里划线 0 条'), true);
+  assert.equal(textOf(classed(tree, 'ww-pagehead')[0]).includes('本期 4 条资讯 · 已读 0 条 · 已剪藏 0 条 · 划线 0 条'), true);
   assert.equal(JSON.stringify(tree).includes('卡片设置') || JSON.stringify(tree).includes('今日学习'), false, '旧名字不再出现');
   f.unmount();
 });
@@ -145,19 +145,19 @@ test('存一条：点头条的“存一条”弹出居中小弹窗，写一句�
     if (input.action === 'capture') { const capture = { key: input.key, path: '10-收件箱/网页 - AI 与科技 第 1 条.md', name: '网页 - AI 与科技 第 1 条', at: '2026-10-12T02:00:00.000Z' }; captures = [capture]; return ok({ capture }); }
     throw new Error('unexpected reading action ' + input.action);
   } });
-  byText(classed(tree, 'ww-read-lead')[0], 'button', '存一条').props.onClick();
+  byText(classed(tree, 'ww-read-lead')[0], 'button', '剪藏到收件箱').props.onClick();
   let dialog = f.render();
-  assert.ok(JSON.stringify(dialog).includes('存进知识积累的收件箱'), '弹窗标题');
-  const input = nodes(dialog).find(node => node.type === 'input' && node.props.placeholder === '比如：下周对交付表时试试');
+  assert.ok(JSON.stringify(dialog).includes('剪藏到收件箱'), '弹窗标题');
+  const input = nodes(dialog).find(node => node.type === 'input' && node.props.placeholder === '例如：下周核对交付表时参考');
   input.props.onChange({ target: { value: ' 下周周会上试试 ' } });
   dialog = f.render();
   await nodes(dialog).find(node => node.type === 'form').props.onSubmit({ preventDefault() {} });
   const sent = f.calls.filter(([kind, item]) => kind === 'reading' && item.action === 'capture').map(([, item]) => item);
   assert.deepEqual(sent, [{ action: 'capture', key: newsKey(value, value.items[0]), title: 'AI 与科技 第 1 条', brief: '第 1 条的说明', url: 'https://example.org/news/0', why: '下周周会上试试' }]);
   const after = await settle(f), text = JSON.stringify(after);
-  assert.ok(text.includes('已存进知识积累的收件箱：《网页 - AI 与科技 第 1 条》') && text.includes('去知识积累看'), '右上角提示带“去知识积累看”');
-  assert.equal(textOf(nodes(classed(after, 'ww-read-lead')[0]).find(node => node.type === 'button' && node.props['aria-pressed'] === true)), '已存');
-  assert.ok(textOf(classed(after, 'ww-pagehead')[0]).includes('存下 1 条'));
+  assert.ok(text.includes('已剪藏到知识积累收件箱：《网页 - AI 与科技 第 1 条》') && text.includes('打开知识积累'), '右上角提示带“打开知识积累”');
+  assert.equal(textOf(nodes(classed(after, 'ww-read-lead')[0]).find(node => node.type === 'button' && node.props['aria-pressed'] === true)), '已剪藏');
+  assert.ok(textOf(classed(after, 'ww-pagehead')[0]).includes('已剪藏 1 条'));
   f.unmount();
 });
 
@@ -171,23 +171,23 @@ test('告诉它想看什么：小弹窗里说明这一期怎么挑的，写的�
     if (input.action === 'save') { saved = { ...input.field, id: input.id, revision: input.expectedRevision + 1, deleted: false }; return ok({ field: saved }); }
     throw new Error('unexpected news action ' + input.action);
   } });
-  byText(tree, 'button', '按《关于我》挑').props.onClick();
+  byText(tree, 'button', '个性化推荐已开启').props.onClick();
   let dialog = f.render();
-  assert.ok(JSON.stringify(dialog).includes('这一期是按你的《关于我》挑的'));
-  nodes(dialog).find(node => node.type === 'input' && node.props.placeholder === '比如：多来点和排产、质检有关的').props.onChange({ target: { value: '多来点排产' } });
+  assert.ok(JSON.stringify(dialog).includes('本期已按你的《关于我》进行筛选和排序'));
+  nodes(dialog).find(node => node.type === 'input' && node.props.placeholder === '例如：多关注排产、质检相关动态').props.onChange({ target: { value: '多来点排产' } });
   dialog = f.render();
   await nodes(dialog).filter(node => node.type === 'form').at(-1).props.onSubmit({ preventDefault() {} });
   assert.equal(saved.focus, '每天的 AI 大事\n另外想多看：多来点排产');
   assert.equal(saved.revision, 4);
-  assert.ok(JSON.stringify(f.render()).includes('记下了，写进了“AI 与科技”的关注描述，下一期开始用'));
+  assert.ok(JSON.stringify(f.render()).includes('已保存关注偏好，已追加到“AI 与科技”的关注描述，下一期开始生效'));
   // 反例：关注描述已经快写满，再加就超过 2000 字。
   saved = { ...saved, focus: '满'.repeat(1998) };
   const calls = f.calls.filter(([kind, item]) => kind === 'news' && item.action === 'save').length;
-  byText(f.render(), 'button', '按《关于我》挑').props.onClick();
-  nodes(f.render()).find(node => node.type === 'input' && node.props.placeholder === '比如：多来点和排产、质检有关的').props.onChange({ target: { value: '再多一点' } });
+  byText(f.render(), 'button', '个性化推荐已开启').props.onClick();
+  nodes(f.render()).find(node => node.type === 'input' && node.props.placeholder === '例如：多关注排产、质检相关动态').props.onChange({ target: { value: '再多一点' } });
   await nodes(f.render()).filter(node => node.type === 'form').at(-1).props.onSubmit({ preventDefault() {} });
   assert.equal(f.calls.filter(([kind, item]) => kind === 'news' && item.action === 'save').length, calls, '没有保存');
-  assert.ok(JSON.stringify(f.render()).includes('“AI 与科技”的关注描述已经写满 2000 字了，请到阅读设置里整理后再加'));
+  assert.ok(JSON.stringify(f.render()).includes('“AI 与科技”的关注描述已达 2000 字上限，请到阅读设置整理后再添加'));
   f.unmount();
 });
 
@@ -199,11 +199,11 @@ test('回顾：到期的划线一次显示一条、能翻；点“看过了”�
     throw new Error('unexpected reading action ' + input.action);
   } });
   const pane = () => classed(f.render(), 'ww-read-rv')[0];
-  assert.ok(textOf(pane()).includes('以前划的线，今天还有 2 条'));
+  assert.ok(textOf(pane()).includes('历史划线 · 今日待回顾 2 条'));
   assert.equal(classed(pane(), 'ww-read-quote').length, 1, '一次显示一条');
   assert.equal(textOf(nodes(pane()).find(node => node.type === 'blockquote')), '结论是一句能单独成立的话。');
-  assert.equal(textOf(classed(pane(), 'ww-read-mine')[0]), '我写的：写不出结论先别汇报');
-  assert.equal(textOf(classed(pane(), 'ww-read-from')[0]), '《把话说短》第 4 章 · 10/10划的');
+  assert.equal(textOf(classed(pane(), 'ww-read-mine')[0]), '我的批注：写不出结论先别汇报');
+  assert.equal(textOf(classed(pane(), 'ww-read-from')[0]), '《把话说短》第 4 章 · 10/10划线');
   nodes(pane()).find(node => node.type === 'button' && node.props['aria-label'] === '下一条').props.onClick();
   assert.equal(textOf(nodes(pane()).find(node => node.type === 'blockquote')), '一个数字顶得上三句形容。');
   await byText(pane(), 'button', '看过了').props.onClick();
@@ -212,14 +212,14 @@ test('回顾：到期的划线一次显示一条、能翻；点“看过了”�
   assert.equal(textOf(nodes(pane()).find(node => node.type === 'blockquote')), '结论是一句能单独成立的话。', '剩下的那一条');
   f.unmount();
   const empty = await open({ news: async () => ok(home()), reading: async () => ok({ home: readingHome() }) });
-  assert.ok(textOf(classed(empty.tree, 'ww-read-rv')[0]).includes('还没有划线。读书时选中一句话就能划线，过一天它会回到这里。'));
+  assert.ok(textOf(classed(empty.tree, 'ww-read-rv')[0]).includes('暂无划线记录。阅读电子书时选中文本即可划线，后续将按间隔推送至此回顾。'));
   empty.f.unmount();
 });
 
 test('划线和阅读设置没读出来时：首页照常显示，页头说明没读出来，“存一条”先不能点，回顾那一块不显示', async () => {
   const { f, tree } = await open({ news: async () => ok(home([report({ items: 2 })])), reading: async () => ({ ok: false, error: { code: 'READING_STORAGE', message: '记录文件已损坏', details: {} } }) });
-  assert.ok(textOf(classed(tree, 'ww-pagehead')[0]).includes('划线和阅读设置没读出来'));
-  assert.equal(byText(classed(tree, 'ww-read-lead')[0], 'button', '存一条').props.disabled, true);
+  assert.ok(textOf(classed(tree, 'ww-pagehead')[0]).includes('划线和阅读设置未能读取'));
+  assert.equal(byText(classed(tree, 'ww-read-lead')[0], 'button', '剪藏到收件箱').props.disabled, true);
   assert.equal(classed(tree, 'ww-read-rv').length, 0);
   assert.equal(classed(tree, 'ww-read-q').length, 1, '资讯照常显示');
   f.unmount();
@@ -228,9 +228,9 @@ test('划线和阅读设置没读出来时：首页照常显示，页头说明�
 test('新加的词条都有中文，开关的说明写清楚把什么交给谁', () => {
   for (const key of ['homeNews', 'homeTip', 'homeBook', 'homeReview', 'homeSaveHelp', 'markPanelHelp', 'readingPersonalHelp', 'readingDiaryHelp', 'readingUsageHelp', 'readingWeeklyHelp', 'readingReviewHelp']) assert.ok(zh[key]?.trim(), key);
   assert.equal(zh.newsSettings, '阅读设置');
-  assert.match(zh.readingPersonalHelp, /把《关于我》的正文交给你在 DSH 里配的模型/);
-  assert.match(zh.readingPersonalHelp, /不发到别处/);
-  assert.match(zh.markPanelHelp, /划的原文留在每日阅读里，不抄进知识库/);
+  assert.match(zh.readingPersonalHelp, /将《关于我》正文发送给你在 DSH 中配置的对话模型/);
+  assert.match(zh.readingPersonalHelp, /不会发往其他位置/);
+  assert.match(zh.markPanelHelp, /划线原文保留在每日阅读中，不复制进知识库/);
 });
 
 // 2026-11-14 真模型跑的那一期：AI 使用技巧这一期模型交了空的，首页技巧卡还写“今天的技巧 08:00 后整理好”。
@@ -352,7 +352,7 @@ test('资讯分期在 07:30 和 08:00 北京时间分别验收：提前执行对
   assert.ok(textOf(notice).includes('07:30') && textOf(notice).includes('10/11 期'), textOf(notice));
   assert.ok(textOf(notice).includes('资讯按北京时间 08:00 分期') && textOf(notice).includes('当前计划：每天 07:30'), textOf(notice));
   assert.equal(textOf(notice).includes('今天这一期 08:00 后生成'), false, '07:30 计划不再谎称 08:00 后自动生成');
-  assert.ok(textOf(classed(tree, 'ww-pagehead')[0]).includes('今天这一期还没出，下面是 10/11 那一期'));
+  assert.ok(textOf(classed(tree, 'ww-pagehead')[0]).includes('本期尚未生成，当前显示 10/11 期'));
   f.unmount();
 });
 

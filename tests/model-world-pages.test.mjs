@@ -69,8 +69,8 @@ test('没有评测数据也列出 DSH 已配置的模型和用量，不引导到
   const view = page({ world: { ...status, available: false, models: [], vendors: [], modelCount: 0 } });
   view.render(); await tick();
   const tree = view.render(), shown = text(tree);
-  assert.doesNotMatch(shown, /还没在 DSH 里配模型|手动对应|手动指一个/);
-  assert.match(shown, /你在 DSH 里配了 3 个模型/);
+  assert.doesNotMatch(shown, /尚未在 DSH 中配置模型|手动对应|手动指一个/);
+  assert.match(shown, /当前已在 DSH 配置 3 个模型/);
   assert.equal(nodes(tree).filter(node => node.props?.className === 'ww-mw-mycard').length, 3);
   assert.match(shown, /暂无可估算金额/);
   assert.match(shown, /320 万 tokens 未估价/);
@@ -85,17 +85,17 @@ test('花费只计有价部分：缺价格、明细不全和零价格要分别�
   const view = page({ desk: { usage: async () => ({ ...usage, days, rows: [priced, unknown] }) } });
   view.render(); await tick();
   const shown = text(view.render());
-  assert.match(shown, /可估算部分\$8\.0/);
+  assert.match(shown, /可估算部分（预估费用）\$8\.0/);
   assert.match(shown, /1 条型号用量.*100 万 tokens.*未估价/);
   assert.match(shown, /200 万 tokens.*明细未列出.*未估价/);
-  assert.doesNotMatch(shown, /大约花了\$8\.0/);
+  assert.doesNotMatch(shown, /(?:^|[^（])预估费用\$8\.0/);
   view.unmount();
 
   const noPrice = page({ desk: { usage: async () => ({ ...usage, days: [{ ...days[0], inputTokens: 1e6, outputTokens: 0, calls: 1 }], rows: [unknown] }) } });
   noPrice.render(); await tick();
   assert.match(text(noPrice.render()), /暂无可估算金额/);
   assert.match(text(noPrice.render()), /1 条型号用量.*100 万 tokens.*未估价/);
-  assert.doesNotMatch(text(noPrice.render()), /大约花了/);
+  assert.doesNotMatch(text(noPrice.render()), /预估费用\$8\.0/);
   noPrice.unmount();
 
   const free = { ...models[0], pricing: { ...models[0].pricing, inputPerMTok: 0, outputPerMTok: 0 } };
@@ -120,8 +120,8 @@ test('历史用量未补齐时不当成空账本，可重试并在成功后说�
 
   const incomplete = page({ desk: { usage: async () => ({ ...usage, backfilled: false }) } });
   incomplete.render(); await tick();
-  assert.match(text(incomplete.render()), /可估算部分\$8\.0/);
-  assert.doesNotMatch(text(incomplete.render()), /大约花了\$8\.0/);
+  assert.match(text(incomplete.render()), /可估算部分（预估费用）\$8\.0/);
+  assert.doesNotMatch(text(incomplete.render()), /(?:^|[^（])预估费用\$8\.0/);
   incomplete.unmount();
 });
 
@@ -165,10 +165,10 @@ test('打开只读本地数据：一次取全部型号，不联网更新；默�
   assert.deepEqual(view.calls.world, [{ action: 'all' }], '打开不触发联网更新');
   assert.deepEqual(view.calls.desk.map(input => input.action), ['mine', 'usage', 'probes']);
   const shown = text(view.render());
-  assert.ok(shown.includes('你在 DSH 里配了 3 个模型，2 个对上了模型世界') && shown.includes('默认模型：GPT A'));
+  assert.ok(shown.includes('当前已在 DSH 配置 3 个模型，2 个已匹配模型世界') && shown.includes('默认模型：GPT A'));
   assert.ok(shown.includes('直连 · 官方渠道') && shown.includes('转发站 · 转发站 · relay.example.com'), '写明是官方渠道还是转发站');
-  assert.ok(shown.includes('没对上模型世界的型号'), '本机小模型对不上，提示手动对应');
-  assert.ok(shown.includes('大约花了$8.0') && shown.includes('按官网价估算'), '花费写明是估算');
+  assert.ok(shown.includes('尚未匹配模型世界中的型号'), '本机小模型对不上，提示手动对应');
+  assert.ok(shown.includes('预估费用$8.0') && shown.includes('基于官网参考价估算'), '花费写明是估算');
   const cards = nodes(view.render()).filter(node => node.props?.className === 'ww-mw-mycard');
   assert.deepEqual(cards.map(card => card.props['data-default']), [true, false, false], '默认模型排第一');
   view.unmount();
@@ -193,7 +193,7 @@ test('综合条上有一根竖线标出榜首的分数，条长仍是分数；�
   const withImage = { ...mine, defaultModel: { provider: 'relay', model: 'gpt-image-2.6' }, groups: [{ ...mine.groups[1], models: [{ id: 'gpt-image-2.6', name: 'gpt-image-2.6', efforts: [], defaultEffort: null, contextWindow: null }, ...mine.groups[1].models] }, mine.groups[0]] };
   const view = page({ desk: { mine: async () => withImage } }); view.render(); await tick();
   const tree = view.render(), shown = text(tree);
-  assert.ok(shown.includes('你在 DSH 里配了 3 个对话模型、1 个生图模型'), shown.slice(0, 200));
+  assert.ok(shown.includes('当前已在 DSH 配置 3 个对话模型、1 个生图模型'), shown.slice(0, 200));
   assert.ok(shown.includes('综合条上的竖线是榜首 60 分'));
   const image = nodes(tree).find(node => node.props?.className === 'ww-mw-mycard' && node.props['data-image']);
   assert.ok(text(image).includes('生图模型。专家和小鲸要出图时会用它'));
@@ -225,12 +225,12 @@ test('实力榜的成绩条和卡片同一套：条在前、数字在后，条�
 
 test('开个对话只给这一个会话选模型；设成默认要先确认，确认后才改 DSH 设置', async () => {
   const view = page({ desk: { setDefault: async input => ({ defaultModel: { provider: input.provider, model: input.model } }) } }); view.render(); await tick();
-  nodes(view.render()).filter(node => node.type === 'button' && text(node) === '开个对话')[1].props.onClick(); await tick();
+  nodes(view.render()).filter(node => node.type === 'button' && text(node) === '新建会话')[1].props.onClick(); await tick();
   assert.deepEqual(view.calls.chats, [{ provider: 'relay', model: 'claude-b' }]);
-  nodes(view.render()).filter(node => node.type === 'button' && text(node) === '设成默认模型')[0].props.onClick({ currentTarget: null });
+  nodes(view.render()).filter(node => node.type === 'button' && text(node) === '设为默认模型')[0].props.onClick({ currentTarget: null });
   assert.equal(view.calls.desk.some(input => input.action === 'setDefault'), false, '没确认前不改');
   assert.match(text(view.render()), /这会改 DSH 的设置：之后新开的对话用它，已有的对话不变/);
-  button(view.render(), '设成默认').props.onClick(); await tick();
+  button(view.render(), '设为默认').props.onClick(); await tick();
   assert.deepEqual(view.calls.desk.at(-1), { action: 'setDefault', provider: 'relay', model: 'claude-b' });
   assert.match(view.calls.notes.at(-1)[0], /默认模型换成了 Claude B/);
   assert.ok(text(view.render()).includes('默认模型：Claude B'));
@@ -306,14 +306,14 @@ test('更新后默认回到最新 AA 版本，比较和对决选择不跨版本�
   const view = page({ world: { ...status, index, models: dualModels } }); view.render(); await tick();
   await view.tab('实力榜');
   const selector = () => nodes(view.render()).find(node => node.type === 'select' && node.props['aria-label'] === 'AA 评分版本');
-  const picks = () => nodes(view.render()).filter(node => node.props?.className === 'ww-mw-iconbtn' && /比一比/.test(node.props['aria-label']));
+  const picks = () => nodes(view.render()).filter(node => node.props?.className === 'ww-mw-iconbtn' && /对比/.test(node.props['aria-label']));
   picks()[0].props.onClick();
-  assert.ok(text(view.render()).includes('比一比 · 1/4'));
+  assert.ok(text(view.render()).includes('对比列表 · 1/4'));
   button(view.render(), '更新数据').props.onClick(); await tick();
-  assert.equal(text(view.render()).includes('比一比 · 1/4'), false, '最新版本刷新成功后也清空已有选择');
+  assert.equal(text(view.render()).includes('对比列表 · 1/4'), false, '最新版本刷新成功后也清空已有选择');
   picks()[0].props.onClick();
   selector().props.onChange({ target: { value: '5' } });
-  assert.equal(text(view.render()).includes('比一比 · 1/4'), false, '切版本清空已选模型');
+  assert.equal(text(view.render()).includes('对比列表 · 1/4'), false, '切版本清空已选模型');
   assert.equal(selector().props.value, '5');
   button(view.render(), '更新数据').props.onClick(); await tick();
   assert.equal(selector().props.value, '5.1', '同版本在线刷新后也回到最新');
@@ -322,11 +322,11 @@ test('更新后默认回到最新 AA 版本，比较和对决选择不跨版本�
 
 test('比一比最多放 4 个：两个以上能并排比较并标出最高，正好两位才能直接动画对决', async () => {
   const view = page(); view.render(); await tick(); await view.tab('实力榜');
-  const picks = () => nodes(view.render()).filter(node => node.props?.className === 'ww-mw-iconbtn' && /比一比/.test(node.props['aria-label']));
+  const picks = () => nodes(view.render()).filter(node => node.props?.className === 'ww-mw-iconbtn' && /对比/.test(node.props['aria-label']));
   picks()[0].props.onClick(); assert.equal(button(view.render(), '并排比较').props.disabled, true, '一个不能比');
   picks()[1].props.onClick(); assert.equal(button(view.render(), '动画对决').props.disabled, false);
   picks()[2].props.onClick(); picks()[3].props.onClick();
-  assert.ok(text(view.render()).includes('比一比 · 4/4')); assert.equal(button(view.render(), '去对决台').props.disabled, true, '超过两位不能直接对决');
+  assert.ok(text(view.render()).includes('对比列表 · 4/4')); assert.equal(button(view.render(), '去对决台').props.disabled, true, '超过两位不能直接对决');
   button(view.render(), '并排比较').props.onClick({ currentTarget: null });
   const best = nodes(view.render()).filter(node => node.type === 'td' && node.props['data-best'] === true).map(text);
   assert.deepEqual(best, ['60', '95', '70', '60'].slice(0, best.length)); assert.ok(best.includes('60') && best.includes('95'), '综合最高是 GPT A，推理最高是 Claude B');
@@ -338,7 +338,7 @@ test('相遇自动判断：聊过的点亮，配好没聊过的可以去打个�
   const slots = Object.fromEntries(nodes(tree).filter(node => node.props?.className === 'ww-mw-role-slot').map(node => [node.key ?? text(nodes(node).find(item => item.type === 'strong')), node]));
   const tag = id => nodes(slots[id]).find(node => node.props?.className === 'ww-mw-met');
   assert.equal(text(tag('openai')), '已相遇 · 聊过 12 次'); assert.equal(tag('openai').props['data-state'], 'met');
-  assert.equal(text(tag('anthropic')), '已配好 · 去打个招呼'); tag('anthropic').props.onClick(); await tick();
+  assert.equal(text(tag('anthropic')), '已配置 · 新建会话'); tag('anthropic').props.onClick(); await tick();
   assert.deepEqual(view.calls.chats, [{ provider: 'relay', model: 'claude-b' }]);
   assert.equal(tag('xai').type, 'a'); assert.equal(tag('xai').props.href, 'https://console.x.ai'); assert.equal(tag('xai').props.rel, 'noopener noreferrer');
   assert.ok(text(tree).includes('1 / 19') && text(tree).includes('自动点亮'));
@@ -368,15 +368,15 @@ test('模型测智：每个模型一条队逐题发，同一轮同一个种子�
   const view = page({ desk: { probe } }); view.render(); await tick(); await view.tab('模型测智');
   const chips = () => nodes(view.render()).filter(node => node.props?.className === 'ww-mw-chip2' && node.props.onClick && /直连|转发站/.test(text(node)));
   assert.deepEqual(chips().map(chip => chip.props['aria-pressed']), [true, true, false], '默认勾默认模型和一个转发站的');
-  assert.equal(text(nodes(view.render()).find(node => node.props?.className === 'ww-primary')), '开始测（6 次调用）');
+  assert.equal(text(nodes(view.render()).find(node => node.props?.className === 'ww-primary')), '开始测试（6 次调用，按实际用量计费）');
   nodes(view.render()).find(node => node.props?.className === 'ww-primary').props.onClick(); await tick(); await tick(); await tick();
   const sent = view.calls.desk.filter(input => input.action === 'probe');
   assert.equal(sent.length, 6); assert.equal(new Set(sent.map(input => input.runId)).size, 1); assert.equal(new Set(sent.map(input => input.seed)).size, 1, '几个模型答同一道现出的题');
   assert.deepEqual(sent.filter(input => input.provider === 'direct').map(input => input.testId), ['pelican', 'carwash', 'candy'], '一个模型的题按顺序一题一题发');
   const shown = text(view.render());
-  assert.ok(shown.includes('自动判的 2 题对 2 题') && shown.includes('和它在榜上的水平对得上'));
-  assert.ok(shown.includes('1 题不像现做的，可能是预制答案') && shown.includes('这个渠道可能被掺水或降智'));
-  assert.equal(view.calls.notes.at(-1)[0], '测完了，结果记在「测智记录」里');
+  assert.ok(shown.includes('自动判的 2 题对 2 题') && shown.includes('本次实测表现与榜单参考梯队接近'));
+  assert.ok(shown.includes('1 题未检测到口令或指定颜色') && shown.includes('题目仅反映本次实测表现，不直接据此判定渠道真伪'));
+  assert.equal(view.calls.notes.at(-1)[0], '测试完成，结果已保存至「测智记录」');
   assert.equal(view.calls.desk.at(-1).action, 'probes', '测完重新读记录');
   view.unmount();
 });

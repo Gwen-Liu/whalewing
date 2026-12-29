@@ -129,7 +129,7 @@ test('模型没答完或调用失败记成这一格的结果，不让整轮失�
   await thrown.cleanup();
   const canned = await desk({ chunks: reply('<svg viewBox="0 0 9 9"><circle r="2"/></svg>') });
   const drawn = await canned.run({ action: 'probe', runId: 'r-canned', testId: 'pelican', seed: 5, classic: false, provider: 'relay', model: 'sonnet' });
-  assert.deepEqual([drawn.grade.made, drawn.grade.pass], [false, null]); assert.match(drawn.grade.note, /可能不是按这次的题现做的/);
+  assert.deepEqual([drawn.grade.made, drawn.grade.pass], [false, null]); assert.match(drawn.grade.note, /未包含本次要求的/);
   await canned.cleanup();
 });
 

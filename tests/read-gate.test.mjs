@@ -67,17 +67,17 @@ test('一直没点：先让小鲸停下，卡片留着；后来点了发一条�
   const call = s.ask('f1'); s.expire(); await call.done;
   assert.equal(call.answer, 'later'); assert.equal(s.turn.permits.length, 1, '卡片还在');
   assert.equal(s.gate.sweep(s.turn, new Set()), false, '没人等的卡片不因为请求没了就撤');
-  assert.equal(s.pick('once'), '可以看「f1.xlsx」的内容，只这一次。接着做吧。');
+  assert.equal(s.pick('once'), '仅允许本次读取「f1.xlsx」的内容。请继续处理。');
   s.gate.reset(s.job, [s.turn]);
   const next = { job: s.job };
   const one = s.ask('f1', next); await one.done; assert.equal(one.answer, 'once');
   const two = s.ask('f1', next); await s.settle(); assert.equal(two.answer, undefined);
   s.expire(); await two.done;
-  assert.match(s.pick('file', 0, next), /这一单里都可以/);
+  assert.match(s.pick('file', 0, next), /本任务内读取/);
   const three = s.ask('f1', next); await three.done; assert.equal(three.answer, 'file');
-  // 晚点的“不给看”：接着做的时候照样不给看。
+  // 晚点的“拒绝读取”：接着做的时候照样拒绝。
   const four = s.ask('f2', next); s.expire(); await four.done;
-  assert.match(s.pick('deny', 0, next), /^不给看「f2\.xlsx」/);
+  assert.match(s.pick('deny', 0, next), /^拒绝读取「f2\.xlsx」/);
   s.gate.reset(s.job, [next]); s.gate.deny(s.job, 'f2');
   const five = s.ask('f2', next); await five.done; assert.equal(five.answer, 'deny');
 });
@@ -117,10 +117,10 @@ test('卡片和记录写的话：看哪里照实说，没写范围就是从头�
   }
   assert.throws(() => readWhere({ rows: '只看一点点' }, 'txt'), /范围无效/);
   const read = { name: '报价单.xlsx', where: '第 1-50 行' };
-  assert.match(readLine({ ...read, how: 'first' }), /^你点了“这一单里这个文件都可以”：小鲸看了「报价单\.xlsx」/);
-  assert.match(readLine({ ...read, how: 'once' }), /^你点了“只这一次”/);
-  assert.match(readLine({ ...read, how: 'file' }), /没有再问。$/);
-  assert.equal(readLine({ ...read, how: 'deny' }), '你没让看：小鲸没读「报价单.xlsx」的内容。');
+  assert.match(readLine({ ...read, how: 'first' }), /^你选择了“本任务内允许读取此文件”：小鲸已读取「报价单\.xlsx」/);
+  assert.match(readLine({ ...read, how: 'once' }), /^你选择了“仅允许本次读取”/);
+  assert.match(readLine({ ...read, how: 'file' }), /未再次询问。$/);
+  assert.equal(readLine({ ...read, how: 'deny' }), '已拒绝读取：小鲸未读取「报价单.xlsx」的内容。');
 });
 
 test('给小鲸的回话：没让看、还没点都不带内容；主机等页面的时间比页面等员工的长，又短于工具上限', async () => {
@@ -136,7 +136,7 @@ test('给小鲸的回话：没让看、还没点都不带内容；主机等页�
 test('回归 B13：本轮结束或再隔一轮另发消息后，未消费的“只这一次”自动失效，不跨轮泄漏', async () => {
   const s = setup();
   const call = s.ask('f1'); s.expire(); await call.done;
-  assert.match(s.pick('once'), /只这一次/);
+  assert.match(s.pick('once'), /仅允许本次读取/);
   // 紧跟点卡片触发的那一次 reset 保留本轮放行；小鲸这一轮没问 f1 就结束了，finish 必须清掉它。
   s.gate.reset(s.job, [s.turn]);
   s.gate.finish(s.turn);
@@ -146,7 +146,7 @@ test('回归 B13：本轮结束或再隔一轮另发消息后，未消费的“�
 
   // 若不经过 finish 而直接再发一轮新消息（第二次 reset），未消费的 once 也必须失效。
   const call2 = s.ask('f2'); s.expire(); await call2.done;
-  assert.match(s.pick('once'), /只这一次/);
+  assert.match(s.pick('once'), /仅允许本次读取/);
   s.gate.reset(s.job, [s.turn]);
   s.gate.reset(s.job, [s.turn]);
   const nextTurn = s.ask('f2'); await s.settle();

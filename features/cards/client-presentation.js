@@ -25,7 +25,7 @@ export const zh = {
   "newsCreate": "添加",
   "newsSaveChanges": "保存修改",
   "newsRemove": "删除领域",
-  "newsRemoveHelp": "删除后不再采集这个领域，已有日报保留",
+  "newsRemoveHelp": "确认删除此领域？删除后不再采集该领域，已保存的历史日报会保留。",
   "newsLastHelp": "这是最后一个启用的领域，请先暂停每日资讯，再修改领域",
   "newsConfirm": "确认修改领域",
   "newsConflictReload": "读取最新版本（保留草稿）",
@@ -132,7 +132,7 @@ export const zh = {
   "learningTipRecent": "近 14 天",
   "learningTipLabel": "{name}，{date}，{title}。近 14 天整理了 {count} 期。打开技巧历史",
   "learningTipDisabled": "{name}已停用",
-  "learningTipEnable": "到阅读设置开启",
+  "learningTipEnable": "前往阅读设置开启",
   "cardsSummaryLoading": "正在读取书架和每日资讯",
   "cardsSummaryShelf": "书架 {total} 本，常看 {daily} 本",
   "cardsSummaryShelfIssue": "书架没读出来",
@@ -219,7 +219,7 @@ export const zh = {
   "libraryPinBandNone": "设一到两本，首页每天接着读",
   "libraryPinFullTitle": "常看书籍最多两本",
   "libraryPinFullText": "把《{title}》设为常看，需要换下一本。换下的书留在书架上，阅读进度不变。",
-  "libraryPinChoose": "选一本换下",
+  "libraryPinChoose": "选择要替换的书",
   "libraryPinReplace": "换下《{title}》",
   "libraryPinReplaced": "《{title}》已设为常看，换下了《{old}》",
   "libraryPinDone": "《{title}》已设为常看",
@@ -315,7 +315,7 @@ export const en = {
   "learningTipRecent": "Last 14 days",
   "learningTipLabel": "{name}, {date}, {title}. {count} issues in the last 14 days. Open tip history",
   "learningTipDisabled": "{name} is turned off",
-  "learningTipEnable": "Turn on in card settings",
+  "learningTipEnable": "Enable in Reading Settings",
   "cardsSummaryLoading": "Loading the shelf and daily news",
   "cardsSummaryShelf": "{total} on the shelf, {daily} pinned",
   "cardsSummaryShelfIssue": "Couldn't read the shelf",
@@ -460,7 +460,7 @@ export const errors = {
   ],
   "NEWS_DUPLICATE": [
     "这项内容刚在别处被修改过（数据已变化）",
-    "你的修改仍在编辑区，请先「重新读取」查看最新内容，再决定如何保存"
+    "你的修改仍在编辑区，请先点「读取最新版本（保留草稿）」查看最新内容，再决定如何保存"
   ],
   "NEWS_CANCELLED": [
     "操作已取消",

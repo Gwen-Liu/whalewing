@@ -1,6 +1,6 @@
 ---
 name: obsidian-markdown
-description: 写或改 Obsidian 风格的 Markdown 笔记时使用：双链、嵌入、标注块（callout）、属性（frontmatter）、标签等 Obsidian 专有语法。员工的个人知识库就是这种格式。
+description: 写或改 Obsidian 风格的 Markdown 笔记时使用：双链、嵌入、标注块（callout）、属性（frontmatter）、标签等 Obsidian 专有语法。个人知识库采用此格式。
 ---
 
 # Obsidian Flavored Markdown Skill

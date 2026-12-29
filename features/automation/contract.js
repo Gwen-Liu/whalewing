@@ -73,13 +73,13 @@ export function automationContract(z) {
     feature: text, task: text, package: text.optional(), label: z.strictObject({ zh: text, en: text }).optional(),
     registered: z.boolean(), description: text.optional(), readSessions: z.boolean().optional(), since: z.number().optional(),
   });
-  // outdated：内置任务的指令不是当前版本（比如升级前建的“DSH 工作知识整理”），页面提示员工点一下换成新版。
+  // outdated：内置任务的指令不是当前版本（比如升级前建的“DSH 工作知识整理”），或每日记忆记录的工作区主目录已变化；页面提示员工一键刷新。
   // expertId：自建任务归属哪位专家（由服务端从会话权威投影附带，重启冷会话时也能立即在专家详情里看到），不进 expected。
-  const managed = entry.extend({ purpose, ...presentation, outdated: z.literal(true).optional(), extension: owner.optional(), expertId: text.optional() });
+  const managed = entry.extend({ purpose, ...presentation, outdated: z.literal(true).optional(), outdatedReason: z.enum(['workspaces', 'workspaces-missing']).optional(), extension: owner.optional(), expertId: text.optional() });
   const result = z.union([
     z.strictObject({ available: z.boolean(), controls: z.boolean().optional(), tasks: z.array(managed), legacyTasks: z.array(entry), issues: z.array(z.strictObject({ sessionId: text, message: text })) }),
     z.strictObject({ task: z.union([record, managed]), recovered: z.boolean() }),
-    z.strictObject({ task: record, purpose, status: z.enum(['active', 'paused', 'inactive']), ...presentation, extension: owner.optional() }), z.strictObject({ task: record, legacy: z.literal(true), status: z.enum(['active', 'paused', 'inactive']) }),
+    z.strictObject({ task: record, purpose, status: z.enum(['active', 'paused', 'inactive']), ...presentation, missingWorkspaceIds: z.array(text).optional(), extension: owner.optional() }), z.strictObject({ task: record, legacy: z.literal(true), status: z.enum(['active', 'paused', 'inactive']) }),
     z.strictObject({ id: text, records: z.array(delivery.extend({ prompt: text.optional(), status: runStatus.optional(), error: runError.optional() })), earlierRecordsUnavailable: z.boolean(), earlierRecordsPruned: z.boolean(), retention: z.strictObject({ days: z.number(), records: z.number() }), nextBefore: text.optional() }),
     z.strictObject({ id: text, updated: z.boolean(), record: record.optional(), code: text.optional() }),
     z.strictObject({ id: text, deleted: z.boolean(), code: text.optional() }),

@@ -72,12 +72,12 @@ export function explainConnect(error, server) {
   // Windows 上本机程序经命令行启动：命令不存在时 DSH 只报“Connection closed”（2026-11-15 在临时 DSH 里实测）。
   if (server.transport === 'stdio' && /Connection closed|exited|EPIPE/i.test(all)) return `本机程序一启动就退出了：多半是命令「${server.command}」不对（本机没装这个程序，npx 要先装 Node.js）或参数不对；核对后点“重新连接”`;
   if (server.transport === 'stdio' && /timed? ?out/i.test(all)) return '程序一直没启动好：第一次用要先下载，可能要一两分钟；检查网络（npm 能不能下载）后点“重新连接”';
-  if (/ECONNREFUSED|ECONNRESET|ETIMEDOUT|timed? ?out|fetch failed/i.test(all)) return '连不上对方服务器（网络问题或对方没响应），稍后点“重新连接”';
+  if (/ECONNREFUSED|ECONNRESET|ETIMEDOUT|timed? ?out|fetch failed/i.test(all)) return '连接失败（网络问题或对方无响应），请稍后点击“重新连接”';
   if (/already (in use|configured or registered)|already registers/.test(all)) return '这个英文名已经被另一个 MCP 用了，换一个名字';
   // 对方回的不是 MCP 的消息格式（常见于密钥不对时对方回一段普通错误页或 JSON）。
   if (/invalid_union|"jsonrpc"|Invalid input|Unexpected (token|content type)|not valid JSON/i.test(all)) return '对方返回的不是 MCP 的格式：多半是密钥不对或已失效，也可能地址填错了，点“编辑”核对';
   const last = messages.at(-1)?.trim().replace(/^mcp-client\([^)]*\):\s*/, '');
-  return last && !/^[[{]/.test(last) ? `连不上：${last.slice(0, 200)}` : '连不上，对方没说明原因；核对地址和密钥后点“重新连接”';
+  return last && !/^[[{]/.test(last) ? `连接失败：${last.slice(0, 200)}` : '连接失败，对方未说明原因；请核对地址与密钥后点击“重新连接”';
 }
 
 const fingerprint = value => createHash('sha256').update(JSON.stringify(value ?? null)).digest('hex').slice(0, 16);
@@ -219,7 +219,7 @@ export class McpServers {
       case 'connected': return { status: 'connected', toolCount: raw.toolCount };
       case 'reconnecting': return { status: 'retrying', attempt: raw.attempt, maxAttempts: raw.maxAttempts, nextRetryAt: raw.nextRetryAtMs, error: why(raw.lastError) };
       case 'waiting-credentials': return { status: 'waiting' };
-      case 'failed': return { status: 'failed', error: raw.reason === 'cleanup' ? '上一次连接没关干净，要重启 DSH 才能再连' : raw.lastError ? why(raw.lastError) : '连不上，DSH 停止了重试；核对地址和密钥后点“重新连接”' };
+      case 'failed': return { status: 'failed', error: raw.reason === 'cleanup' ? '上一次连接未正常关闭，请重启 DSH 后再试' : raw.lastError ? why(raw.lastError) : '连接失败，DSH 已停止重试；请核对地址与密钥后点击“重新连接”' };
       case 'disabled': return { status: 'disabled' };
       case 'closed': return { status: 'failed', error: '连接已关闭，点“重新连接”' };
       default: return { status: 'connecting', attempt: raw?.attempt ?? 0 };

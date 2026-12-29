@@ -129,7 +129,7 @@ test('收件箱里已有同名笔记时不覆盖，另起“名字 2”；原来
 test('剪贴板不让写时发不出去：说明原因，不记这一问、不打开网页；这一问 12 小时后不再算数', async t => {
   clipboard(t, false);
   const { f, sidebar, api } = await shell();
-  await assert.rejects(api.sendAsk({ entries: [kimi], question: '问题', text: '问题' }, api.openManyInConversation), /没能放进剪贴板/);
+  await assert.rejects(api.sendAsk({ entries: [kimi], question: '问题', text: '问题' }, api.openManyInConversation), /未能写入剪贴板/);
   assert.equal(api.currentAsk(), null); assert.deepEqual(sidebar.opened, []);
   const key = [...f.storage.keys()].find(name => name.startsWith('whalewing:aiweb-ask:')) ?? 'whalewing:aiweb-ask:http://fixture.local';
   f.storage.set(key, JSON.stringify({ question: '旧问题', text: '旧问题', entries: ['kimi'], at: Date.now() - 13 * 3600 * 1000, notePath: '' }));
@@ -291,17 +291,17 @@ test('没接提问台时页面照旧只是入口：没有提问台，卡片上�
 test('提问台：没写问题、没选人时发不出去并说明；选两家、勾背景后把问题、要带的内容和这两家交出去', async () => {
   const p = page();
   let tree = p.render();
-  assert.equal(p.button(tree, '发给…').props.disabled, true);
-  p.button(tree, '加进提问台 Kimi').props.onClick(); tree = p.render();
-  p.button(tree, '发给 1 家').props.onClick(); await settle();
-  assert.equal(p.toasts.at(-1).message, '先写下想问的'); assert.deepEqual(p.sent, []);
+  assert.equal(p.button(tree, '复制并打开网页').props.disabled, true);
+  p.button(tree, '加入提问台 Kimi').props.onClick(); tree = p.render();
+  p.button(tree, '复制并打开 1 个网站').props.onClick(); await settle();
+  assert.equal(p.toasts.at(-1).message, '请先输入提问内容'); assert.deepEqual(p.sent, []);
   nodes(tree).find(node => node.type === 'textarea').props.onChange({ target: { value: '帮我列个提纲' } });
-  p.button(p.render(), '加进提问台 DeepSeek').props.onClick();
+  p.button(p.render(), '加入提问台 DeepSeek').props.onClick();
   p.button(p.render(), '我的背景').props.onClick();
   tree = p.render();
   assert.deepEqual(nodes(tree).filter(node => node.props?.className === 'ww-ai-to').map(node => node.props.children[0]), ['Kimi', 'DeepSeek']);
-  assert.match(textOf(nodes(tree).find(node => node.props?.className === 'ww-ai-desk-safe')), /只放进剪贴板，不放进网址/);
-  p.button(tree, '发给 2 家').props.onClick(); await settle(); await settle();
+  assert.match(textOf(nodes(tree).find(node => node.props?.className === 'ww-ai-desk-safe')), /仅复制到剪贴板，不会写入网址/);
+  p.button(tree, '复制并打开 2 个网站').props.onClick(); await settle(); await settle();
   assert.equal(p.sent.length, 1);
   assert.deepEqual(p.sent[0].entries.map(entry => entry.id), ['kimi', 'deepseek']);
   assert.equal(p.sent[0].question, '帮我列个提纲'); assert.equal(p.sent[0].background, true);
@@ -311,30 +311,30 @@ test('提问台：没写问题、没选人时发不出去并说明；选两家�
 test('提问台：《关于我》读不到时不发，说清原因；一次最多发给 4 家；再点一次“✓”就去掉', async () => {
   const p = page({ loadBackground: async () => { throw new Error('知识积累里没读到《关于我》'); } });
   nodes(p.render()).find(node => node.type === 'textarea').props.onChange({ target: { value: '问题' } });
-  for (const name of ['DeepSeek', '豆包', 'Kimi', '千问']) p.button(p.render(), `加进提问台 ${name}`).props.onClick();
-  p.button(p.render(), '加进提问台 腾讯元宝').props.onClick();
-  assert.equal(p.toasts.at(-1).message, '一次最多发给 4 家');
+  for (const name of ['DeepSeek', '豆包', 'Kimi', '千问']) p.button(p.render(), `加入提问台 ${name}`).props.onClick();
+  p.button(p.render(), '加入提问台 腾讯元宝').props.onClick();
+  assert.equal(p.toasts.at(-1).message, '一次最多选择 4 个网站');
   p.button(p.render(), '我的背景').props.onClick();
-  p.button(p.render(), '发给 4 家').props.onClick(); await settle(); await settle();
+  p.button(p.render(), '复制并打开 4 个网站').props.onClick(); await settle(); await settle();
   assert.match(p.toasts.at(-1).message, /没读到《关于我》/); assert.deepEqual(p.sent, []);
-  p.button(p.render(), '从提问台去掉 豆包').props.onClick();
-  assert.ok(p.button(p.render(), '发给 3 家'));
+  p.button(p.render(), '移出提问台 豆包').props.onClick();
+  assert.ok(p.button(p.render(), '复制并打开 3 个网站'));
 });
 
 test('常用问法：存下现在这一问，之后一点套用；删除先居中确认', async () => {
   const p = page();
   nodes(p.render()).find(node => node.type === 'textarea').props.onChange({ target: { value: '帮我把周报改简洁\n先说结果' } });
-  p.button(p.render(), '加进提问台 Kimi').props.onClick();
-  await p.button(p.render(), '+ 把这一问存成常用').props.onClick();
+  p.button(p.render(), '加入提问台 Kimi').props.onClick();
+  await p.button(p.render(), '保存为常用提问').props.onClick();
   assert.deepEqual(p.stored.asks, [{ name: '帮我把周报改简洁', question: '帮我把周报改简洁\n先说结果', entries: ['kimi'], background: false, notes: [] }]);
   nodes(p.render()).find(node => node.type === 'textarea').props.onChange({ target: { value: '别的问题' } });
-  p.button(p.render(), '从提问台去掉 Kimi').props.onClick();
+  p.button(p.render(), '移出提问台 Kimi').props.onClick();
   p.button(p.render(), '帮我把周报改简洁').props.onClick();
   const tree = p.render();
   assert.equal(nodes(tree).find(node => node.type === 'textarea').props.value, '帮我把周报改简洁\n先说结果');
-  assert.ok(p.button(tree, '发给 1 家'));
-  p.button(tree, '删除常用问法 帮我把周报改简洁').props.onClick();
-  const confirm = nodes(p.render()).find(node => node.props?.title === '删除常用问法');
+  assert.ok(p.button(tree, '复制并打开 1 个网站'));
+  p.button(tree, '删除常用提问 帮我把周报改简洁').props.onClick();
+  const confirm = nodes(p.render()).find(node => node.props?.title === '删除常用提问');
   assert.equal(confirm.props.danger, true); assert.equal(p.stored.asks.length, 1, '确认之前不删');
   await confirm.props.onConfirm();
   assert.deepEqual(p.stored.asks, []);
@@ -343,9 +343,9 @@ test('常用问法：存下现在这一问，之后一点套用；删除先居�
 test('常用问法同名前缀不覆盖，满 30 条不再显示保存成功', async () => {
   const p = page();
   p.stored.asks = Array.from({ length: 28 }, (_, i) => ({ name: `旧问法${i}`, question: `旧问题${i}`, entries: ['kimi'], background: false, notes: [] }));
-  p.button(p.render(), '加进提问台 Kimi').props.onClick();
+  p.button(p.render(), '加入提问台 Kimi').props.onClick();
   const setQuestion = value => nodes(p.render()).find(node => node.type === 'textarea').props.onChange({ target: { value } });
-  const save = () => p.button(p.render(), '+ 把这一问存成常用').props.onClick();
+  const save = () => p.button(p.render(), '保存为常用提问').props.onClick();
   setQuestion('相同开头一二三四五六七八九第一种'); await save();
   setQuestion('相同开头一二三四五六七八九第二种'); await save();
   assert.equal(p.stored.asks.length, 30);
@@ -362,12 +362,12 @@ test('常用问法同名前缀不覆盖，满 30 条不再显示保存成功', a
 test('删除常用问法写入失败时不隐藏条目、不关闭确认框、不报成功', async () => {
   const p = page({ saveAsks: () => false });
   p.stored.asks = [{ name: '要保留', question: '问题', entries: ['kimi'], background: false, notes: [] }];
-  p.button(p.render(), '删除常用问法 要保留').props.onClick();
-  const confirm = nodes(p.render()).find(node => node.props?.title === '删除常用问法');
+  p.button(p.render(), '删除常用提问 要保留').props.onClick();
+  const confirm = nodes(p.render()).find(node => node.props?.title === '删除常用提问');
   await confirm.props.onConfirm();
   assert.equal(p.stored.asks.length, 1);
   assert.ok(p.button(p.render(), '要保留'));
-  assert.ok(nodes(p.render()).find(node => node.props?.title === '删除常用问法'));
+  assert.ok(nodes(p.render()).find(node => node.props?.title === '删除常用提问'));
   assert.match(p.toasts.at(-1).message, /本机存储写不进去/);
 });
 
@@ -375,12 +375,12 @@ test('保存等待期间重复点击只写一次，输入的草稿保留', async
   let release, calls = 0;
   const waiting = new Promise(resolve => { release = resolve; });
   const p = page({ saveAsks: async () => { calls++; await waiting; return true; } });
-  p.button(p.render(), '加进提问台 Kimi').props.onClick();
+  p.button(p.render(), '加入提问台 Kimi').props.onClick();
   nodes(p.render()).find(node => node.type === 'textarea').props.onChange({ target: { value: '当前草稿' } });
-  const click = p.button(p.render(), '+ 把这一问存成常用').props.onClick;
+  const click = p.button(p.render(), '保存为常用提问').props.onClick;
   const first = click(); click();
   assert.equal(calls, 1);
-  assert.equal(p.button(p.render(), '+ 把这一问存成常用').props.disabled, true);
+  assert.equal(p.button(p.render(), '保存为常用提问').props.disabled, true);
   assert.equal(nodes(p.render()).find(node => node.type === 'textarea').props.value, '当前草稿');
   release(); await first;
   assert.ok(p.button(p.render(), '当前草稿'));
@@ -391,11 +391,11 @@ test('删除等待期间重复确认只写一次', async () => {
   const waiting = new Promise(resolve => { release = resolve; });
   const p = page({ saveAsks: async () => { calls++; await waiting; return true; } });
   p.stored.asks = [{ name: '保留到成功', question: '问题' }];
-  p.button(p.render(), '删除常用问法 保留到成功').props.onClick();
-  const confirm = nodes(p.render()).find(node => node.props?.title === '删除常用问法');
+  p.button(p.render(), '删除常用提问 保留到成功').props.onClick();
+  const confirm = nodes(p.render()).find(node => node.props?.title === '删除常用提问');
   const first = confirm.props.onConfirm(); confirm.props.onConfirm();
   assert.equal(calls, 1);
-  assert.equal(nodes(p.render()).find(node => node.props?.title === '删除常用问法').props.busy, true);
+  assert.equal(nodes(p.render()).find(node => node.props?.title === '删除常用提问').props.busy, true);
   assert.ok(p.button(p.render(), '保留到成功'));
   release(); await first;
   assert.equal(p.button(p.render(), '保留到成功'), undefined);
@@ -407,9 +407,9 @@ test('损坏的常用问法在页面报错，不会崩溃或覆盖原数据', as
   const p = page(api);
   p.render();
   assert.match(p.toasts.at(-1).message, /格式不对/);
-  p.button(p.render(), '加进提问台 Kimi').props.onClick();
+  p.button(p.render(), '加入提问台 Kimi').props.onClick();
   nodes(p.render()).find(node => node.type === 'textarea').props.onChange({ target: { value: '保留草稿' } });
-  await p.button(p.render(), '+ 把这一问存成常用').props.onClick();
+  await p.button(p.render(), '保存为常用提问').props.onClick();
   assert.match(p.toasts.at(-1).message, /格式不对/);
   assert.equal(f.storage.get(key), raw);
   assert.equal(nodes(p.render()).find(node => node.type === 'textarea').props.value, '保留草稿');
@@ -421,16 +421,16 @@ test('其他窗口修改常用问法后保留新列表和当前问题，不覆�
   const old = [{ name: '旧问题', question: '旧内容', entries: ['kimi'], background: false, notes: [] }];
   assert.equal(await api.saveAsks(old, []), true);
   const p = page(api);
-  p.button(p.render(), '加进提问台 Kimi').props.onClick();
+  p.button(p.render(), '加入提问台 Kimi').props.onClick();
   nodes(p.render()).find(node => node.type === 'textarea').props.onChange({ target: { value: '当前草稿' } });
   const newer = [...old, { name: '别处新问题', question: '别处内容', entries: ['kimi'], background: false, notes: [] }];
   f.storage.set(key, JSON.stringify(newer));
-  await p.button(p.render(), '+ 把这一问存成常用').props.onClick();
+  await p.button(p.render(), '保存为常用提问').props.onClick();
   assert.deepEqual(api.savedAsks(), newer);
   assert.ok(p.button(p.render(), '别处新问题'));
   assert.equal(nodes(p.render()).find(node => node.type === 'textarea').props.value, '当前草稿');
-  assert.match(p.toasts.at(-1).message, /其他窗口改变/);
-  await p.button(p.render(), '+ 把这一问存成常用').props.onClick();
+  assert.match(p.toasts.at(-1).message, /其他窗口更新/);
+  await p.button(p.render(), '保存为常用提问').props.onClick();
   assert.deepEqual(api.savedAsks().map(item => item.name), ['旧问题', '别处新问题', '当前草稿']);
   f.unmount();
 });

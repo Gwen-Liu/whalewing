@@ -34,6 +34,8 @@ import * as Automation from './features/automation/host.js';
 
 const packageRoot = fileURLToPath(new URL('.', import.meta.url));
 const pluginVersion = JSON.parse(readFileSync(new URL('./package.json', import.meta.url), 'utf8')).version;
+/** DSH 0.4.0 起 Workspace 移除 path，工作区主目录改从默认环境读取。 */
+const workspaceDirectory = (registry, workspace) => registry.environments.mainDirectory(workspace.defaultEnvironmentId);
 export const baseHosts = { experts: Experts, assistant: Assistant, knowledge: Knowledge.default, skills: Skills.default, automation: Automation.default };
 // 工作台身份只由本命令的成功回执重建；标题、浏览器缓存和其他命令都不是身份依据。
 export const workbenchProjection = {
@@ -81,7 +83,7 @@ export default class Whalewing extends Service {
     this.location = vaultLocation(config.vaultRoot, this.dshHome);
     const { root } = this.location;
     const relative = path.relative(packageRoot, path.resolve(root));
-    if (!relative || (!relative.startsWith('..' + path.sep) && !path.isAbsolute(relative))) fail('ROOT', '员工知识库须独立于插件安装目录');
+    if (!relative || (!relative.startsWith('..' + path.sep) && !path.isAbsolute(relative))) fail('ROOT', '个人知识库须独立于插件安装目录');
     this.core = new WhalewingCore(root, {
       skillsRoot: path.join(this.dshHome, 'skills'),
       snapshot: signal => ctx.skills.snapshot({ signal }),
@@ -168,6 +170,17 @@ export default class Whalewing extends Service {
             if (previous && previous !== input.purpose) fail('AUTOMATION_IDENTITY', '此会话已属于其它自动任务用途');
             if (previous && extension && ctx.sessionProjections.stateOf(agent.session, 'whalewingTaskOwner')?.owner !== input.owner) fail('AUTOMATION_IDENTITY', '此会话已属于另一个扩展任务');
             if (!previous && agent.session.snapshotEvents().slice(agent.session.inheritedEventCount ?? 0).some(event => ['user/message', 'assistant/message'].includes(event.type))) fail('AUTOMATION_SESSION', '已有对话正文的会话不改为自动任务，请使用本次创建的独立会话');
+            // 若会话已归属某个工作区，认领前在宿主侧核对该工作区当前主目录与会话目录一致，防止工作区切换主目录后凭客户端旧快照误认领。
+            const registry = ctx.get('workspaceRegistry');
+            const owner = typeof registry?.resolveBySession === 'function' ? registry.resolveBySession(agent.session.id) : undefined;
+            if (owner && typeof registry.environments?.mainDirectory === 'function' && owner.defaultEnvironmentId) {
+              const cwd = agent.session.header?.cwd;
+              let canonicalCwd = cwd;
+              if (typeof cwd === 'string' && cwd.trim()) {
+                try { canonicalCwd = await realpath(cwd); } catch { /* 目录不可解析时按原值比较，防止放行失效目录 */ }
+              }
+              if (workspaceDirectory(registry, owner) !== canonicalCwd) fail('session/conflict', '原会话所属工作区的主目录与会话目录不同，请打开原会话核对');
+            }
             return { kind: 'success', text: JSON.stringify({ action: 'automation_claim', purpose: input.purpose, ...(extension ? { owner: input.owner } : {}) }) };
           }
           if (input?.action === 'workspace_attach') {
@@ -179,8 +192,10 @@ export default class Whalewing extends Service {
             if (typeof cwd !== 'string' || !cwd.trim()) fail('WORKSPACE_CWD', '当前会话没有有效的工程目录，请保留任务并检查会话信息');
             if (!await ctx.sessions.flush(agent.session)) fail('PERSISTENCE', '会话尚未确认保存，未修改工作区关联；请重试');
             abort(signal);
-            // 工作区 owner 统一以真实路径校验成员关系，避免二次创建会话时比较大小写不同的 cwd。
-            const workspace = await registry.create(cwd);
+            // 已有归属的会话直接沿用原工作区，避免同目录存在多个工作区时误调另一个工作区的 attachSession 触发 WORKSPACE_SESSION_OWNED；
+            // 同时向客户端回传宿主确认的真实主目录，避免自动任务恢复依赖尚未同步的本地工作区快照。
+            const existing = typeof registry.resolveBySession === 'function' ? registry.resolveBySession(agent.session.id) : undefined;
+            const workspace = existing ?? await registry.create(cwd);
             try {
               abort(signal);
               await workspace.attachSession(agent.session.id);
@@ -188,7 +203,10 @@ export default class Whalewing extends Service {
             } catch (error) {
               fail('WORKSPACE_ATTACH', `工作区已登记，但会话关联尚未确认；保留当前任务并重试：${error.message}`);
             }
-            return { kind: 'success', text: JSON.stringify({ action: 'workspace_attach', sessionId: agent.session.id, workspaceId: workspace.id }) };
+            const ownerPath = typeof registry.environments?.mainDirectory === 'function' && workspace.defaultEnvironmentId
+              ? workspaceDirectory(registry, workspace)
+              : undefined;
+            return { kind: 'success', text: JSON.stringify({ action: 'workspace_attach', sessionId: agent.session.id, workspaceId: workspace.id, ...(ownerPath !== undefined ? { path: ownerPath } : {}) }) };
           }
           if (input?.action === 'workbench_confirm') {
             schema.strictObject({ action: schema.literal('workbench_confirm') }).parse(input);
@@ -268,7 +286,7 @@ export default class Whalewing extends Service {
   /** 共用目录（~/.agents/skills）和各工作区项目里的技能，DSH 会用、鲸翼只读；见 src/skill-scopes.js。 */
   async scopedSkills(signal) {
     const registry = this.ctx.get('workspaceRegistry');
-    const workspaces = registry ? await registry.list() : [];
+    const workspaces = registry ? (await registry.list()).map(workspace => ({ id: workspace.id, title: workspace.title, path: workspaceDirectory(registry, workspace) })) : [];
     const { scopes, allowed } = await listScopedSkills(this.ctx, { dshHome: this.dshHome, workspaces, signal });
     this.scopeAllowed = allowed;
     return { scopes };
@@ -351,7 +369,7 @@ export default class Whalewing extends Service {
     if (!registry) fail('WORKSPACE_UNAVAILABLE', '宿主工作区目录尚未加载，请保留任务并重试');
     const rows = await registry.list();
     abort(signal);
-    return rows.map(workspace => ({ workspaceId: workspace.id, path: workspace.path, sessionIds: workspace.sessionIds }));
+    return rows.map(workspace => ({ workspaceId: workspace.id, path: workspaceDirectory(registry, workspace), sessionIds: workspace.sessionIds }));
   }
 
   readSourceScope(accept, signal) {
@@ -364,7 +382,7 @@ export default class Whalewing extends Service {
       abort(signal);
       const registry = this.ctx.get('workspaceRegistry');
       if (!registry) fail('WORKSPACE_UNAVAILABLE', '宿主工作区目录尚未加载，请保留任务并重试');
-      const workspaces = (await registry.list()).map(workspace => ({ workspaceId: workspace.id, path: workspace.path, sessionIds: workspace.sessionIds }));
+      const workspaces = (await registry.list()).map(workspace => ({ workspaceId: workspace.id, path: workspaceDirectory(registry, workspace), sessionIds: workspace.sessionIds }));
       abort(signal);
       return accept({ tasks, workspaces });
     })();

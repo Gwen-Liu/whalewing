@@ -24,7 +24,7 @@ export function startFeatures(ctx, workbench) {
     core.setManageFeatures(() => scope.pluginNavigation.openBundle('dsh-whalewing'));
     scope.effect(() => () => core.setManageFeatures(null));
   });
-  ctx.inject(['remote.whalewingWorkbench'], scope => {
+  ctx.inject(['remote:whalewingWorkbench'], scope => {
     const sync = watchFeatures(scope, {
       accept(frame, epoch) {
         const renamed = (core.featureSnapshot()?.assistant?.name ?? null) !== (frame.assistant?.name ?? null);

@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { drawWatermark, watermarkLayout, watermarkText, watermarkedJpeg, portraitFileName, addPortraitLicense, portraitLicense } from '../src/model-world-watermark.js';
-import { logoFluke, logoStem, logoWave } from '../src/brand-mark.js';
+import { logoBody, logoAccent } from '../src/brand-mark.js';
 
 // 2026-10-27 用户：模型娘立绘可以下载保存（不能商用），下载的图要带水印，放右下角，不要太占画面。
 // 同日看了效果嫌两行字叠在一起太丑，定为“图标加英文”：只画鲸翼标志和“WhaleWing”一行，许可写进图片文件属性。
@@ -60,8 +60,10 @@ test('水印只有鲸翼标志加“WhaleWing”，标志在左、文字在右�
   assert.deepEqual(watermarkText, { brand: 'WhaleWing' }, '画面上不再写中文、许可或“非商用”');
   assert.equal(texts[0][2], layout.right); assert.equal(texts[0][5], 'right'); assert.equal(texts[0][6], 'middle');
   assert.ok(texts[0][3] > layout.logo.y && texts[0][3] < layout.logo.y + layout.logo.size, '文字和标志在同一行');
-  const shapes = g.calls.filter(call => call[0] === 'fill' || call[0] === 'stroke').map(call => call[1].d);
-  assert.deepEqual(shapes, [logoFluke, logoFluke, logoStem, logoWave], '一对尾鳍、尾柄和水纹');
+  const fills = g.calls.filter(call => call[0] === 'fill');
+  assert.deepEqual(fills.map(call => call[1].d), [logoBody, logoAccent], '扶摇飞鲸主体与天青亮面');
+  assert.equal(fills[0][2], 'evenodd', '主轮廓采用 evenodd 保留鲸眼镂空');
+  assert.equal(g.calls.some(call => call[0] === 'transform'), false, '不再左右镜像拼接半边尾鳍');
   assert.deepEqual(g.calls.find(call => call[0] === 'translate').slice(1), [layout.logo.x, layout.logo.y]);
   assert.ok(layout.logo.x + layout.logo.size < layout.right - 100, '标志在文字左边');
 });

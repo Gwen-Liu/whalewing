@@ -88,7 +88,7 @@ export function createView({ React, ActionMenu, useDiscard, Modal, ConfirmDialog
     const ask = { currentAsk: api.currentAsk, savedAsks: api.savedAsks, saveAsks: api.saveAsks, loadBackground: api.loadBackground, findNotes: api.findNotes, loadNotes: api.loadNotes,
       send: async payload => {
         await api.sendAsk(payload, openMany);
-        api.notify(`已复制问题。到 ${payload.entries.map(entry => entry.name).join('、')} 的输入框里${payload.entries.length > 1 ? '各' : ''}按一次 Ctrl V，再按发送`);
+        api.notify(`已复制到剪贴板。请在 ${payload.entries.map(entry => entry.name).join('、')} 的输入框中${payload.entries.length > 1 ? '分别' : ''}按 Ctrl+V 粘贴并发送`);
       } };
     return h(AiWebView, { key: 'aiWeb', active, sessionId: presentedReference?.sessionId, manageAiWeb: api.aiWebRequest, openBrowser: openAiBrowser, restoreBrowser, focusBrowser, remembered, notify, ActionMenu, ask });
   };
@@ -149,27 +149,27 @@ export function createBringBack(kit, api) {
         const saved = await api.saveAnswer({ text, entry: selected, ask });
         if (!alive.current) return;
         onClose();
-        api.notify(saved.appended ? `已接着存进《${saved.name}》` : `已存进知识积累的收件箱：《${saved.name}》`, { action: { label: '去知识积累看', run: () => api.showKnowledge() } });
+        api.notify(saved.appended ? `已追加保存到《${saved.name}》` : `已保存到知识积累收件箱：《${saved.name}》`, { action: { label: '打开知识积累', run: () => api.showKnowledge() } });
       } catch (error) { if (alive.current) { setBusy(false); api.notify(error.message, { kind: 'error' }); } }
     };
-    return h(Modal, { title: '贴进来', busy, onClose, className: 'ww-ai-paste' },
+    return h(Modal, { title: '粘贴回答', busy, onClose, className: 'ww-ai-paste' },
       h('form', { className: 'ww-ai-paste-body', onSubmit: save },
-        h('p', { className: 'ww-muted', role: 'status' }, reading ? '正在读剪贴板…' : text ? '这是你刚复制的内容，存之前可以改。' : '没读到剪贴板。在下面的框里按 Ctrl V 贴进来。'),
-        h('textarea', { ref: box, value: text, disabled: busy, rows: 8, placeholder: '在网页里选中要留的回答，复制，再到这里按 Ctrl V', 'aria-label': '要存的回答', onChange: event => setText(event.target.value) }),
-        h('label', { className: 'ww-field' }, '哪家答的', h('select', { value: selected?.id ?? '', disabled: busy, onChange: event => setFrom(event.target.value) }, ...options.map(entry => h('option', { key: entry.id, value: entry.id }, entry.name)))),
-        ask ? h('p', { className: 'ww-ai-paste-ask' }, h('span', null, `问的：${firstLine(ask.question)}`), h('button', { type: 'button', disabled: busy, onClick: () => setAsk(null) }, '不是这一问'))
-          : h('p', { className: 'ww-muted' }, '没带问题：按今天的日期起名，单独存一篇。'),
+        h('p', { className: 'ww-muted', role: 'status' }, reading ? '正在读取剪贴板…' : text ? '已读取剪贴板内容，保存前可编辑。' : '未能读取剪贴板，请在下方输入框按 Ctrl+V 粘贴。'),
+        h('textarea', { ref: box, value: text, disabled: busy, rows: 8, placeholder: '在网页中复制要保留的回答，再粘贴到此处', 'aria-label': '待保存的回答', onChange: event => setText(event.target.value) }),
+        h('label', { className: 'ww-field' }, '来源网站', h('select', { value: selected?.id ?? '', disabled: busy, onChange: event => setFrom(event.target.value) }, ...options.map(entry => h('option', { key: entry.id, value: entry.id }, entry.name)))),
+        ask ? h('p', { className: 'ww-ai-paste-ask' }, h('span', null, `关联问题：${firstLine(ask.question)}`), h('button', { type: 'button', disabled: busy, onClick: () => setAsk(null) }, '取消关联问题'))
+          : h('p', { className: 'ww-muted' }, '未关联提问：将按今天日期命名，单独保存为收件箱笔记。'),
         h('footer', { className: 'ww-dialog-actions' }, h('button', { type: 'button', disabled: busy, onClick: onClose }, '取消'),
-          h('button', { type: 'submit', className: 'ww-primary', disabled: busy || !text.trim() }, busy ? '正在保存…' : '存进知识积累'))));
+          h('button', { type: 'submit', className: 'ww-primary', disabled: busy || !text.trim() }, busy ? '正在保存…' : '保存到收件箱'))));
   }
   return function BringBack({ sessionId }) {
     const [pasting, setPasting] = useState(false);
     if (!api || api.supportsInlinePresentation() || !sessionId || sessionId !== api.aiWebSessionId()) return null;
     const ask = api.currentAsk();
-    const recopy = () => api.copyText(ask.text).then(() => api.notify('问题又放进剪贴板了，到网页的输入框里按 Ctrl V'), error => api.notify(error.message, { kind: 'error' }));
+    const recopy = () => api.copyText(ask.text).then(() => api.notify('已重新复制提问内容，请在网页输入框中按 Ctrl+V 粘贴并发送'), error => api.notify(error.message, { kind: 'error' }));
     return h(React.Fragment, null,
-      ask?.text && h('button', { type: 'button', style: heroButton, title: '把刚才那一问再放进剪贴板', onClick: recopy }, '再复制问题'),
-      h('button', { type: 'button', style: heroButton, title: '把你在网页里复制的回答存进知识积累的收件箱', onClick: () => setPasting(true) }, '贴进来'),
+      ask?.text && h('button', { type: 'button', style: heroButton, title: '重新将刚才的完整提问内容复制到剪贴板', onClick: recopy }, '重新复制提问内容'),
+      h('button', { type: 'button', style: heroButton, title: '打开编辑窗口，确认后将网页回答保存到知识积累收件箱', onClick: () => setPasting(true) }, '粘贴回答'),
       pasting && h(Paste, { sessionId, onClose: () => setPasting(false) }));
   };
 }

@@ -102,7 +102,7 @@ async function browser(h, overrides = {}) {
   await client.remote.$mount(commandRemote);
   const b = await fixture({
     taskDirectory: h.cwd,
-    workspaceState: { items: [{ workspaceId: h.workspace.id, path: h.workspace.path, sessionIds: h.workspace.sessionIds }], archivedSessionIds: h.ctx.workspaceRegistry.archivedSessionIds },
+    workspaceState: { items: [{ workspaceId: h.workspace.id, path: h.ctx.workspaceRegistry.environments.mainDirectory(h.workspace.defaultEnvironmentId), sessionIds: h.workspace.sessionIds }], archivedSessionIds: h.ctx.workspaceRegistry.archivedSessionIds },
     create: async input => ({ ok: true, value: await h.ctx.sessionController.create(input) }),
     projections: async ({ sessionId }) => ({ ok: true, value: await h.projection(sessionId) }),
     nativeCommandList: (...args) => client.remote.commands.list(...args),
@@ -516,4 +516,232 @@ test('适配版AI网页从已认领冷工作台打开前等待真实只读恢复
   mounted = presented; await commitBrowser(b); await operation;
   assert.equal(opened.length, 1); assert.equal(retained, 1);
   assertPureRecoveryEvents(before.events, (await h.ctx.sessionQuery.readSession('cold-ai')).events); verify(); b.unmount();
+});
+
+test('DSH 0.4.0 工作区切换主目录：每日记忆拒绝旧目录读取并标出刷新范围，刷新后恢复且伪造路径仍被拒收', async t => {
+  const h = await controllerFixture(t);
+  const dirA = path.join(h.root, 'proj-a'), dirB = path.join(h.root, 'proj-b');
+  await mkdir(dirA, { recursive: true }); await mkdir(dirB, { recursive: true });
+  const registry = h.ctx.workspaceRegistry;
+  const ws = await registry.create(dirA, '项目甲');
+  await h.ctx.sessionController.create({ sessionId: 'ordinary-a', workspaceId: ws.id, agentPreset: 'standard' });
+  const taskWs = await h.automationHost.taskWorkspace(h.signal());
+  await h.automationHost.claimTaskSession('knowledge-drift', 'knowledge', h.signal(), true);
+  assert.ok(taskWs.sessionIds.includes('knowledge-drift'));
+  const created = await h.automationHost.manageAutomation({
+    action: 'create', sessionId: 'knowledge-drift', purpose: 'knowledge',
+    workspaceScope: { mode: 'all', excludedWorkspaceIds: [] },
+    spec: { daily: { time: '01:00:00', time_zone: 'Asia/Shanghai' } },
+  }, h.signal());
+  const actor = { kind: 'model', agent: { session: { id: 'knowledge-drift' } }, signal: h.signal() };
+
+  // 1) 初始正常；添加第二个目录但主目录不变，仍正常读取。
+  assert.ok((await h.ctx.whalewing.execute({ action: 'sources' }, actor)).sources.some(row => row.sessionId === 'ordinary-a'));
+  assert.equal((await h.automationHost.manageAutomation({ action: 'catalog' }, h.signal())).tasks[0].outdated, undefined);
+  await registry.environments.setResources(ws.defaultEnvironmentId, [{ kind: 'dir', path: dirA }, { kind: 'dir', path: dirB }]);
+  assert.ok((await h.ctx.whalewing.execute({ action: 'sources' }, actor)).sources.some(row => row.sessionId === 'ordinary-a'));
+  assert.equal((await h.automationHost.manageAutomation({ action: 'catalog' }, h.signal())).tasks[0].outdated, undefined);
+
+  // 2) 将第二个目录设为主目录：防篡改校验仍拦截来源读取并给出刷新指引，目录标出 outdatedReason=workspaces。
+  await registry.environments.setResources(ws.defaultEnvironmentId, [{ kind: 'dir', path: dirB }, { kind: 'dir', path: dirA }]);
+  await assert.rejects(h.ctx.whalewing.execute({ action: 'sources' }, actor), { code: 'ROUTINE_PROMPT', message: /刷新处理范围/ });
+  const drifted = await h.automationHost.manageAutomation({ action: 'catalog' }, h.signal());
+  assert.equal(drifted.issues.length, 0);
+  assert.equal(drifted.tasks[0].outdated, true);
+  assert.equal(drifted.tasks[0].outdatedReason, 'workspaces');
+
+  // 3) 模拟点击“刷新处理范围”（read + update）：重写为最新主目录，清除过期标记，来源读取恢复。
+  const read = await h.automationHost.manageAutomation({ action: 'read', sessionId: 'knowledge-drift', id: created.task.id }, h.signal());
+  const updated = await h.automationHost.manageAutomation({ action: 'update', sessionId: 'knowledge-drift', id: created.task.id, expected: read.task, expectedStatus: read.status }, h.signal());
+  assert.equal(updated.updated, true);
+  const refreshed = await h.automationHost.manageAutomation({ action: 'catalog' }, h.signal());
+  assert.equal(refreshed.tasks[0].outdated, undefined);
+  assert.equal(refreshed.tasks[0].outdatedReason, undefined);
+  assert.ok((await h.ctx.whalewing.execute({ action: 'sources' }, actor)).sources.some(row => row.sessionId === 'ordinary-a'));
+
+  // 4) 原生 schedule.update 伪造路径仍被严格拒绝，不因新增刷新入口放松防注入保护。
+  const latestRead = await h.automationHost.manageAutomation({ action: 'read', sessionId: 'knowledge-drift', id: created.task.id }, h.signal());
+  const forgedDir = path.join(h.root, 'forged');
+  const forgedPrompt = latestRead.task.prompt.replace(
+    JSON.stringify(registry.environments.mainDirectory(ws.defaultEnvironmentId)),
+    JSON.stringify(forgedDir),
+  );
+  assert.notEqual(forgedPrompt, latestRead.task.prompt, '伪造路径必须实际写入提示词载荷');
+  const forgedUpdate = await sessionSchedule(h.ctx.schedule).update({
+    sessionId: 'knowledge-drift', id: created.task.id, expected: latestRead.task, expectedStatus: latestRead.status,
+    prompt: forgedPrompt,
+  }, h.signal());
+  assert.equal(forgedUpdate.updated, true);
+  await assert.rejects(h.ctx.whalewing.execute({ action: 'sources' }, actor), { code: 'ROUTINE_PROMPT' });
+});
+
+test('DSH 0.4.0 多工作区共用任务主目录且另一工作区排在前面时，已有自动任务会话与 workspace_attach 正常恢复', async t => {
+  const h = await controllerFixture(t);
+  const registry = h.ctx.workspaceRegistry;
+  const taskDir = await h.automationHost.taskDirectory(h.signal());
+  const wsA = await h.automationHost.taskWorkspace(h.signal());
+  await h.ctx.sessionController.create({ sessionId: 'shared-task-session', workspaceId: wsA.id, agentPreset: 'standard' });
+
+  // 新建另一个工作区 B，先建在别的目录，再改主目录为 taskDir 并调到 A 前面，复现 registry.create(taskDir) 命中 B 的场景。
+  const otherDir = path.join(h.root, 'other-dir');
+  await mkdir(otherDir, { recursive: true });
+  const wsB = await registry.create(otherDir, '同目录副本');
+  await registry.environments.setResources(wsB.defaultEnvironmentId, [{ kind: 'dir', path: taskDir }]);
+  await registry.insertBefore(wsB.id, wsA.id);
+  assert.equal((await registry.create(taskDir)).id, wsB.id, '前置条件：按目录创建会返回排在前面的工作区 B');
+  assert.equal(registry.resolveBySession('shared-task-session')?.id, wsA.id, '前置条件：原会话实际归属工作区 A');
+
+  // 恢复已有自动任务会话不得因误调 wsB.attachSession 抛出 WORKSPACE_SESSION_OWNED。
+  await h.automationHost.claimTaskSession('shared-task-session', 'news', h.signal(), false);
+  assert.equal((await h.projection('shared-task-session')).values.whalewingAutomation, 'news');
+  assert.equal(registry.resolveBySession('shared-task-session')?.id, wsA.id);
+
+  // 客户端 workspace_attach 命令同样沿用实际归属工作区 A，不抛 WORKSPACE_SESSION_OWNED。
+  const agent = (await h.ctx.sessionController.resolveAgent('shared-task-session')).agent;
+  const attachExec = await h.ctx.commands.execute(agent, `/whalewing ${JSON.stringify({ action: 'workspace_attach' })}`, [], h.signal());
+  assert.equal(attachExec.result.kind, 'success');
+  assert.equal(JSON.parse(attachExec.result.text).workspaceId, wsA.id);
+
+  // 若会话所属工作区 A 自身把主目录改离 taskDir，恢复仍按 session/conflict 明确拒绝。
+  await registry.environments.setResources(wsA.defaultEnvironmentId, [{ kind: 'dir', path: otherDir }]);
+  await assert.rejects(
+    h.automationHost.claimTaskSession('shared-task-session', 'news', h.signal(), false),
+    { code: 'session/conflict', sessionId: 'shared-task-session', recovery: 'open' },
+  );
+});
+
+test('客户端恢复自动任务遇到原工作区改主目录且客户端工作区快照陈旧：零认领、零创建、保留待恢复身份；同目录多工作区与非自动任务照常', async t => {
+  const h = await controllerFixture(t);
+  const registry = h.ctx.workspaceRegistry;
+  const wsA = h.workspace;
+  const otherDir = path.join(h.root, 'moved-other');
+  await mkdir(otherDir, { recursive: true });
+  // 建共享同一任务目录 h.cwd 的第二个工作区 B，并调到 A 前面。
+  const wsB = await registry.create(otherDir, '同目录前置工作区');
+  await registry.environments.setResources(wsB.defaultEnvironmentId, [{ kind: 'dir', path: h.cwd }]);
+  await registry.insertBefore(wsB.id, wsA.id);
+  assert.equal((await registry.create(h.cwd)).id, wsB.id);
+
+  // 客户端首次创建在回执阶段中断，保留 pendingAutomation，并在宿主把该会话归属到 A，随后把 A 的主目录改离 h.cwd。
+  const b = await browser(h, { create: async input => { await h.ctx.sessionController.create(input); throw new Error('回执丢失'); } });
+  await assert.rejects(b.clients.automation.createAutomation(specification, false), /回执丢失/);
+  const id = b.clients.automation.pendingAutomation().sessionId;
+  await wsA.attachSession(id);
+  await registry.environments.setResources(wsA.defaultEnvironmentId, [{ kind: 'dir', path: otherDir }]);
+
+  // 1) 客户端持两种陈旧快照（A 仍显示旧主目录 h.cwd：一种尚未含该会话、一种已含该会话），恢复都必须以宿主真实主目录拒收，零认领、零创建、保留 pending。
+  for (const staleSessionIds of [[], [id]]) {
+    const staleWorkspaces = {
+      items: [
+        { workspaceId: wsB.id, title: wsB.title, path: h.cwd, sessionIds: [] },
+        { workspaceId: wsA.id, title: wsA.title, path: h.cwd, sessionIds: staleSessionIds },
+      ],
+      archivedSessionIds: [],
+    };
+    const resumed = await browser(h, { storage: b.storage, workspaceState: staleWorkspaces });
+    let error;
+    try { await resumed.clients.automation.createAutomation(specification, true); } catch (reason) { error = reason; }
+    assert.equal(error?.code, 'session/conflict');
+    assert.equal(error?.sessionId, id);
+    assert.equal(error?.recovery, 'open');
+    assert.equal(resumed.clients.automation.pendingAutomation()?.sessionId, id, '目录冲突必须保留待恢复身份');
+    assert.equal((await h.projection(id)).values.whalewingAutomation, null, '目录冲突不得写入认领事件');
+    assert.equal((await sessionSchedule(h.ctx.schedule).catalog()).length, 0, '目录冲突不得创建原生计划');
+  }
+
+  // 2) 直接绕过客户端调用宿主 automation_claim 命令也必须按实际归属工作区主目录拒收，零认领。
+  const resolvedAgent = (await h.ctx.sessionController.resolveAgent(id)).agent;
+  const directClaim = await h.ctx.commands.execute(resolvedAgent, `/whalewing ${JSON.stringify({ action: 'automation_claim', purpose: 'custom' })}`, [], h.signal());
+  assert.equal(directClaim.result.kind, 'error');
+  assert.equal(JSON.parse(directClaim.result.text).code, 'session/conflict');
+  assert.equal((await h.projection(id)).values.whalewingAutomation, null);
+
+  // 3) 非自动任务普通会话在原工作区改主目录后仍可正常通过 attachExistingSession（无 expectedCwd）关联，不破坏既有行为。
+  await h.create('ordinary-moved');
+  await wsA.attachSession('ordinary-moved');
+  const nonAuto = await browser(h, {
+    workspaceState: { items: [{ workspaceId: wsA.id, title: wsA.title, path: otherDir, sessionIds: [] }], archivedSessionIds: [] },
+  });
+  await nonAuto.bridge.attachExistingSession('ordinary-moved');
+
+  // 4) 把 A 主目录切回 h.cwd（仍保持 B 与 A 同目录且 B 排在前面）：
+  // 4a) 宿主回执缺少 path 时不得退回信任客户端快照，必须按 SESSION_UNCONFIRMED 拒绝；
+  await registry.environments.setResources(wsA.defaultEnvironmentId, [{ kind: 'dir', path: h.cwd }]);
+  const missingPathClient = await browser(h, {
+    storage: b.storage,
+    workspaceState: { items: [{ workspaceId: wsA.id, title: wsA.title, path: h.cwd, sessionIds: [id] }], archivedSessionIds: [] },
+    nativeCommands: async (sessionId, line, args) => {
+      if (line.includes('"workspace_attach"')) {
+        return { ok: true, value: { result: { kind: 'success', text: JSON.stringify({ action: 'workspace_attach', sessionId, workspaceId: wsA.id }) } } };
+      }
+      const found = await h.ctx.sessionController.resolveAgent(sessionId);
+      return { ok: true, value: await h.ctx.commands.execute(found.agent, line, args, h.signal()) };
+    },
+  });
+  await assert.rejects(missingPathClient.clients.automation.createAutomation(specification, true), { code: 'SESSION_UNCONFIRMED', sessionId: id });
+  assert.equal((await h.projection(id)).values.whalewingAutomation, null);
+  assert.equal((await sessionSchedule(h.ctx.schedule).catalog()).length, 0);
+
+  // 4b) B2-a 反向陈旧快照：宿主已切回正确主目录 h.cwd，客户端快照仍停留在旧的 otherDir（且已含该会话）；
+  // 自动任务必须以宿主 workspace_attach 返回的真实主目录为准，不得被客户端旧快照提前否决，恢复成功并创建唯一计划。
+  const recovered = await browser(h, {
+    storage: b.storage,
+    workspaceState: {
+      items: [
+        { workspaceId: wsB.id, title: wsB.title, path: h.cwd, sessionIds: [] },
+        { workspaceId: wsA.id, title: wsA.title, path: otherDir, sessionIds: [id] },
+      ],
+      archivedSessionIds: [],
+    },
+  });
+  await recovered.clients.automation.createAutomation(specification, true);
+  assert.equal(recovered.clients.automation.pendingAutomation(), null);
+  assert.equal((await h.projection(id)).values.whalewingAutomation, 'custom');
+  assert.equal((await sessionSchedule(h.ctx.schedule).catalog()).length, 1);
+  assert.equal(registry.resolveBySession(id)?.id, wsA.id);
+});
+
+test('回归 B2-b：confirmClaim 通过后、绑定专家改标题等待期间宿主切走主目录，提交原生计划前拦截且保留待恢复身份', async t => {
+  const h = await controllerFixture(t);
+  const registry = h.ctx.workspaceRegistry;
+  const wsA = h.workspace;
+  const otherDir = path.join(h.root, 'mid-flight-moved');
+  await mkdir(otherDir, { recursive: true });
+  const expertSpec = { purpose: 'custom', expertId: 'development', spec: { title: '专家定时巡检', prompt: '核对进度', daily: { time: '09:00:00', time_zone: 'Asia/Shanghai' } } };
+
+  // 拦住 bindExpert 里的 controller.rename：在 confirmClaim 通过之后、schedule.create 之前把所属工作区主目录切走。
+  const originalRename = h.ctx.sessionController.rename.bind(h.ctx.sessionController);
+  let switchedDuringRename = false;
+  h.ctx.sessionController.rename = async (...args) => {
+    if (!switchedDuringRename) {
+      switchedDuringRename = true;
+      await registry.environments.setResources(wsA.defaultEnvironmentId, [{ kind: 'dir', path: otherDir }]);
+    }
+    return originalRename(...args);
+  };
+  h.restore(() => { h.ctx.sessionController.rename = originalRename; });
+
+  const b = await browser(h);
+  let error;
+  try { await b.clients.automation.createAutomation(expertSpec, false); } catch (reason) { error = reason; }
+  assert.equal(switchedDuringRename, true, '必须真实触发改标题期间的异步目录切换');
+  assert.equal(error?.code, 'session/conflict');
+  const pendingId = b.clients.automation.pendingAutomation()?.sessionId;
+  assert.ok(pendingId, '提交前拦截必须保留待恢复身份');
+  assert.equal(error.recovery ?? error.details?.recovery, 'open');
+  assert.equal(error.sessionId ?? error.details?.sessionId, pendingId);
+  // 核对经真实 Typert 错误封包解包后仍携带 sessionId 与 recovery: 'open'。
+  assert.throws(
+    () => b.bridge.unwrap({ ok: false, error: { code: error.code, message: error.message, details: error.details } }),
+    { code: 'session/conflict', sessionId: pendingId, recovery: 'open' },
+  );
+  assert.equal((await sessionSchedule(h.ctx.schedule).catalog()).length, 0, '主目录已变化绝不得创建原生计划');
+
+  // 将工作区主目录切回 h.cwd 后继续原会话恢复：成功创建唯一计划并清除 pending。
+  await registry.environments.setResources(wsA.defaultEnvironmentId, [{ kind: 'dir', path: h.cwd }]);
+  await b.clients.automation.createAutomation(expertSpec, true);
+  assert.equal(b.clients.automation.pendingAutomation(), null);
+  const tasks = await sessionSchedule(h.ctx.schedule).catalog();
+  assert.equal(tasks.length, 1);
+  assert.equal(tasks[0].sessionId, pendingId);
 });

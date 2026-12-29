@@ -125,7 +125,7 @@ export function createShell(require, validator, avatars) {
       ctx.effect(() => () => { disposed = true; clearTimeout(toastTimer); toastTimer = undefined; bridge.bindNotify(() => {}); listeners.clear(); toast = null; }, '鲸翼提示释放');
   }
   return {
-    inject: ['slots', 'locale', 'remote', 'remote.commands', 'remote.session', 'remote.agentPresets', 'sessions', 'workspaces', 'uiWorkspace', 'inputTriggers'],
+    inject: ['slots', 'locale', 'remote', 'remote:commands', 'remote:session', 'remote:agentPresets', 'sessions', 'workspaces', 'uiWorkspace', 'inputTriggers'],
     apply(ctx) {
       registerUi(ctx);
       const reconnect = connectRemote(ctx, workbenchContract(z).client, () => {}, error => ctx.whalewingWorkbench.notify(error.message, { kind: 'error', action: { label: '重试连接', run: () => reconnect() } }));

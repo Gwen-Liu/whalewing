@@ -32,7 +32,7 @@ after(async () => { await browser?.close(); await dsh?.stop(); });
 
 const kit = page => page.locator('section.ww-kit-page');
 const installed = page => kit(page).locator('section[aria-label="已安装"]');
-const chips = page => kit(page).locator('[aria-label="按来源和项目看"] button');
+const chips = page => kit(page).locator('[aria-label="按来源筛选"] button');
 
 // SKL-20 需求§技能中心（我的·技能：一行两个、展开收起；下面按个人、共用、内置、各项目分类；共用和项目里的只读）
 test('我的·技能：已安装一行两个，“查看…另有 N 项”展开、“收起”收回；分类里有共用目录和项目，项目技能只读', async t => {
@@ -61,7 +61,7 @@ test('我的·技能：已安装一行两个，“查看…另有 N 项”展开
     assert.equal(await row.locator('.ww-kit-type').innerText(), '项目 · blog');
     await row.click();
     const drawer = page.locator('dialog.ww-editor[open]');
-    await drawer.getByText('只有在这个项目里干活时 DSH 才会用').waitFor();
+    await drawer.getByText('仅在该项目工作区内生效，此处只读').waitFor();
     assert.match(await textOf(drawer.locator('pre.ww-kit-content')), /blog-helper 的做法/);
     assert.equal(await drawer.getByRole('button', { name: '编辑技能' }).count(), 0, '只读');
     await page.keyboard.press('Escape');

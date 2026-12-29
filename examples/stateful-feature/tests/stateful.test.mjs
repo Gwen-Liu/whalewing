@@ -165,7 +165,7 @@ test('挂载永不返回时十秒后可重试，新连接成功且旧挂载迟�
     },
     locale: { resolveText: value => value.zh }, slots: { inject(name, run) { run(); }, register(options, component) { View = component; } },
     inject(dependencies, run) {
-      assert.deepEqual(Array.from(dependencies), ['remote.' + namespace]);
+      assert.deepEqual(Array.from(dependencies), ['remote:' + namespace]);
       let cleanup;
       run({ remote: this.remote, effect: start => { cleanup = start(); } });
       return { dispose: async () => cleanup?.() };
@@ -218,7 +218,7 @@ test('真实Cordis兄弟插件要求显式namespace依赖，模板初读、断�
     remote.$mount = async contribution => {
       assert.equal(contribution.package, packageName);
       const fiber = f.ctx.plugin({ apply(remoteCtx) {
-        const service = new Service(remoteCtx, 'remote.' + namespace);
+        const service = new Service(remoteCtx, 'remote:' + namespace);
         service.manage = async (raw, signal) => { reads++; return { ok: true, value: await f.service.manage(raw, signal) }; };
       } });
       remoteFiber = fiber; await fiber;

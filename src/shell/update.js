@@ -64,8 +64,8 @@ export function createUpdater(ctx, { notify, deadline = 30_000 }) {
   let detecting = false;
   const listeners = new Set(), timers = new Set();
   const publish = patch => { if (disposed) return; state = { ...state, ...patch }; for (const listener of listeners) listener(); };
-  ctx.inject(['remote.whalewingWorkbench'], scope => { workbench = scope.remote.whalewingWorkbench; scope.effect(() => () => { workbench = undefined; }); });
-  ctx.inject(['remote.pluginManager'], scope => { manager = scope.remote.pluginManager; scope.effect(() => () => { manager = undefined; }); });
+  ctx.inject(['remote:whalewingWorkbench'], scope => { workbench = scope.remote.whalewingWorkbench; scope.effect(() => () => { workbench = undefined; }); });
+  ctx.inject(['remote:pluginManager'], scope => { manager = scope.remote.pluginManager; scope.effect(() => () => { manager = undefined; }); });
   const bounded = promise => new Promise((resolve, reject) => {
     const timer = setTimeout(() => { timers.delete(timer); reject(new Error('等待超时')); }, deadline);
     timers.add(timer);

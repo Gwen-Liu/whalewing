@@ -1,6 +1,6 @@
 {
   "name": "dsh-whalewing-cards",
   "type": "module",
-  "description": "阅读学习卡片和每日资讯。",
+  "description": "每日一屏聚合：今日资讯、今日一招、本地电子书阅读与划线回顾，支持剪藏到知识库收件箱。",
   "icon": "./icon.svg"
 }

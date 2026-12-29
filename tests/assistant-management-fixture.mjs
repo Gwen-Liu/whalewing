@@ -84,9 +84,9 @@ export async function managementHarness(t) {
   const mounted = await mountFeatures(ctx, directory, {}, false);
   const expertPlugin = mounted.service.registry.bases.get('experts').fiber;
   await expertPlugin.await();
-  // 普通身份由真实Controller安装模型投影与选择器；子任务和种子使用原生Agent入口。
+  // 普通身份由真实Controller安装模型投影与选择器；子任务使用原生Agent入口。
   const create = async (id, extra = {}) => {
-    if (extra.parentAgent || extra.seed) return (await ctx.agents.create({ sessionId: id, meta: { agentPreset: 'standard' }, agentOptions: { provider: 'fixture', model: 'fixture' }, ...extra })).agent;
+    if (extra.parentAgent) return (await ctx.agents.create({ sessionId: id, meta: { agentPreset: 'standard' }, agentOptions: { provider: 'fixture', model: 'fixture' }, ...extra })).agent;
     const receipt = await ctx.sessionController.create({ sessionId: id, cwd: directory, agentPreset: 'standard' });
     assert.equal(receipt.sessionId, id);
     return (await ctx.sessionController.resolveAgent(id)).agent;

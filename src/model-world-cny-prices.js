@@ -4,7 +4,7 @@
  * 官网已不再列出的旧型号（已下线或停售）、只开放权重不提供 API 的型号、按张 / 按秒 / 按字符计价的图像视频语音模型都不收录。
  * 有阶梯价的取最低一档并标“起”；限时折扣按原价记，官网只给限时价时照录并标“限时”。以后改由鲸翼服务端每天同步，这份表届时作为离线兜底。
  */
-export const worldCnyPriceAsOf = '2026-11-05 至 2026-12-26 分批';
+export const worldCnyPriceAsOf = '2026-11-05 至 2026-12-29 分批';
 
 /** 走人民币标价的国产厂商 id，与模型世界名单一致。 */
 export const worldDomesticVendors = Object.freeze(['deepseek', 'alibaba', 'moonshotai', 'zhipuai', 'bytedance-seed', 'minimax', 'tencent', 'baidu', 'xiaomi', 'meituan', 'stepfun']);
@@ -35,7 +35,7 @@ const table = {
   'deepseek/deepseek-v4-flash': [2, 0.04, 8], 'deepseek/deepseek-v4-flash-vision-exp': [2, 0.04, 8],
   'deepseek/deepseek-v4-pro': [9, 0.3, 27], 'deepseek/deepseek-v4-pro-0813': [9, 0.3, 27],
   // K2 系列 10-31 起不再对新用户开放，官网计划 12 月底全部下线，下次核对时删。
-  'moonshotai/kimi-k3.1-pro': [13, 1.3, 68], 'moonshotai/kimi-k3.1-pro-highspeed': [26, 1.3, 136], 'moonshotai/kimi-k3': [20, 2, 100], 'moonshotai/kimi-k2.7-code': [6.5, 1.3, 27], 'moonshotai/kimi-k2.7-code-highspeed': [13, 2.6, 54], 'moonshotai/kimi-k2.6': [6.5, 1.1, 27],
+  'moonshotai/kimi-k3.2-flash': [2, 0.04, 8], 'moonshotai/kimi-k3.1-pro': [13, 1.3, 68], 'moonshotai/kimi-k3.1-pro-highspeed': [26, 1.3, 136], 'moonshotai/kimi-k3': [20, 2, 100], 'moonshotai/kimi-k2.7-code': [6.5, 1.3, 27], 'moonshotai/kimi-k2.7-code-highspeed': [13, 2.6, 54], 'moonshotai/kimi-k2.6': [6.5, 1.1, 27],
   'zhipuai/glm-5.4': [8, 2, 28], 'zhipuai/glm-5.3': [8, 2, 28], 'zhipuai/glm-5.3-flash': [0.8, 0.23, 2.8], 'zhipuai/glm-5.3-flashx': [2, 0.57, 7], 'zhipuai/glm-5.3-flashx-legal': [2, 0.57, 7], 'zhipuai/glm-5.2': [8, 2, 28],
   'zhipuai/glm-5.1': [6, 1.3, 24, true], 'zhipuai/glm-5-turbo': [5, 1.2, 22, true], 'zhipuai/glm-5': [4, 1, 18, true], 'zhipuai/glm-5v-turbo': [5, 1.2, 22, true],
   'zhipuai/glm-4.7': [2, 0.4, 8, true], 'zhipuai/glm-4.7-flashx': [0.5, 0.1, 3], 'zhipuai/glm-4.7-flash': [0, 0, 0],
@@ -57,8 +57,8 @@ const table = {
   'bytedance-seed/seed-2.0-pro': [3.2, 0.64, 16, true], 'bytedance-seed/seed-2.0-lite': [0.6, 0.12, 3.6, true],
   'bytedance-seed/seed-2.0-mini': [0.2, 0.04, 2, true], 'bytedance-seed/seed-character': [0.8, 0.16, 2, true],
   'baidu/ernie-light-dt-1.0': [8, 0.8, 28],
-  // Hy4 到 2026-12-31 限时按目录价五折结算，按原价记。
-  'tencent/hy4': [6, 0.3, 18], 'tencent/hy4-preview': [6, 0.3, 18], 'tencent/hy3': [1, 0.25, 4],
+  // Hy4 到 2026-12-31 限时按目录价五折结算，按原价记；官网 Hy4.1 flash（hy4-flash）按 0.5 / 0.02 / 2 计价。
+  'tencent/hy4.1-flash': [0.5, 0.02, 2], 'tencent/hy4': [6, 0.3, 18], 'tencent/hy4-preview': [6, 0.3, 18], 'tencent/hy3': [1, 0.25, 4],
   'xiaomi/mimo-v2.6-pro': [3, 0.025, 6], 'xiaomi/mimo-v2.6-flash': [1, 0.02, 2], 'xiaomi/mimo-v2.6-pro-ultraspeed': [30, 0.25, 60],
   // LongCat 官网只公布“平台初上线限时优惠”价，没有原价。
   // 按量付费只支持 LongCat-2.5（2026-11-02 上线），2.5-Preview 和 2.0 已不再列出；models.dev 收录 longcat-2.5 后才显示价格。

@@ -38,7 +38,7 @@ function avatar(value) {
 /** 先把参数全部校验完，审批框里看到的就是将要保存的内容。 */
 export function expertEditInput(args) {
   const known = ['action', 'id', 'name', 'description', 'prompt', 'skills', 'avatar', 'rules', 'progress'];
-  for (const key of Object.keys(args)) if (!known.includes(key)) fail(`不认识的字段 ${key}；模型、MCP 由员工在专家页设`);
+  for (const key of Object.keys(args)) if (!known.includes(key)) fail(`不认识的字段 ${key}；模型、MCP 须在专家页配置`);
   if (!['create', 'update'].includes(args.action)) fail('action 只能是 create 或 update');
   const creating = args.action === 'create';
   const id = creating ? undefined : text(args.id, '要修改的专家标识', true);
@@ -102,7 +102,7 @@ function definition(scope) {
       const what = previous ? `修改「${previous.name}」的${changed.map(key => fieldNames[key]).join('、')}` : `新建专家「${expert.name}」：${expert.description.replace(/[。．.！!；;，,\s]+$/u, '')}；技能 ${expert.skills.length} 项${input.rules.length + input.progress.length ? `，开头的记忆 ${input.rules.length + input.progress.length} 条` : ''}`;
       await approveEscalation({
         requestedMode: 'danger-full-access', effectiveMode: scope.sandboxPolicy.resolve({ session: agent.session }).mode, subject: '鲸翼专家',
-        justification: `${what}。建好后员工可以在专家团队里改、删；不改变会话权限模式。`,
+        justification: `${what}。保存后可在专家团队中修改或删除；不改变会话权限模式。`,
       }, { approver: scope.get('approval'), agent, callId: exec.callId, toolName: expertEditToolName, signal: exec.signal });
       exec.signal.throwIfAborted();
       // 等批准期间员工可能刚改过这位专家，按最新版本保存；专家页的保存入口同样校验技能和名字。

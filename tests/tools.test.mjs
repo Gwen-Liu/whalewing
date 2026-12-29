@@ -112,6 +112,24 @@ test('真实宿主defineTool接受全部schema，原生审批拒绝不会执行�
   // 员工自己的会话、自建任务不看这一条。
   await knowledge.execute({ action: 'read', path: '40-知识/a.md' }, turn('custom', delivered('自建任务的指令随便写')));
   assert.equal(calls.length, before + 9);
+  // 2026-12-28 DSH 0.4.0 工作区切换主目录或载荷路径被伪造：仍按 ROUTINE_PROMPT 拒绝执行，并提示“刷新处理范围”。
+  let currentWorkspaces = [{ workspaceId: 'w1', path: 'E:\\原主目录', sessionIds: ['s1'] }];
+  const originalGet = ctx.get;
+  ctx.get = key => key === 'workspaceRegistry' ? {} : originalGet(key);
+  ctx.whalewing.listWorkspaces = async () => currentWorkspaces;
+  const scopedKnowledge = `${builtIn.daily}\n\n工作区处理范围：仅处理以下已选工作区，逐一核对其结果；会话工作目录仅为执行锚点，不表示只有该目录。知识来源以 sources 工具实际返回为准。\n<whalewing-workspaces>\n${JSON.stringify({ scope: { mode: 'all', excludedWorkspaceIds: [] }, workspaces: [{ workspaceId: 'w1', path: 'E:\\原主目录' }] })}\n</whalewing-workspaces>`;
+  await knowledge.execute({ action: 'sources' }, turn('daily', delivered(scopedKnowledge)));
+  assert.equal(calls.length, before + 10);
+  currentWorkspaces = [{ workspaceId: 'w1', path: 'E:\\新主目录', sessionIds: ['s1'] }];
+  await assert.rejects(knowledge.execute({ action: 'sources' }, turn('daily', delivered(scopedKnowledge))), { code: 'ROUTINE_PROMPT', message: /刷新处理范围/ });
+  assert.equal(calls.length, before + 10, '主目录切换未刷新前不得读取或写入');
+  await assert.rejects(knowledge.execute({ action: 'sources' }, turn('daily', delivered(`${builtIn.daily}\n篡改正文`))), { code: 'ROUTINE_PROMPT', message: /更新每日记忆指令/ });
+  await assert.rejects(knowledge.execute({ action: 'read', path: '40-知识/a.md' }, turn('weekly', delivered(`${builtIn.weekly}\n篡改正文`))), { code: 'ROUTINE_PROMPT', message: /更新任务指令/ });
+  // 指定模式已选工作区被移除：拒收并引导点“修改处理范围”重新选择；正文同时被改时仍统一指向“修改处理范围”与抽屉按钮一致。
+  const selectedKnowledge = `${builtIn.daily}\n\n工作区处理范围：仅处理以下已选工作区，逐一核对其结果；会话工作目录仅为执行锚点，不表示只有该目录。知识来源以 sources 工具实际返回为准。\n<whalewing-workspaces>\n${JSON.stringify({ scope: { mode: 'selected', workspaceIds: ['w1', 'w-gone'] }, workspaces: [{ workspaceId: 'w1', path: 'E:\\新主目录' }, { workspaceId: 'w-gone', path: 'E:\\已删目录' }] })}\n</whalewing-workspaces>`;
+  await assert.rejects(knowledge.execute({ action: 'sources' }, turn('daily', delivered(selectedKnowledge))), { code: 'ROUTINE_PROMPT', message: /修改处理范围/ });
+  const tamperedAndMissing = `${builtIn.daily}\n正文同时被篡改\n\n工作区处理范围：仅处理以下已选工作区，逐一核对其结果；会话工作目录仅为执行锚点，不表示只有该目录。知识来源以 sources 工具实际返回为准。\n<whalewing-workspaces>\n${JSON.stringify({ scope: { mode: 'selected', workspaceIds: ['w1', 'w-gone'] }, workspaces: [{ workspaceId: 'w1', path: 'E:\\新主目录' }, { workspaceId: 'w-gone', path: 'E:\\已删目录' }] })}\n</whalewing-workspaces>`;
+  await assert.rejects(knowledge.execute({ action: 'sources' }, turn('daily', delivered(tamperedAndMissing))), { code: 'ROUTINE_PROMPT', message: /修改处理范围/ });
 });
 
 test('官方filesystem发现器隔离坏个人Skill，基础Skills持续可用；卸载关闭watcher', async t => {
@@ -122,7 +140,7 @@ test('官方filesystem发现器隔离坏个人Skill，基础Skills持续可用�
   const candidates = Array.isArray(observed) ? observed : observed.candidates;
   assert.deepEqual(candidates.map(s => s.name).sort(), bundledSkills);
   const knowledge = await provider.get(candidates.find(s => s.name === 'whalewing-knowledge'), { signal: new AbortController().signal });
-  assert.match(knowledge.content, /个人知识：员工的第二大脑/);
+  assert.match(knowledge.content, /个人知识：用户的第二大脑/);
   await provider.dispose();
 });
 

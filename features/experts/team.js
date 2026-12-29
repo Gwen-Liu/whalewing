@@ -54,7 +54,7 @@ export function createTeam(kit) {
     const [reference, setReference] = useState(null);
     useEffect(() => {
       if (!taskId || !SessionProvider || !api.retain) { setReference(null); return; }
-      setReference(api.retain(taskId));
+      setReference(api.retain(taskId, { conversation: true }));
     }, [taskId]);
     useEffect(() => () => { reference?.release(); }, [reference]);
     const shown = reference;

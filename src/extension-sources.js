@@ -289,7 +289,7 @@ export class ExtensionSources {
   async submitKnowledge(featureId, request, signal) {
     const entry = this.knowledgeEntry(featureId);
     const name = entry.label.zh;
-    if (!entry.submit) fail('EXTENSION_SOURCE_INPUT', `「${name}」不收员工交来的笔记`);
+    if (!entry.submit) fail('EXTENSION_SOURCE_INPUT', `「${name}」不支持提交笔记`);
     if (!sourceNotePath(request.target)) fail('PATH', '放到哪里要写成正斜杠分隔、以 .md 结尾的相对路径');
     let value;
     try { value = input(submitResult, await bounded(() => entry.submit({ space: request.space, target: request.target, from: request.from, content: request.content }, { signal }), signal), '提交结果'); }

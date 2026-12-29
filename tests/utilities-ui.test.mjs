@@ -276,10 +276,10 @@ test('切到别的页签时处理照常做完：页签上先标“处理中”�
     render(true); render(true); const worker = f.workers[0];
     render(false); render(false);
     assert.equal(worker.stopped, false, '切走不停');
-    assert.deepEqual(marks.at(-1), { tone: 'busy', label: '办公工坊：还在处理' });
+    assert.deepEqual(marks.at(-1), { tone: 'busy', label: '办公工坊：正在处理' });
     worker.success(result()); render(false); render(false);
-    assert.deepEqual(marks.at(-1), { tone: 'done', label: '办公工坊：做好了，结果还没下载' });
-    assert.equal(notes.length, 1); assert.equal(notes[0].text, '「整理与统计」做好了，结果还没下载'); assert.equal(notes[0].options.action.label, '去看看');
+    assert.deepEqual(marks.at(-1), { tone: 'done', label: '办公工坊：已完成，结果尚未下载' });
+    assert.equal(notes.length, 1); assert.equal(notes[0].text, '「整理与统计」已完成，结果尚未下载'); assert.equal(notes[0].options.action.label, '查看结果');
     notes[0].options.action.run(); assert.equal(pages, 1, '“去看看”回到办公工坊');
     tree = render(true); render(true);
     assert.equal(marks.at(-1), null, '回来就消失');
@@ -363,13 +363,13 @@ test('收起保留同一任务与草稿，交给页头胶囊的是名字和进�
     assert.equal(nodes(tree).find(node => node.type === 'textarea').props.value, '保留草稿'); assert.equal(f.workers.length, 1); assert.equal(f.urls.size, 1);
     // 结果没下载时点“关闭”先问；“先不关”什么都不动。
     button(tree, '关闭窗口').props.onClick(); tree = render();
-    assert.ok(ask(tree)); assert.ok(nodes(ask(tree)).some(node => typeof node.props?.children?.[0] === 'string' && node.props.children[0].includes('做好的结果还没下载')));
-    button(tree, '先不关').props.onClick(); tree = render();
+    assert.ok(ask(tree)); assert.ok(nodes(ask(tree)).some(node => typeof node.props?.children?.[0] === 'string' && node.props.children[0].includes('处理结果尚未下载')));
+    button(tree, '取消关闭').props.onClick(); tree = render();
     assert.equal(ask(tree), undefined); assert.equal(f.urls.size, 1);
     // 再开始一次，处理中点“关闭”也先问；“仍然关闭”才停掉、清理、归还焦点。
     button(tree, '开始处理').props.onClick(); const pending = f.workers[1]; tree = render(); render(); tree = render();
     button(tree, '关闭窗口').props.onClick(); tree = render();
-    assert.ok(nodes(ask(tree)).some(node => typeof node.props?.children?.[0] === 'string' && node.props.children[0].includes('还在处理')));
+    assert.ok(nodes(ask(tree)).some(node => typeof node.props?.children?.[0] === 'string' && node.props.children[0].includes('正在处理中')));
     assert.equal(pending.stopped, false);
     button(tree, '仍然关闭').props.onClick();
     assert.equal(pending.stopped, true); assert.equal(f.urls.size, 0); assert.equal(f.timers.size, 0); assert.equal(focused, 1);
@@ -391,7 +391,7 @@ test('从页头胶囊点 ×：做好了没下载时先把窗口打开问一句�
     assert.ok(nodes(tree).some(node => node.props.className === 'ww-tool-ask'));
     // 下载过就不再问。
     nodes(tree).find(node => node.type === 'a').props.onClick(); tree = render(); render();
-    button(tree, '先不关').props.onClick(); tree = render(); button(tree, '最小化窗口').props.onClick(); tree = render(); render();
+    button(tree, '取消关闭').props.onClick(); tree = render(); button(tree, '最小化窗口').props.onClick(); tree = render(); render();
     assert.equal(dock.status.kind, 'saved');
     dock.requestClose(); tree = render(); render();
     assert.equal(nodes(tree).some(node => node.type === 'dialog'), false); assert.equal(dock, null);
@@ -468,7 +468,7 @@ test('清除选件同步清空原生输入；原卡片被筛选移除时恢复�
     openTool(tree, 'Office 转 PDF', { isConnected: false }); tree = fixture.render();
     const file = nodes(tree).find(node => node.props.type === 'file'); file.props.ref.current.value = 'fixture.docx';
     file.props.onChange({ target: { files: [new File(['x'], 'fixture.docx')] } }); tree = fixture.render();
-    button(tree, '清除选件').props.onClick(); assert.equal(file.props.ref.current.value, '');
+    button(tree, '清空文件选择').props.onClick(); assert.equal(file.props.ref.current.value, '');
     tree = fixture.render(); assert.equal(button(tree, '开始处理').props.disabled, true);
     button(tree, '最小化窗口').props.onClick(); tree = fixture.render();
     nodes(tree).find(node => node.props.type === 'search').props.onChange({ target: { value: '不存在' } }); tree = fixture.render();

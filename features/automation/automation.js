@@ -104,25 +104,45 @@ const earlierBuiltInPrompts = {
 const promptDigest = text => createHash('sha256').update(text).digest('hex');
 
 /**
- * 这条指令是不是鲸翼给内置任务写的（当前版或发布过的旧版）。DSH 的 schedule_edit 能让任何会话的模型改任何任务的指令，
- * 所以每日记忆、每周思考的免审批和读会话不能只认“这是任务会话”，还要认送来的指令没被改过。
- * 处理范围那一段格式要对；每周思考不带处理范围。范围里选了哪些工作区这里核对不了。
+ * 核对这条指令是不是鲸翼给内置任务写的（当前版或发布过的旧版），并区分正文/格式不符与工作区目录快照不一致。
+ * DSH 的 schedule_edit 能让任何会话的模型改任何任务的指令，所以每日记忆、每周思考的免审批和读会话不能只认“这是任务会话”，
+ * 还要认送来的指令没被改过且工作区路径与宿主登记一致。绝不放松任何防篡改校验。
  */
-export function trustedBuiltInPrompt(purpose, prompt, knownWorkspaces) {
+export function verifyBuiltInPrompt(purpose, prompt, knownWorkspaces) {
   const current = builtInTasks[purpose];
-  if (!current || typeof prompt !== 'string') return false;
+  if (!current || typeof prompt !== 'string') return 'prompt';
   let presentation;
-  try { presentation = parseWorkspacePrompt(prompt); } catch { /* 非约定工作区提示词格式按不匹配处理 */ return false; }
-  if (purpose === 'thinking' && presentation.workspaceScope) return false;
-  if (!(presentation.displayPrompt === current.prompt || earlierBuiltInPrompts[purpose].includes(promptDigest(presentation.displayPrompt)))) return false;
-  // 提供了宿主真实工作区列表时，核对载荷里每一项工作区 id 与路径确为登记项，防止借 path 字段塞入单行提示词注入。
+  try { presentation = parseWorkspacePrompt(prompt); } catch { /* 非约定工作区提示词格式按不匹配处理 */ return 'prompt'; }
+  if (purpose === 'thinking' && presentation.workspaceScope) return 'prompt';
+  if (!(presentation.displayPrompt === current.prompt || earlierBuiltInPrompts[purpose].includes(promptDigest(presentation.displayPrompt)))) return 'prompt';
+  // 提供了宿主真实工作区列表时，核对载荷里每一项工作区 id 与路径确为登记项，防止借 path 字段塞入单行提示词注入；
+  // DSH 0.4.0 允许切换工作区主目录，目录变化也按工作区快照不一致返回，由员工在界面确认刷新。
   if (Array.isArray(knownWorkspaces) && presentation.workspaces) {
     const byId = new Map(knownWorkspaces.map(row => [row.workspaceId, row.path]));
     for (const row of presentation.workspaces) {
-      if (byId.get(row.workspaceId) !== row.path) return false;
+      if (byId.get(row.workspaceId) !== row.path) return 'workspaces';
     }
   }
-  return true;
+  return 'ok';
+}
+
+export function trustedBuiltInPrompt(purpose, prompt, knownWorkspaces) {
+  return verifyBuiltInPrompt(purpose, prompt, knownWorkspaces) === 'ok';
+}
+
+/** 指定模式（selected）下由宿主确认已从登记表移除的工作区标识列表。 */
+export function missingSelectedWorkspaceIds(prompt, knownWorkspaces) {
+  if (typeof prompt !== 'string' || !Array.isArray(knownWorkspaces)) return [];
+  let parsed;
+  try { parsed = parseWorkspacePrompt(prompt); } catch { /* 非约定工作区提示词格式交由正文核对处理 */ return []; }
+  if (parsed.workspaceScope?.mode !== 'selected') return [];
+  const liveIds = new Set(knownWorkspaces.map(row => row.workspaceId));
+  return parsed.workspaceScope.workspaceIds.filter(id => !liveIds.has(id));
+}
+
+/** 指定模式（selected）下已选工作区是否已有部分从宿主移除；此时直接刷新会报 WORKSPACE_MISSING，应引导员工重新选择处理范围。 */
+export function hasMissingSelectedWorkspace(prompt, knownWorkspaces) {
+  return missingSelectedWorkspaceIds(prompt, knownWorkspaces).length > 0;
 }
 
 /** 两个内置任务默认打开（2026-11-02 用户定）时用的时间和处理范围，和员工在页面上手动开启时的默认值一样。 */
@@ -202,6 +222,16 @@ export class Automation {
     const catalog = await observeAutomation(() => schedule.catalog(), signal);
     const tasks = [], legacyTasks = [], issues = [], identities = new Map();
     const read = seen && (async (sessionId, nextSignal) => { const value = await this.dependencies.projections(sessionId, nextSignal); seen.set(sessionId, value); return value; });
+    // 只在遇到带工作区快照的未结束每日记忆任务时懒读一次宿主工作区，避免启动早期工作区尚未就绪时污染诊断列表。
+    let knownWorkspaces, workspacesLoaded = false;
+    const readKnownWorkspaces = async () => {
+      if (workspacesLoaded) return knownWorkspaces;
+      workspacesLoaded = true;
+      if (!this.dependencies.listWorkspaces) return undefined;
+      try { knownWorkspaces = await observeAutomation(() => this.dependencies.listWorkspaces(signal), signal); }
+      catch { abort(signal); /* 宿主工作区目录尚未就绪时暂不误判目录漂移，等工作区加载后再核对 */ knownWorkspaces = undefined; }
+      return knownWorkspaces;
+    };
     // 原生目录没有分页；只限制身份核验工作量，不声称宿主目录也被分页读取。
     if (catalog.length > 500) fail('AUTOMATION_LIMIT', '原生计划超过 500 条；请先在宿主计划面板缩小管理范围');
     for (const task of catalog) {
@@ -214,10 +244,24 @@ export class Automation {
       if (identity.error) continue;
       if (identity.purpose) {
         try {
-          const presentation = automationPresentation(task.prompt), current = builtInTasks[identity.purpose];
+          const parsed = parseWorkspacePrompt(task.prompt), current = builtInTasks[identity.purpose];
+          const presentation = parsed.workspaceScope ? { displayPrompt: parsed.displayPrompt, workspaceScope: parsed.workspaceScope } : { displayPrompt: parsed.displayPrompt };
+          const promptOutdated = Boolean(current && parsed.displayPrompt !== current.prompt);
+          let outdatedReason;
+          if (identity.purpose === 'knowledge' && task.status !== 'inactive' && parsed.workspaces) {
+            const workspaces = await readKnownWorkspaces();
+            if (Array.isArray(workspaces)) {
+              if (hasMissingSelectedWorkspace(task.prompt, workspaces)) outdatedReason = 'workspaces-missing';
+              else if (!promptOutdated && verifyBuiltInPrompt('knowledge', task.prompt, workspaces) === 'workspaces') outdatedReason = 'workspaces';
+            }
+          }
           // 扩展登记的任务：带上是哪个扩展、现在开没开；给模型的说明不显示，页面显示扩展给员工的说明。
           const extension = identity.owner ? await this.extensionInfo(identity.owner, signal) : undefined;
-          tasks.push({ ...task, purpose: identity.purpose, ...presentation, ...(current && presentation.displayPrompt !== current.prompt ? { outdated: true } : {}), ...(extension ? { extension } : {}) });
+          tasks.push({
+            ...task, purpose: identity.purpose, ...presentation,
+            ...(promptOutdated || outdatedReason ? { outdated: true, ...(outdatedReason ? { outdatedReason } : {}) } : {}),
+            ...(extension ? { extension } : {}),
+          });
         }
         catch (error) { abort(signal); issues.push({ sessionId: task.sessionId, message: error.message }); }
       }
@@ -288,6 +332,9 @@ export class Automation {
         if (input.workspaceScope) spec = { ...spec, prompt: await scopedPrompt(this.dependencies, spec.prompt, input.workspaceScope, purpose, signal) };
         else if (purpose === 'custom' || purpose === 'extension') plainPrompt(spec.prompt);
         const submit = async acceptedSpec => {
+          // 绑定专家、改标题与准备模型等异步步骤完成后，紧邻原生计划提交前再次以宿主登记核对工作区主目录。
+          await this.dependencies.confirmWorkspace?.(input.sessionId, signal);
+          abort(signal);
           const task = await schedule.create(input.sessionId, acceptedSpec, signal);
           // 已接纳写入的结果回读独立限时；员工取消不伪装为回滚，也不留下无限等待。
           let catalog;
@@ -359,7 +406,20 @@ export class Automation {
       }
       if (entry.status === 'inactive') fail('SCHEDULE_ENDED', '计划已结束；保留会话与历史，不再编辑');
       if (!task) fail('SCHEDULE_ENDED', '计划已结束；保留会话与历史，不再编辑');
-      if (input.action === 'read') return legacy ? { task, legacy: true, status: entry.status } : { task, purpose, status: entry.status, ...automationPresentation(task.prompt) };
+      if (input.action === 'read') {
+        if (legacy) return { task, legacy: true, status: entry.status };
+        const presentation = automationPresentation(task.prompt);
+        let missingWorkspaceIds;
+        // 指定模式（selected）由宿主根据当前工作区登记表确认哪些已选工作区确实已删除；客户端绝不凭尚未同步的本地列表删减用户选择。
+        if (purpose === 'knowledge' && presentation.workspaceScope?.mode === 'selected' && this.dependencies.listWorkspaces) {
+          try {
+            const workspaces = await observeAutomation(() => this.dependencies.listWorkspaces(signal), signal);
+            const missing = missingSelectedWorkspaceIds(task.prompt, workspaces);
+            if (missing.length) missingWorkspaceIds = missing;
+          } catch { abort(signal); /* 宿主工作区目录暂不可读时不猜测删除任何已选项 */ }
+        }
+        return { task, purpose, status: entry.status, ...presentation, ...(missingWorkspaceIds ? { missingWorkspaceIds } : {}) };
+      }
       if (input.action === 'update') {
         if (purpose === 'extension') {
           if (!internal) fail('EXTENSION_TASK_OWNED', '这个任务的名字、时间和说明由登记它的扩展维护，不能在这里修改；可以暂停或恢复');

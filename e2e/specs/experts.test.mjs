@@ -6,6 +6,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import { startDsh, removeTree } from '../support/dsh.mjs';
+import { startFakeModel } from '../support/fake-model.mjs';
 import { launchBrowser, withPage, openWhaleWing, openTab, resizeAndSettle, textOf, toast, drawer, modal, dialogButton, isCentered, isRed, scratchFiles, discardDrawer } from '../support/browser.mjs';
 import { png, pngSize, animatedGif, templateText, expertsFileText, storedExperts, storedByName, storedRoster } from '../support/experts-fixture.mjs';
 import { roles, expertTemplates } from '../../content/roles.js';
@@ -21,9 +22,13 @@ const starterNames = ['研发专家', '写作专家', '研究专家'];
 // 左栏在专家页这块窄于 40rem 时收成一列头像（EXP-29）：1440 宽停靠小鲸时约 700px 还写名字，1200 宽停靠时约 540px 收成头像；要看左栏文字的用例用 1680 宽更稳。
 const wide = { width: 1680, height: 1000 };
 
-let dsh, browser, files;
-before(async () => { dsh = await startDsh(); browser = await launchBrowser(); files = scratchFiles('whalewing-e2e-experts-'); });
-after(async () => { await browser?.close(); await dsh?.stop(); if (files) removeTree(files.dir); });
+let dsh, browser, files, model;
+before(async () => {
+  model = await startFakeModel();
+  [dsh, browser] = await Promise.all([startDsh({ patch: model.patch }), launchBrowser()]);
+  files = scratchFiles('whalewing-e2e-experts-');
+});
+after(async () => { await browser?.close(); await dsh?.stop(); await model?.stop(); if (files) removeTree(files.dir); });
 
 const suffix = () => Math.random().toString(16).slice(2, 6);
 const escape = text => text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
@@ -42,7 +47,7 @@ async function until(check, message, timeout = 10_000) {
   }
 }
 
-/** 记下发出的消息（session/prompt、排队消息）并直接拦下：功能测试绝不调模型。 */
+/** 记下发出的消息（session/prompt、排队消息）并直接拦下：不经假模型的用例绝不调模型。 */
 async function guardSend(page) {
   const sent = [];
   await page.route(/\/api\/session\/(prompt|updateQueue)(\?|$)/, route => { sent.push(route.request().url()); return route.abort(); });
@@ -76,7 +81,7 @@ const rosterItems = page => roster(page).locator('.ww-roster-list .ww-roster-ite
 const rosterNames = page => rosterItems(page).locator('.ww-roster-name').allTextContents();
 const rosterItem = (page, name) => rosterItems(page).filter({ has: page.locator('.ww-roster-name', { hasText: exactly(name) }) });
 const libraryEntry = page => roster(page).locator('.ww-roster-library');
-const welcome = page => page.getByRole('region', { name: '专家们说的话会出现在这里', exact: true });
+const welcome = page => page.getByRole('region', { name: '专家对话与交付将显示在这里', exact: true });
 const library = page => page.getByRole('region', { name: '专家库', exact: true });
 const libraryGroup = (page, label) => library(page).getByRole('region', { name: label, exact: true });
 const libraryNamesIn = (page, label) => libraryGroup(page, label).locator('.ww-lib-open').allInnerTexts();
@@ -84,7 +89,7 @@ const libraryNamesIn = (page, label) => libraryGroup(page, label).locator('.ww-l
 const libraryShown = page => library(page).locator('.ww-lib-group .ww-lib-open').allInnerTexts();
 const libraryRow = (page, name) => library(page).locator('li.ww-lib-row').filter({ has: page.getByRole('button', { name: `打开${name}`, exact: true }) });
 /** 中间一栏：选中的专家（标题行、任务、嵌着的会话）。 */
-const pane = (page, name) => page.getByRole('region', { name: `${name}说的话`, exact: true });
+const pane = (page, name) => page.getByRole('region', { name: `${name}的工作区`, exact: true });
 const paneTags = async (page, name) => pane(page, name).locator('.ww-pane-name .ww-tag').allInnerTexts();
 const paneDescription = (page, name) => pane(page, name).locator('.ww-pane-title > small');
 const taskSelect = (page, name) => pane(page, name).locator('.ww-pane-tasks select');
@@ -120,7 +125,7 @@ async function counts(page) {
   const match = text.match(/^(\d+) 位：(.*)$/);
   assert.ok(match, `专家库摘要的格式：${text}`);
   const parts = Object.fromEntries(match[2].split('、').map(part => part.match(/^(.+) (\d+)$/)).filter(Boolean).map(([, label, count]) => [label, Number(count)]));
-  return { total: Number(match[1]), builtin: parts['内置'] ?? 0, custom: parts['我建的'] ?? 0 };
+  return { total: Number(match[1]), builtin: parts['内置'] ?? 0, custom: parts['自定义'] ?? 0 };
 }
 
 /** 打开中间标题行上这位专家的“…”菜单，返回菜单浮层。 */
@@ -143,12 +148,12 @@ async function openSettings(page) {
   await menu.waitFor();
   return menu;
 }
-const idleSelect = menu => menu.getByRole('combobox', { name: /多久不用就回专家库/ });
+const idleSelect = menu => menu.getByRole('combobox', { name: /自动归库周期/ });
 
 /** 页头右边“＋ 添加”（添加专家）→“自己填写”，等抽屉里的技能目录和模板都读好。 */
 async function openAddDrawer(page) {
   await teamHead(page).getByRole('button', { name: '添加专家', exact: true }).click();
-  await teamHead(page).getByRole('dialog', { name: '添加专家' }).getByRole('button', { name: '自己填写', exact: true }).click();
+  await teamHead(page).getByRole('dialog', { name: '添加专家' }).getByRole('button', { name: '手动创建', exact: true }).click();
   const editor = drawer(page, '添加专家');
   await editor.waitFor();
   await page.waitForFunction(() => {
@@ -233,7 +238,7 @@ async function putBack(page, name) {
   await rosterItem(page, name).click();
   const menu = await openMenu(page, name);
   await menu.getByRole('button', { name: '放回专家库', exact: true }).click();
-  await toast(page, `${name}已放回专家库，记忆留着`, 'success').waitFor();
+  await toast(page, `${name}已放回专家库，专家记忆已保留`, 'success').waitFor();
   await rosterItem(page, name).waitFor({ state: 'detached' });
 }
 
@@ -298,24 +303,24 @@ test('专家页三栏：新装时左栏“在用”是空的，下面是专家�
     assert.equal(await textOf(head), '专家团队');
     assert.match(await head.evaluate(element => getComputedStyle(element).fontFamily), /serif|song/i, '页标题用宋体');
     const custom = Object.values(storedExperts(dsh.home)).filter(record => !record.builtin && !record.deleted).length;
-    assert.equal(await textOf(teamHead(page).locator('h2 + p')), `还没有在用的专家 · 专家库 ${libraryNames.length + custom} 位`, '标题下一句现状');
+    assert.equal(await textOf(teamHead(page).locator('h2 + p')), `暂无在用专家 · 专家库 ${libraryNames.length + custom} 位`, '标题下一句现状');
     const add = teamHead(page).getByRole('button', { name: '添加专家', exact: true });
     assert.equal(await textOf(add), '添加', '页头右边是“＋ 添加”');
     assert.match(await add.getAttribute('class'), /\bww-primary\b/, '和技能中心的“＋ 添加”同一个主按钮');
     const [headBox, rosterBox] = [await teamHead(page).boundingBox(), await roster(page).boundingBox()];
     assert.ok(headBox.y + headBox.height <= rosterBox.y, '页头在三栏上面');
     assert.equal(await textOf(roster(page).locator('.ww-roster-group')), '在用');
-    assert.equal(await textOf(roster(page).locator('.ww-roster-empty')), '还没有在用的专家。用过的专家会出现在这一列。');
+    assert.equal(await textOf(roster(page).locator('.ww-roster-empty')), '暂无在用专家。使用或选用专家后会显示在此列表。');
     assert.equal(await textOf(libraryEntry(page)), `专家库 全部 ${libraryNames.length + custom} 位`, '“在用”下面一行是专家库（小鲸不算在库里）');
     const foot = roster(page).locator('footer.ww-roster-foot');
-    assert.equal(await textOf(foot.locator('.ww-roster-hint')), '14 天没用的专家会回专家库，记忆留着', '最底下是天数说明');
+    assert.equal(await textOf(foot.locator('.ww-roster-hint')), '连续 14 天未使用的专家将自动归库，保留专家记忆', '最底下是天数说明');
     assert.ok(await foot.getByRole('button', { name: '可选设置', exact: true }).isVisible(), '“可选设置”在左栏最底下');
     // 中间：欢迎页
     await welcome(page).waitFor();
-    assert.equal(await textOf(welcome(page).locator('h2')), '专家们说的话会出现在这里');
-    assert.match(await textOf(welcome(page).locator(':scope > p')), /跟右边的小鲸说要做什么，它会挑合适的专家去做/);
+    assert.equal(await textOf(welcome(page).locator('h2')), '专家对话与交付将显示在这里');
+    assert.match(await textOf(welcome(page).locator(':scope > p')), /在右侧与小鲸说明目标，它会推荐并委派合适的专家/);
     assert.ok(await welcome(page).getByRole('button', { name: '打开小鲸', exact: true }).isVisible());
-    assert.ok(await welcome(page).getByRole('button', { name: '去专家库挑一位', exact: true }).isVisible());
+    assert.ok(await welcome(page).getByRole('button', { name: '浏览专家库', exact: true }).isVisible());
     const starters = welcome(page).locator('.ww-starter');
     assert.deepEqual(await starters.locator('strong').allInnerTexts(), starterNames, '三位常用专家：研发、写作、研究');
     for (const name of starterNames) {
@@ -348,7 +353,7 @@ test('左栏底部“可选设置”：多久不用就回专家库（默认 14 �
     const menu = await openSettings(page);
     const idle = idleSelect(menu);
     assert.equal(await idle.inputValue(), '14', '默认 14 天');
-    assert.deepEqual(await idle.locator('option').allInnerTexts(), ['7 天', '14 天', '30 天', '不自动放回']);
+    assert.deepEqual(await idle.locator('option').allInnerTexts(), ['7 天', '14 天', '30 天', '不自动归库']);
     const mode = menu.getByRole('combobox', { name: 'DSH 模式', exact: true });
     assert.equal(await mode.inputValue(), '');
     assert.equal(await mode.locator('option:checked').innerText(), '使用 DSH 默认模式');
@@ -369,27 +374,27 @@ test('“多久不用就回专家库”改成 7 天、不自动放回：右上�
     const hint = roster(page).locator('.ww-roster-hint');
     try {
       let menu = await openSettings(page);
-      const done = await nextToast(page, () => idleSelect(menu).selectOption('7'), '已改成 7 天不用就回专家库', 'success');
+      const done = await nextToast(page, () => idleSelect(menu).selectOption('7'), '已设为连续 7 天未使用自动归库', 'success');
       await assertTopRight(page, done);
-      await until(async () => await textOf(hint) === '7 天没用的专家会回专家库，记忆留着', '左栏底下写 7 天');
+      await until(async () => await textOf(hint) === '连续 7 天未使用的专家将自动归库，保留专家记忆', '左栏底下写 7 天');
       await until(() => storedRoster(dsh.home).idleDays === 7, '天数存进鲸翼自己的存储');
       await page.reload();
       await page.getByRole('button', { name: '鲸翼', exact: true }).first().click();
       await roster(page).waitFor();
-      await until(async () => await textOf(hint) === '7 天没用的专家会回专家库，记忆留着', '刷新后还是 7 天');
+      await until(async () => await textOf(hint) === '连续 7 天未使用的专家将自动归库，保留专家记忆', '刷新后还是 7 天');
       menu = await openSettings(page);
       assert.equal(await idleSelect(menu).inputValue(), '7');
-      await nextToast(page, () => idleSelect(menu).selectOption('0'), '专家不会再自动回专家库', 'success');
-      await until(async () => await textOf(hint) === '专家不会自动回专家库', '左栏底下写不会自动回专家库');
-      await nextToast(page, () => idleSelect(menu).selectOption('14'), '已改成 14 天不用就回专家库', 'success');
-      await until(async () => await textOf(hint) === '14 天没用的专家会回专家库，记忆留着', '改回 14 天');
+      await nextToast(page, () => idleSelect(menu).selectOption('0'), '已关闭专家自动归库', 'success');
+      await until(async () => await textOf(hint) === '专家不会自动归库', '左栏底下写不会自动归库');
+      await nextToast(page, () => idleSelect(menu).selectOption('14'), '已设为连续 14 天未使用自动归库', 'success');
+      await until(async () => await textOf(hint) === '连续 14 天未使用的专家将自动归库，保留专家记忆', '改回 14 天');
       await closeMenu(page, menu);
     } finally {
       const days = storedRoster(dsh.home).idleDays;
       if (days !== undefined && days !== 14) {
         const menu = roster(page).getByRole('dialog', { name: '可选设置' });
         if (!(await menu.isVisible())) await openSettings(page);
-        await nextToast(page, () => idleSelect(menu).selectOption('14'), '已改成 14 天不用就回专家库');
+        await nextToast(page, () => idleSelect(menu).selectOption('14'), '已设为连续 14 天未使用自动归库');
       }
     }
   });
@@ -401,14 +406,14 @@ test('“多久不用就回专家库”改成 7 天、不自动放回：右上�
 test('专家库：欢迎页点“去专家库挑一位”在中间打开，“内置”一组按顺序列出九位，每行有技能数、“还没用过”和“选用”；筛选带数量；查找“运维”只剩对得上的，查不到写“没有匹配的专家，换个词或筛选试试”', async t => {
   await withPage(browser, t, async ({ page, errors }) => {
     await openExperts(page);
-    await welcome(page).getByRole('button', { name: '去专家库挑一位', exact: true }).click();
+    await welcome(page).getByRole('button', { name: '浏览专家库', exact: true }).click();
     await library(page).locator('li.ww-lib-row').first().waitFor();
     assert.equal(await libraryEntry(page).getAttribute('aria-current'), 'true', '左栏的“专家库”标成当前');
     assert.equal(await textOf(library(page).locator('h2')), '专家库');
     const custom = Object.values(storedExperts(dsh.home)).filter(record => !record.builtin && !record.deleted).length;
-    assert.equal(await textOf(library(page).locator('.ww-pane-title small')), `${libraryNames.length + custom} 位：内置 ${libraryNames.length}${custom ? `、我建的 ${custom}` : ''}`);
+    assert.equal(await textOf(library(page).locator('.ww-pane-title small')), `${libraryNames.length + custom} 位：内置 ${libraryNames.length}${custom ? `、自定义 ${custom}` : ''}`);
     const builtin = libraryGroup(page, '内置');
-    assert.match(await textOf(builtin.locator('h3')), /^内置\s*9\s*随鲸翼带来；可以改，改了能恢复原版$/, '分组写一句来历');
+    assert.match(await textOf(builtin.locator('h3')), /^内置\s*9\s*鲸翼内置专家，支持自定义及恢复默认配置$/, '分组写一句来历');
     assert.deepEqual(await libraryNamesIn(page, '内置'), libraryNames, '内置九位按「内置专家」表的顺序');
     for (const role of roles.filter(item => item.id !== 'manager')) {
       const row = libraryRow(page, role.name);
@@ -417,10 +422,10 @@ test('专家库：欢迎页点“去专家库挑一位”在中间打开，“�
       assert.ok(await row.getByRole('button', { name: `选用${role.name}`, exact: true }).isVisible() || await row.locator('.ww-lib-inuse').isVisible(), `${role.name}能选用或标着在用`);
     }
     // 运营专家别的用例都不碰：没用过。1440 宽停靠时“上次用的”一列收起，读文字内容。
-    assert.equal(await libraryRow(page, '运营专家').locator('.ww-lib-last').textContent(), '还没用过');
+    assert.equal(await libraryRow(page, '运营专家').locator('.ww-lib-last').textContent(), '尚未使用');
     const chips = library(page).getByRole('group', { name: '按来源筛选' }).getByRole('button');
     const chipTexts = (await chips.allInnerTexts()).map(text => text.replace(/\s+/g, ''));
-    assert.deepEqual(chipTexts, [`全部${libraryNames.length + custom}`, `内置${libraryNames.length}`, ...(custom ? [`我建的${custom}`] : [])], '筛选带数量；没有扩展、没有定时任务时不列这两种');
+    assert.deepEqual(chipTexts, [`全部${libraryNames.length + custom}`, `内置${libraryNames.length}`, ...(custom ? [`自定义${custom}`] : [])], '筛选带数量；没有扩展、没有定时任务时不列这两种');
     await chips.filter({ hasText: '内置' }).click();
     assert.equal(await chips.filter({ hasText: '内置' }).getAttribute('aria-pressed'), 'true');
     assert.deepEqual(await libraryShown(page), libraryNames, '只看内置');
@@ -434,7 +439,7 @@ test('专家库：欢迎页点“去专家库挑一位”在中间打开，“�
     await search.fill('鲸翼测试-不存在的专家');
     await library(page).getByRole('status').filter({ hasText: '没有匹配的专家，换个词或筛选试试' }).waitFor();
     assert.deepEqual(await libraryShown(page), []);
-    assert.ok(await library(page).getByRole('region', { name: '照着模板建一位', exact: true }).isVisible(), '查不到时模板那一行还在');
+    assert.ok(await library(page).getByRole('region', { name: '从内置模板创建', exact: true }).isVisible(), '查不到时模板那一行还在');
     await search.fill('');
     assert.deepEqual(await libraryNamesIn(page, '内置'), libraryNames);
     assert.deepEqual(errors, []);
@@ -468,7 +473,7 @@ test('在专家库点“选用”：右上角说“已在用”，左栏出现�
       await rosterItem(page, '写作专家').click();
       const menu = await openMenu(page, '写作专家');
       assert.deepEqual(await menu.getByRole('button').allInnerTexts(), ['编辑专家', '放回专家库'], '在用、手上没事的内置专家');
-      const back = await nextToast(page, () => menu.getByRole('button', { name: '放回专家库', exact: true }).click(), '写作专家已放回专家库，记忆留着', 'success');
+      const back = await nextToast(page, () => menu.getByRole('button', { name: '放回专家库', exact: true }).click(), '写作专家已放回专家库，专家记忆已保留', 'success');
       await assertTopRight(page, back);
       await rosterItem(page, '写作专家').waitFor({ state: 'detached' });
       assert.deepEqual(await rosterNames(page), ['数据专家']);
@@ -540,7 +545,7 @@ test('中间一栏：从专家库打开研究专家，标“不在用”、写�
     try {
       await openExpert(page, '研究专家');
       assert.deepEqual(await paneTags(page, '研究专家'), ['内置', '不在用']);
-      assert.equal(await textOf(pane(page, '研究专家').locator('.ww-pane-empty h3')), '还没有交给研究专家的任务');
+      assert.equal(await textOf(pane(page, '研究专家').locator('.ww-pane-empty h3')), '暂无研究专家的任务');
       assert.equal(await taskSelect(page, '研究专家').count(), 0, '没有任务时没有任务下拉');
       created.length = 0;
       await startFirstTask(page, '研究专家');
@@ -741,14 +746,14 @@ test('售前、实施不在专家库里，只在模板里：专家库最后一�
     const names = await libraryShown(page);
     assert.ok(!names.includes('售前专家') && !names.includes('实施专家'), `专家库：${names.join('、')}`);
     assert.deepEqual(expertTemplates.map(item => item.name), templateNames, '随包模板库和需求的模板名单一致');
-    const box = library(page).getByRole('region', { name: '照着模板建一位', exact: true });
+    const box = library(page).getByRole('region', { name: '从内置模板创建', exact: true });
     const toggle = box.getByRole('button', { name: '展开', exact: true });
     assert.equal(await toggle.getAttribute('aria-expanded'), 'false', '默认收着');
     await toggle.click();
     await box.locator('li.ww-lib-row').first().waitFor();
     assert.deepEqual(await box.locator('li.ww-lib-row strong').allInnerTexts(), templateNames);
     const template = expertTemplates.find(item => item.name === '学习教练');
-    await box.getByRole('button', { name: '照着「学习教练」建一位', exact: true }).click();
+    await box.getByRole('button', { name: '使用模板「学习教练」创建专家', exact: true }).click();
     let editor = drawer(page, '添加专家');
     await editor.waitFor();
     await until(async () => await nameField(editor).inputValue() === template.name, '抽屉按学习教练模板填好');
@@ -792,12 +797,12 @@ test('“＋”→“自己填写”、从“学习教练”模板创建自定�
     await assertTopRight(page, done);
     await editor.waitFor({ state: 'detached' });
     assert.deepEqual(await counts(page), { total: before.total + 1, builtin: before.builtin, custom: before.custom + 1 });
-    const mine = await libraryNamesIn(page, '我建的');
-    assert.equal(mine.at(-1), name, '排在“我建的”一组最后');
-    assert.match(await textOf(libraryGroup(page, '我建的').locator('h3')), /你或小鲸替你建的/);
+    const mine = await libraryNamesIn(page, '自定义');
+    assert.equal(mine.at(-1), name, '排在“自定义”一组最后');
+    assert.match(await textOf(libraryGroup(page, '自定义').locator('h3')), /你或小鲸创建的自定义专家/);
     assert.match(await textOf(libraryRow(page, name).locator('.ww-lib-name small')), new RegExp(`^${expected.length} 项技能`));
     await library(page).getByRole('button', { name: `打开${name}`, exact: true }).click();
-    assert.deepEqual(await paneTags(page, name), ['我建的', '不在用']);
+    assert.deepEqual(await paneTags(page, name), ['自定义', '不在用']);
     assert.equal(await textOf(paneDescription(page, name)), template.description);
     const record = await until(() => storedByName(dsh.home, name), '专家文件里出现新专家');
     assert.equal(record.builtin, false); assert.equal(record.deleted, false);
@@ -1080,7 +1085,7 @@ test('删除自定义专家：居中确认框、确认按钮是红色，确认�
     await nextToast(page, () => row.getByRole('button', { name: '恢复专家', exact: true }).click(), `已找回专家「${name}」`, 'success');
     await until(() => storedExperts(dsh.home)[id]?.deleted === false, '专家文件里不再标为已删除');
     assert.deepEqual(await counts(page), before, '找回后专家库又多一位');
-    assert.ok((await libraryNamesIn(page, '我建的')).includes(name));
+    assert.ok((await libraryNamesIn(page, '自定义')).includes(name));
   });
 });
 
@@ -1102,7 +1107,7 @@ test('反例：删除自定义专家时点“取消”，专家还在、没有�
     assert.equal(await toast(page, '删除').count(), 0, '没有删除提示');
     assert.ok(!actions.includes('remove'), '没有发出删除请求');
     assert.deepEqual(await counts(page), before);
-    assert.ok((await libraryNamesIn(page, '我建的')).includes(name));
+    assert.ok((await libraryNamesIn(page, '自定义')).includes(name));
     assert.equal(expertsFileText(dsh.home), stored, '专家文件没变');
     assert.equal(storedByName(dsh.home, name).deleted, false);
   });
@@ -1139,7 +1144,7 @@ test('中间标题行的“详情”打开专家详情：概况 / 记忆 / 定�
       assert.ok(text.includes(`- ${today()} 鲸翼测试-EXP25 先写测试再改代码`), '规矩一节写进笔记');
       // 改了没保存就点 ×：先确认放弃
       await rules.fill('鲸翼测试-EXP25 没保存的一条');
-      await detail.locator('header').getByRole('button', { name: '关闭专家编辑' }).click();
+      await detail.locator('header').getByRole('button', { name: '关闭', exact: true }).click();
       const discard = modal(page, '放弃修改');
       await discard.waitFor();
       assert.ok(await isCentered(page, discard));
@@ -1147,7 +1152,7 @@ test('中间标题行的“详情”打开专家详情：概况 / 记忆 / 定�
       await discard.waitFor({ state: 'detached' });
       assert.equal(await rules.inputValue(), '鲸翼测试-EXP25 没保存的一条', '点“取消”后草稿还在');
       await detail.getByRole('tab', { name: '概况' }).click();
-      await detail.locator('header').getByRole('button', { name: '关闭专家编辑' }).click();
+      await detail.locator('header').getByRole('button', { name: '关闭', exact: true }).click();
       await dialogButton(modal(page, '放弃修改'), '放弃修改').click();
       await detail.waitFor({ state: 'detached' });
       // 编辑专家
@@ -1162,8 +1167,8 @@ test('中间标题行的“详情”打开专家详情：概况 / 记忆 / 定�
       await pane(page, role.name).getByRole('button', { name: '详情', exact: true }).click();
       await detail.waitFor();
       await detail.getByRole('tab', { name: '定时任务' }).click();
-      assert.match(await textOf(detail.locator('.ww-expert-detail-body')), /还没有定时任务/);
-      await detail.getByRole('button', { name: '加定时任务' }).click();
+      assert.match(await textOf(detail.locator('.ww-expert-detail-body')), /暂无定时任务/);
+      await detail.getByRole('button', { name: '新增定时任务' }).click();
       const taskForm = detail.locator('.ww-kn-task-form');
       await taskForm.waitFor();
       assert.equal(await page.locator('.ww-workbench-header button[data-tab][aria-pressed=true]').innerText().then(value => value.trim()), '专家团队', '停在专家团队页内新建');
@@ -1173,7 +1178,7 @@ test('中间标题行的“详情”打开专家详情：概况 / 记忆 / 定�
       await drop.waitFor();
       await dialogButton(drop, '放弃修改').click();
       await taskForm.waitFor({ state: 'detached' });
-      await detail.locator('header').getByRole('button', { name: '关闭专家编辑' }).click();
+      await detail.locator('header').getByRole('button', { name: '关闭', exact: true }).click();
       await detail.waitFor({ state: 'detached' });
       // 回到专家团队：标题行写记忆条数
       await pane(page, role.name).getByRole('button', { name: '记忆 2 条', exact: true }).waitFor();
@@ -1210,6 +1215,120 @@ test('在详情里保存记忆后，中间标题行马上写“记忆 N 条”�
       await pane(page, name).getByRole('button', { name: '记忆 1 条', exact: true }).waitFor({ timeout: 3000 });
     } finally {
       await clearMemory(page, name).catch(error => t.diagnostic(`清空${name}的记忆没做完：${error.message.split('\n')[0]}`));
+    }
+  });
+});
+
+/** 断言嵌入会话正文中目标文本实际可见（非空盒），且不包含串话文本。 */
+async function assertVisibleTranscript(container, expected, forbidden = []) {
+  const flow = container.locator('[data-chat-flow]').first();
+  const target = flow.getByText(expected, { exact: false }).first();
+  await target.waitFor({ state: 'visible', timeout: 15_000 });
+  const box = await target.boundingBox();
+  assert.ok(box && box.width > 0 && box.height > 0, `正文元素应实际可见：${expected}`);
+  const body = await flow.innerText();
+  for (const text of forbidden) assert.equal(body.includes(text), false, `不应串入其他会话正文：${text}`);
+}
+
+/** 为指定专家开启一件全新的空白任务会话（兼容该专家尚无任务或已有历史任务两种前提）。 */
+async function startNewTaskFor(page, name) {
+  const emptyStart = pane(page, name).locator('.ww-pane-empty').getByRole('button', { name: '开始新任务', exact: true });
+  if (await emptyStart.isVisible().catch(() => false)) {
+    await startFirstTask(page, name);
+    return await taskSelect(page, name).inputValue();
+  }
+  const previous = await taskSelect(page, name).inputValue();
+  const beforeCount = await taskSelect(page, name).locator('option').count();
+  await pane(page, name).getByRole('button', { name: '新任务', exact: true }).click();
+  await until(async () => (await taskSelect(page, name).locator('option').count()) > beforeCount, `${name}新建任务出现在下拉列表`);
+  await until(async () => await taskSelect(page, name).inputValue() !== previous, `${name}切换到新建任务`);
+  await paneComposer(page, name).waitFor();
+  return await taskSelect(page, name).inputValue();
+}
+
+// 回归：DSH 0.4.0 专家团队中间栏嵌入会话需声明 conversation retain 子要素；验证专家回复可见、切换任务/专家及并排停靠小鲸、刷新页面后均不空白不串话。
+test('专家团队中间栏嵌入会话显示专家回复正文，切换任务、切换专家、并排停靠小鲸及刷新后不空白不串话', async t => {
+  const devPrompt1 = '任务甲验证：请评估本地索引缓存';
+  const devReply1 = '研发任务甲正文：已完成增量索引结构检查。';
+  const devPrompt2 = '任务乙验证：请列出并发测试清单';
+  const devReply2 = '研发任务乙正文：已补充边界条件回归清单。';
+  const resPrompt = '研究来源验证：请核对官方文档';
+  const resReply = '研究专家正文：已核对三份一手官方文档。';
+  const astPrompt = '小鲸并排验证：请确认当前分工';
+  const astReply = '小鲸停靠正文：专家任务与助手对话互不干扰。';
+  const replyFor = body => {
+    const joined = (body.messages ?? []).map(item => typeof item.content === 'string' ? item.content : JSON.stringify(item.content ?? '')).join('\n');
+    if (joined.includes(devPrompt2)) return { text: devReply2 };
+    if (joined.includes(devPrompt1)) return { text: devReply1 };
+    if (joined.includes(resPrompt)) return { text: resReply };
+    if (joined.includes(astPrompt)) return { text: astReply };
+    return { text: '好的。' };
+  };
+  model.script(...Array(10).fill(replyFor));
+
+  await withPage(browser, t, wide, async ({ page, errors, external }) => {
+    await openExperts(page, { assistant: 'float' });
+    try {
+      // 1. 研发专家任务一：发送并验证正文可见
+      await openExpert(page, '研发专家');
+      const task1Id = await startNewTaskFor(page, '研发专家');
+      await paneComposer(page, '研发专家').fill(devPrompt1);
+      await pane(page, '研发专家').getByRole('button', { name: '发送消息', exact: true }).click();
+      await assertVisibleTranscript(pane(page, '研发专家'), devReply1, [devReply2, resReply, astReply]);
+
+      // 2. 研发专家新建任务二：发送并验证不串入任务一正文
+      const task2Id = await startNewTaskFor(page, '研发专家');
+      await paneComposer(page, '研发专家').fill(devPrompt2);
+      await pane(page, '研发专家').getByRole('button', { name: '发送消息', exact: true }).click();
+      await assertVisibleTranscript(pane(page, '研发专家'), devReply2, [devReply1, resReply, astReply]);
+
+      // 3. 在同一专家的任务下拉来回切换：各自显示对应正文、不空白不串话
+      await taskSelect(page, '研发专家').selectOption(task1Id);
+      await assertVisibleTranscript(pane(page, '研发专家'), devReply1, [devReply2, resReply, astReply]);
+      await taskSelect(page, '研发专家').selectOption(task2Id);
+      await assertVisibleTranscript(pane(page, '研发专家'), devReply2, [devReply1, resReply, astReply]);
+
+      // 4. 切换到研究专家并新建任务：显示研究专家回复，不串入研发专家正文
+      await openExpert(page, '研究专家');
+      await startNewTaskFor(page, '研究专家');
+      await paneComposer(page, '研究专家').fill(resPrompt);
+      await pane(page, '研究专家').getByRole('button', { name: '发送消息', exact: true }).click();
+      await assertVisibleTranscript(pane(page, '研究专家'), resReply, [devReply1, devReply2, astReply]);
+
+      // 5. 右侧停靠打开小鲸助手并对话，再切回研发专家：两段嵌入会话同屏同时可见、互不串话
+      await page.getByRole('button', { name: '打开小鲸助手', exact: true }).click();
+      const aside = assistantPanel(page);
+      await aside.waitFor();
+      const dockBtn = aside.getByRole('button', { name: '停靠', exact: true });
+      if (await dockBtn.isVisible().catch(() => false)) await dockBtn.click();
+      const startBtn = aside.getByRole('button', { name: '开始与小鲸协作', exact: true });
+      if (await startBtn.isVisible().catch(() => false)) await startBtn.click();
+      await aside.locator('[data-composer-input]').waitFor();
+      await aside.locator('[data-composer-input]').fill(astPrompt);
+      await aside.getByRole('button', { name: '发送消息', exact: true }).click();
+      await assertVisibleTranscript(aside, astReply, [devReply1, devReply2, resReply]);
+
+      await rosterItem(page, '研发专家').click();
+      await assertVisibleTranscript(pane(page, '研发专家'), devReply2, [devReply1, resReply, astReply]);
+      await assertVisibleTranscript(aside, astReply, [devReply1, devReply2, resReply]);
+
+      // 6. 刷新页面后重新进入专家团队并重开小鲸：两处已有持久化会话正文均恢复可见，切回任务一仍正常
+      await page.reload();
+      await page.getByRole('button', { name: '鲸翼', exact: true }).first().click();
+      await roster(page).waitFor();
+      await rosterItem(page, '研发专家').click();
+      await assertVisibleTranscript(pane(page, '研发专家'), devReply2, [devReply1, resReply, astReply]);
+      await taskSelect(page, '研发专家').selectOption(task1Id);
+      await assertVisibleTranscript(pane(page, '研发专家'), devReply1, [devReply2, resReply, astReply]);
+
+      await page.getByRole('button', { name: '打开小鲸助手', exact: true }).click();
+      await aside.waitFor();
+      await assertVisibleTranscript(aside, astReply, [devReply1, devReply2, resReply]);
+
+      assert.deepEqual(external, []);
+      assert.deepEqual(errors, []);
+    } finally {
+      await returnAll(page);
     }
   });
 });

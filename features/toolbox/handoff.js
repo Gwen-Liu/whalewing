@@ -32,7 +32,7 @@ export function checkAttachments(value, attachmentsRoot) {
     if (!name || name.length > 260 || /[\\/]/.test(name)) fail('attachments 的 name 写附件提示里的原文件名（不带路径）');
     if (!raw || !path.isAbsolute(raw)) fail(`「${name}」的 path 写附件提示里 saved at 后面那个完整路径`);
     const resolved = path.resolve(raw);
-    if (!root || !resolved.toLowerCase().startsWith(root.toLowerCase() + path.sep)) fail(`「${name}」不是员工在对话里发的附件（只认 DSH 附件目录里的文件）`);
+    if (!root || !resolved.toLowerCase().startsWith(root.toLowerCase() + path.sep)) fail(`「${name}」不是对话中提交的附件（仅识别 DSH 附件目录中的文件）`);
     // 附件已落盘时核对真实路径，拦住附件目录里指向外部文件的符号链接。
     if (existsSync(resolved)) {
       let real;
@@ -55,7 +55,7 @@ export function toolboxHandoffDefinition(scope, broker, attachmentsRoot = () => 
     async execute(args, exec) {
       exec.signal.throwIfAborted();
       const request = typeof args.request === 'string' ? args.request.trim() : '';
-      if (!request) fail('request 写员工的原话和要求');
+      if (!request) fail('request 须填写用户的原话和要求');
       if ([...request].length > limit) fail(`request 超过 ${limit} 字，请精简`);
       const agent = exec.agent;
       if (!agent || scope.whalewingExperts.selectedFor(agent) !== 'manager') fail('只有小鲸的主会话能转给办公工坊');

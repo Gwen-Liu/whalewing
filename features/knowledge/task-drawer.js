@@ -91,8 +91,14 @@ export function createKnowledgeTaskDrawer(kit) {
       return exec(async signal => {
         const value = await api.automationRequest({ action: 'read', sessionId: task.sessionId, id: task.id }, signal);
         if (!value.task || value.task.id !== task.id || value.legacy || value.purpose !== 'knowledge') throw new Error(t('taskReadback'));
+        const rawScope = value.workspaceScope || { mode: 'all', excludedWorkspaceIds: [] };
+        // 仅剔除宿主在本次 read 里明确确认已删除的指定工作区 ID；客户端工作区快照只用于展示，绝不据此删减用户原选择。
+        const missing = Array.isArray(value.missingWorkspaceIds) && value.missingWorkspaceIds.length ? new Set(value.missingWorkspaceIds) : null;
+        const workspaceScope = rawScope.mode === 'selected' && missing
+          ? { mode: 'selected', workspaceIds: rawScope.workspaceIds.filter(id => !missing.has(id)) }
+          : rawScope;
         return () => {
-          setScopeDraft({ sessionId: task.sessionId, id: task.id, expected: value.task, expectedStatus: value.status, workspaceScope: value.workspaceScope || { mode: 'all', excludedWorkspaceIds: [] }, conflict: false });
+          setScopeDraft({ sessionId: task.sessionId, id: task.id, expected: value.task, expectedStatus: value.status, workspaceScope, conflict: false });
         };
       });
     };
@@ -145,7 +151,7 @@ export function createKnowledgeTaskDrawer(kit) {
       const saved = next.tasks.find(item => item.id === task.id && item.sessionId === task.sessionId);
       if (receipt.updated !== true || !saved || saved.outdated) throw new Error(t('taskReadback'));
       return () => setCatalog(next);
-    }, 'taskUpgraded');
+    }, task.outdatedReason === 'workspaces' ? 'taskScopeRefreshed' : 'taskUpgraded');
 
     const runNow = task => exec(async signal => {
       await api.runAutomationNow(task, signal);
@@ -238,9 +244,17 @@ export function createKnowledgeTaskDrawer(kit) {
         task && h(React.Fragment, null,
           h('p', { className: 'ww-kn-task-run' }, statusDot(lastRun), h('span', null, `${t('taskLastRun')}：`, lastRun ? runLine(t, lastRun) : t('taskNeverRun'))),
           h(TaskFailureNotice, { lastRun, t, busy, onRunNow: task.status !== 'inactive' ? () => runNow(task) : null, onOpenSession: () => exec(() => openTaskSession(api, task, t, notify)) }),
-          task.outdated && h('div', { className: 'ww-schedule-off', role: 'status' },
-            h('div', null, h('strong', null, t(purpose === 'knowledge' ? 'taskOutdatedKnowledge' : 'taskOutdated')), h('p', { className: 'ww-muted' }, t('taskOutdatedHelp'))),
-            h('button', { type: 'button', className: 'ww-primary', disabled: busy || locked, onClick: () => upgradeTask(task) }, t(purpose === 'knowledge' ? 'taskUpgradeKnowledge' : 'taskUpgrade'))),
+          task.outdated && task.status !== 'inactive' && (() => {
+            const missingWorkspaces = task.outdatedReason === 'workspaces-missing';
+            const driftedWorkspaces = task.outdatedReason === 'workspaces';
+            return h('div', { className: 'ww-schedule-off', role: 'status' },
+              h('div', null,
+                h('strong', null, t(missingWorkspaces ? 'taskOutdatedWorkspacesMissing' : driftedWorkspaces ? 'taskOutdatedWorkspaces' : purpose === 'knowledge' ? 'taskOutdatedKnowledge' : 'taskOutdated')),
+                h('p', { className: 'ww-muted' }, t(missingWorkspaces ? 'taskOutdatedWorkspacesMissingHelp' : driftedWorkspaces ? 'taskOutdatedWorkspacesHelp' : 'taskOutdatedHelp'))),
+              missingWorkspaces
+                ? h('button', { type: 'button', className: 'ww-primary', disabled: busy || Boolean(createDraft || scopeDraft), onClick: () => startScopeEdit(task) }, t('taskEditScope'))
+                : h('button', { type: 'button', className: 'ww-primary', disabled: busy || locked, onClick: () => upgradeTask(task) }, t(driftedWorkspaces ? 'taskRefreshScope' : purpose === 'knowledge' ? 'taskUpgradeKnowledge' : 'taskUpgrade')));
+          })(),
           purpose === 'knowledge' && !editingScope && h('div', { className: 'ww-kn-task-scope' },
             h('span', null, `${t('workspaceScope')}：${scopeSummary(task.workspaceScope)}`),
             task.status !== 'inactive' && h('button', { type: 'button', disabled: busy || Boolean(createDraft || scopeDraft), onClick: () => startScopeEdit(task) }, t('taskEditScope'))),

@@ -268,10 +268,10 @@ export function createView(kit, navigation) {
     const currentFilter = filterOptions.some(option => option.id === filter) ? filter : 'all';
     const switchView = next => { setView(next); setFilter('all'); setQuery(''); };
     const installedNames = new Set(rows.map(item => item.name));
-    const mcpSummary = mcp ? [`MCP ${mcpView.rows.length} 个`, `已连上 ${mcp.servers.filter(server => server.status === 'connected' && !server.packOff).length}`, mcpView.count('todo') > 0 && `要处理 ${mcpView.count('todo')}`].filter(Boolean).join(' · ') : mcpFailed ? 'MCP 读取失败，请点右上角重试' : '正在读 MCP…';
+    const mcpSummary = mcp ? [`MCP ${mcpView.rows.length} 个`, `已连接 ${mcp.servers.filter(server => server.status === 'connected' && !server.packOff).length}`, mcpView.count('todo') > 0 && `待处理 ${mcpView.count('todo')}`].filter(Boolean).join(' · ') : mcpFailed ? 'MCP 读取失败，请点右上角重试' : '正在读取 MCP…';
     const projectCount = rows.filter(item => item.origin === 'project').length;
     const skillSummary = [`技能 ${rows.length} 项`, `个人 ${count('mine')}`, count('agents') > 0 && `共用 ${count('agents')}`, ...extensions.map(extension => `${labelText(extension)} ${count(`ext:${extension.id}`)}`), count('pack') > 0 && `插件包 ${count('pack')}`, `内置 ${count('builtin')}`, projectCount > 0 && `项目里 ${projectCount}`, count('updated') > 0 && `${count('updated')} 项原件有更新`, count('review') > 0 && `${count('review')} 项待复核`, count('issue') > 0 && `${count('issue')} 项需要修复`, skippedSkills.length > 0 && `已跳过 ${skippedSkills.length} 个链接`].filter(Boolean).join(' · ');
-    const pluginSummary = packs ? [`插件包 ${packs.length} 个`, `开着 ${packView.count('on')}`, packView.count('off') > 0 && `停用 ${packView.count('off')}`, `技能 ${packs.reduce((sum, pack) => sum + pack.skills.length, 0)} 项`, `MCP ${packs.reduce((sum, pack) => sum + pack.mcp.length, 0)} 个`].filter(Boolean).join(' · ') : packsFailed ? '插件包读取失败，请点右上角重试' : '正在读插件包…';
+    const pluginSummary = packs ? [`插件包 ${packs.length} 个`, `已启用 ${packView.count('on')}`, packView.count('off') > 0 && `已停用 ${packView.count('off')}`, `技能 ${packs.reduce((sum, pack) => sum + pack.skills.length, 0)} 项`, `MCP ${packs.reduce((sum, pack) => sum + pack.mcp.length, 0)} 个`].filter(Boolean).join(' · ') : packsFailed ? '插件包读取失败，请点右上角重试' : '正在读取插件包…';
     const summary = kind === 'plugins' ? pluginSummary : kind === 'mcp' ? mcpSummary : skillSummary;
 
     const openSkill = item => item.origin === 'pack' ? openPackSkill(item.pack, item) : item.origin === 'agents' || item.origin === 'project' ? run(async () => {
@@ -365,7 +365,7 @@ export function createView(kit, navigation) {
     const probeMcp = async server => (await api.mcpRequest({ action: 'probe', server })).probe;
     const secretMcp = (server, field, value) => run(async () => mcpDone(await mcpCommand('secret', { name: server.name, field, value }), '密钥已存进 DSH 凭据库，DSH 会自己重连'));
     const dismissMcp = () => run(async () => { const value = await mcpCommand('dismiss'); return () => setMcp(value); });
-    const toggleMcp = server => run(async () => mcpDone(await mcpCommand('toggle', { name: server.name, enabled: !server.enabled, expectedRevision: server.revision }), server.enabled ? `已停用「${server.title}」` : `已启用「${server.title}」，正在连`));
+    const toggleMcp = server => run(async () => mcpDone(await mcpCommand('toggle', { name: server.name, enabled: !server.enabled, expectedRevision: server.revision }), server.enabled ? `已停用「${server.title}」` : `已启用「${server.title}」，正在连接`));
     const reconnectMcp = server => run(async () => mcpDone(await mcpCommand('reconnect', { name: server.name })));
     const removeMcp = () => run(async () => {
       await mcpCommand('remove', { name: mcpRemove.name, expectedRevision: mcpRemove.revision });
@@ -380,15 +380,15 @@ export function createView(kit, navigation) {
     const addMenu = kind === 'plugins' ? h(ActionMenu, { label: '添加插件包', text: '添加', icon: 'plus', className: 'ww-primary ww-add-menu' },
       h('button', { type: 'button', disabled: busy, onClick: () => packUpload.current?.click() }, h(Glyph, { name: 'upload', size: 15 }), '上传插件包（.zip）'),
       h('button', { type: 'button', disabled: busy, onClick: () => setMarketEditor(true) }, h(Glyph, { name: 'puzzle', size: 15 }), '添加插件包市场（GitHub）'),
-      h('button', { type: 'button', onClick: () => switchView('discover') }, h(Glyph, { name: 'search', size: 15 }), '从发现里找'))
+      h('button', { type: 'button', onClick: () => switchView('discover') }, h(Glyph, { name: 'search', size: 15 }), '浏览插件包市场'))
     : kind === 'mcp' ? h(ActionMenu, { label: '添加 MCP', text: '添加', icon: 'plus', className: 'ww-primary ww-add-menu' },
       h('button', { type: 'button', disabled: busy || !mcp, onClick: () => setMcpEditor({}) }, h(Glyph, { name: 'plug', size: 15 }), '自定义 MCP'),
-      h('button', { type: 'button', onClick: () => switchView('discover') }, h(Glyph, { name: 'search', size: 15 }), '从精选里加'))
+      h('button', { type: 'button', onClick: () => switchView('discover') }, h(Glyph, { name: 'search', size: 15 }), '浏览精选 MCP'))
     : h(ActionMenu, { label: '添加技能', text: '添加', icon: 'plus', className: 'ww-primary ww-add-menu' },
       h('button', { type: 'button', disabled: busy, onClick: () => setSkillEditor(null) }, h(Glyph, { name: 'spark', size: 15 }), '创建技能'),
       h('button', { type: 'button', disabled: busy, onClick: () => upload.current?.click() }, h(Glyph, { name: 'upload', size: 15 }), '上传技能（.zip 或 SKILL.md）'),
       h('button', { type: 'button', disabled: busy, onClick: () => openAssistant(t('refinePrompt')) }, h(Glyph, { name: 'chat', size: 15 }), `与${assistantShort}一起创建`),
-      h('button', { type: 'button', onClick: () => switchView('discover') }, h(Glyph, { name: 'search', size: 15 }), '从 skills.sh 找'));
+      h('button', { type: 'button', onClick: () => switchView('discover') }, h(Glyph, { name: 'search', size: 15 }), '浏览技能市场'));
     // 左边分段一组，右边搜索、筛选、排序、添加一组；放不下时右边整组换到下一行并靠右。
     const toolbar = h('div', { className: 'ww-kit-toolbar' },
       h('div', { className: 'ww-kit-tabs' },
@@ -425,11 +425,11 @@ export function createView(kit, navigation) {
       marketItem && h(MarketDrawer, { item: marketItem.item, preview: marketItem.preview, installed: installedNames.has(marketItem.item.name), busy, onClose: () => setMarketItem(null), onInstall: installMarket }),
       packShown && h(PackDrawer, { pack: packShown, servers: mcp?.servers, busy, onClose: () => setPackOpen(null), onToggle: () => togglePack(packShown), onRemove: () => setPackRemove(packShown), onSkill: item => openPackSkill(packShown, item), onMcp: server => { setPackOpen(null); setKind('mcp'); setView('mine'); setFilter('all'); setQuery(''); setMcpOpen(server.name); } }),
       packPreview && h(PackPreview, { key: packPreview.preview?.stage ?? `loading:${packPreview.entry?.id}`, entry: packPreview.entry, preview: packPreview.preview, busy: installing, onClose: () => setPackPreview(null), onInstall: installPack }),
-      packRemove && h(ConfirmDialog, { title: '卸载插件包', message: `卸载「${packRemove.title}」？里面的 ${packRemove.skills.length} 项技能和 ${packRemove.mcp.length} 个 MCP 一起删掉。只清理鲸翼新建且没有其他 MCP 在用的密钥，旧版密钥保留。要用可以再从“发现”里装。`, confirmLabel: '卸载', cancelLabel: t('cancel'), danger: true, busy, onCancel: () => setPackRemove(null), onConfirm: removePack }),
+      packRemove && h(ConfirmDialog, { title: '卸载插件包', message: `确认卸载「${packRemove.title}」？将同时移除包内的 ${packRemove.skills.length} 项技能和 ${packRemove.mcp.length} 个 MCP 服务。仅清理鲸翼新建且未被其他 MCP 使用的密钥，旧版密钥保留；需要时可重新从「发现」安装。`, confirmLabel: '卸载', cancelLabel: t('cancel'), danger: true, busy, onCancel: () => setPackRemove(null), onConfirm: removePack }),
       marketEditor && h(MarketEditor, { busy: marketBusy, onClose: () => setMarketEditor(false), onAdd: addMarket }),
       mcpShown && !mcpEditor && h(McpDrawer, { server: mcpShown, packTitle, busy, onClose: () => setMcpOpen(null), onEdit: () => setMcpEditor({ server: mcpShown }), onToggle: () => toggleMcp(mcpShown), onReconnect: () => reconnectMcp(mcpShown), onRemove: () => setMcpRemove(mcpShown), onSecret: (field, value) => secretMcp(mcpShown, field, value), recommend: recommendFor(mcpShown) }),
       mcpEditor && h(McpEditor, { key: mcpEditor.server?.name ?? mcpEditor.item?.id ?? 'custom', spec: mcpEditor, taken: mcpTaken, t, onClose: () => setMcpEditor(null), onSave: saveMcp, onProbe: probeMcp }),
-      mcpRemove && h(ConfirmDialog, { title: '删除 MCP', message: `删除「${mcpRemove.title}」？会从 DSH 配置里删掉，专家以后就用不了它的工具。只清理鲸翼新建且没有其他 MCP 在用的密钥，旧版密钥保留。`, confirmLabel: '删除', cancelLabel: t('cancel'), danger: true, busy, onCancel: () => setMcpRemove(null), onConfirm: removeMcp }),
+      mcpRemove && h(ConfirmDialog, { title: '删除 MCP', message: `确认删除「${mcpRemove.title}」？将从 DSH 配置中移除，专家后续无法再调用其工具。仅清理鲸翼新建且未被其他 MCP 使用的密钥，旧版密钥保留。`, confirmLabel: '删除', cancelLabel: t('cancel'), danger: true, busy, onCancel: () => setMcpRemove(null), onConfirm: removeMcp }),
       teamEditor && h(TeamSkillEditor, { key: teamEditor.id, skill: teamEditor, t, onClose: () => setTeamEditor(null), onSave: content => saveTeamSkill(content).catch(reason => notify(reason.message || t('requestFailed'), { kind: 'error' })) }),
       skillEditor !== undefined && h(SkillEditor, { key: skillEditor?.id || 'new-skill', api, entry: skillEditor, t, notify, onClose: () => setSkillEditor(undefined), onSaved: async entry => {
         const seq = ++mineSeq.current;

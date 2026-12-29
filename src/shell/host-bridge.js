@@ -85,17 +85,17 @@ export function createHostBridge(ctx, t, explainError) {
     }
     async function attachExistingSession(sessionId, expectedCwd, signal) {
       await restoreSession(sessionId, signal);
-      const checkDirectory = workspace => {
-        if (expectedCwd === undefined) return;
-        if (!workspace || typeof workspace.path !== 'string') throw sessionIssue('SESSION_UNCONFIRMED', '原会话工作目录还没确认，请等待工作区加载后重新检查', sessionId);
-        if (workspace.path !== expectedCwd) throw sessionIssue('session/conflict', '原会话工作目录与当前定时任务目录不同，请打开原会话核对，不改用其它会话', sessionId, 'open');
-      };
-      const member = ctx.workspaces.list.getSnapshot().items.find(item => item.sessionIds.includes(sessionId));
-      if (member) { checkDirectory(member); return; }
-      // Host 从当前会话取目录并经工作区 owner 挂接；客户端不重建身份或归一化路径。
+      if (expectedCwd === undefined) {
+        const member = ctx.workspaces.list.getSnapshot().items.find(item => item.sessionIds.includes(sessionId));
+        if (member) return;
+      }
+      // Host 从当前会话取目录并经工作区 owner 挂接；自动任务（指定 expectedCwd）始终以宿主返回的真实主目录为准，
+      // 客户端工作区快照仅用于展示，绝不提前否决或替代宿主主目录核验。
       const attached = await request(sessionId, { action: 'workspace_attach' });
       if (attached?.sessionId !== sessionId || typeof attached.workspaceId !== 'string' || !attached.workspaceId) throw failure(t('badReply'), 'bad_reply');
-      checkDirectory(ctx.workspaces.list.getSnapshot().items.find(item => item.workspaceId === attached.workspaceId));
+      if (expectedCwd === undefined) return;
+      if (typeof attached.path !== 'string') throw sessionIssue('SESSION_UNCONFIRMED', '原会话工作目录还没确认，请等待工作区加载后重新检查', sessionId);
+      if (attached.path !== expectedCwd) throw sessionIssue('session/conflict', '原会话工作目录与当前定时任务目录不同，请打开原会话核对，不改用其它会话', sessionId, 'open');
     }
     async function createBoundSession(input, scope, signal) {
       signal?.throwIfAborted();
@@ -137,14 +137,16 @@ export function createHostBridge(ctx, t, explainError) {
     // DSH 自带的文件动作（保存、另存为、复制图片），办公工坊保存结果用；没装这个插件时为空。
     fileActions: () => ctx.get('fileActions'),
     // DSH 0.3.0 起本机文件操作从 session 挪到 desktopFiles（只有桌面版有，网页版没有就打不开）。
-    revealPath: async path => { const files = ctx.get('remote.desktopFiles'); if (typeof files?.open !== 'function') throw new Error('文件位置打不开'); const reply = await files.open({ path, action: 'reveal' }); if (!reply?.ok) throw new Error('文件位置打不开'); },
+    revealPath: async path => { const files = ctx.get('remote:desktopFiles'); if (typeof files?.open !== 'function') throw new Error('文件位置打不开'); const reply = await files.open({ path, action: 'reveal' }); if (!reply?.ok) throw new Error('文件位置打不开'); },
     showWorkbench: tab => {
       (ctx.get('layout') || ctx.layout)?.selectPanel('whalewing');
       if (tab) setTimeout(() => ctx.get('whalewingWorkbench')?.openTab(tab), 0);
     },
     focusBrowser: sessionId => { const sidebar = requireBrowser(); if (typeof sidebar.focusPresentation !== 'function' || sidebar.mounted?.getSnapshot() !== sessionId) throw new Error(t('browserMissing')); return sidebar.focusPresentation(sessionId); },
     canFocusPresentation, notifySessionIssue, bindNotify: fn => { notifyGlobal = fn; }, notify: (...args) => notifyGlobal(...args),
-    subscribeTheme: callback => ctx.on('theme/change', callback), retain: id => ctx.sessions.retain(id, { source: 'whalewingAssistant' }),
+    // DSH 0.4.0 起嵌入原生会话正文需声明 conversation retain 子要素，否则聊天视图不会跟随事件窗口装配消息。
+    subscribeTheme: callback => ctx.on('theme/change', callback),
+    retain: (id, options) => ctx.sessions.retain(id, options?.conversation ? { source: 'whalewingAssistant', facets: { conversation: true } } : { source: 'whalewingAssistant' }),
     presentAssistant: id => { const sidebar = ctx.get('sidebarRight'); if (typeof sidebar?.presentSession !== 'function') return null; return sidebar.presentSession('whalewing', id); },
     modes: async () => unwrap(await ctx.remote.agentPresets.list()).presets.map(preset => ({ ...preset, name: preset.name === undefined && Object.hasOwn(presetNameKeys, preset.id) ? presetText(presetNameKeys[preset.id]) : preset.name ?? preset.id })),
     openPlugins: () => ctx.layout.selectPanel('plugins'),

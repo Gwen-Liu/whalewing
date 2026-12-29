@@ -38,18 +38,18 @@ async function team(options = {}) {
 const rosterNames = f => nodes(f.render()).filter(node => node.type === 'button' && node.props.className === 'ww-roster-item').map(node => text(nodes(node).find(child => child.props?.className === 'ww-roster-name')));
 const rosterLine = (f, name) => text(nodes(nodes(f.render()).find(node => node.type === 'button' && node.props.className === 'ww-roster-item' && text(node).includes(name))).find(node => node.type === 'small'));
 const library = f => nodes(f.render()).find(node => node.type === 'button' && String(node.props.className).includes('ww-roster-library')).props.onClick();
-const pane = (f, name) => nodes(f.render()).find(node => node.type === 'section' && node.props['aria-label'] === `${name}说的话`);
+const pane = (f, name) => nodes(f.render()).find(node => node.type === 'section' && node.props['aria-label'] === `${name}的工作区`);
 
 test('左栏只列在用的专家：等你审批的在前，写着在干什么；20 天没用的回了专家库；中间默认是第一位', async () => {
   const { f } = await team();
   assert.deepEqual(rosterNames(f), ['研发专家', '周报整理员']);
-  assert.equal(rosterLine(f, '研发专家'), '等你审批 · 修复导出乱码');
+  assert.equal(rosterLine(f, '研发专家'), '待审批 · 修复导出乱码');
   assert.equal(rosterLine(f, '周报整理员'), '2 天前用过');
   const dev = pane(f, '研发专家');
   assert.ok(dev, '中间默认是左栏第一位');
   const select = nodes(dev).find(node => node.type === 'select');
   assert.equal(select.props.value, 'dev-task', '默认打开手上那件事');
-  assert.deepEqual(nodes(select).filter(node => node.type === 'option').map(text), ['修复导出乱码 · 等你审批', '旧任务']);
+  assert.deepEqual(nodes(select).filter(node => node.type === 'option').map(text), ['修复导出乱码 · 待审批', '旧任务']);
   assert.equal(nodes(f.render()).some(node => text(node) === '小鲸助手' && node.props?.className === 'ww-roster-name'), false, '小鲸不在左栏');
 });
 
@@ -57,7 +57,7 @@ test('专家库按内置、我建的分组，在用的标“在用”；选用�
   const { f, marks } = await team();
   library(f);
   const groups = nodes(f.render()).filter(node => node.type === 'section' && node.props.className === 'ww-lib-group');
-  assert.deepEqual(groups.map(group => group.props['aria-label']), ['内置', '我建的']);
+  assert.deepEqual(groups.map(group => group.props['aria-label']), ['内置', '自定义']);
   const row = name => nodes(f.render()).find(node => node.type === 'li' && node.props.className === 'ww-lib-row' && text(node).includes(name));
   assert.match(text(row('研发专家')), /在用/);
   assert.match(text(row('测试专家')), /20 天前用过/);
@@ -102,7 +102,7 @@ test('小鲸对话里点派出去的任务：回到专家团队页，中间打�
 
 test('可选设置里改多久不用就回专家库', async () => {
   const { f, marks } = await team();
-  const select = nodes(f.render()).find(node => node.type === 'select' && nodes(node).some(option => option.type === 'option' && text(option) === '不自动放回'));
+  const select = nodes(f.render()).find(node => node.type === 'select' && nodes(node).some(option => option.type === 'option' && text(option) === '不自动归库'));
   assert.equal(select.props.value, '14');
   await select.props.onChange({ target: { value: '0' } });
   assert.deepEqual(marks, [['idleDays', 0]]);
@@ -130,7 +130,7 @@ test('还没有在用的专家时，中间说清专家的话会出现在这里�
   const f = await fixture();
   const welcome = nodes(f.render()).find(node => node.type === 'section' && node.props.className === 'ww-team-panel ww-team-welcome');
   assert.ok(welcome);
-  assert.match(text(welcome), /专家们说的话会出现在这里/);
+  assert.match(text(welcome), /专家对话与交付将显示在这里/);
   assert.ok(button(welcome, '打开小鲸'));
   assert.ok(button(welcome, '开始新任务'));
 });

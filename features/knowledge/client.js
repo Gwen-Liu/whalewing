@@ -687,7 +687,7 @@ export function createView(kit) {
     // 还有和新版不一样或不属于插件的，写明下次升级会换掉（每次读状态时现查）。悬停看文件清单。
     const edited = status?.bundle?.edited || [], replaced = status?.bundle?.replaced;
     const spaceCount = libraries.map(item => item.spaces.length ? t('librarySummary', { name: labelText(item.label), count: item.spaces.length }) : '').filter(Boolean);
-    const summary = !status ? t('preparing') : !status.initialized ? '' : [`${t('myLibrary')}在 ${status.root}`, ...spaceCount, replaced && `规则和模板已换成新版，原来的 ${replaced.files.length} 个文件另存在 ${replaced.folder}`, edited.length > 0 && `有 ${edited.length} 个规则或模板和新版不一样，插件下次更新会换成新版，原来的另存`, status.bundle?.issue && `规则和模板没能更新：${status.bundle.issue}，下次打开会再试`].filter(Boolean).join(' · ');
+    const summary = !status ? t('preparing') : !status.initialized ? '' : [`${t('myLibrary')}在 ${status.root}`, ...spaceCount, replaced && `内置规则和模板已更新，原 ${replaced.files.length} 个文件另存于 ${replaced.folder}`, edited.length > 0 && `有 ${edited.length} 个规则或模板与内置新版不一致，插件下次更新时会覆盖并另存原文件`, status.bundle?.issue && `规则和模板未能更新：${status.bundle.issue}，下次打开时将重试`].filter(Boolean).join(' · ');
     const bundleFiles = [...(replaced?.files || []), ...edited];
     const columns = [`${ribbonWidth}px`, dock.left && leftOpen && `${directorySplit.width}px`, dock.left && leftOpen && '1px', 'minmax(0,1fr)', dock.right && rightOpen && '1px', dock.right && rightOpen && `${sideWidth}px`].filter(Boolean).join(' ');
     body = h('section', { className: 'ww-knowledge' },

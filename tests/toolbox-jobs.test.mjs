@@ -40,9 +40,9 @@ test('员工的话加文件描述作为员工的消息：只有名字、类型�
   assert.match(text, /^对一下名单\n\n【办公工坊】这次放进来的文件（编号给 whalewing_toolbox 用）：/);
   assert.match(text, /- f1 发票01\.jpg（JPG，2\.4 MB，4032×3024）/);
   assert.match(text, /- f2 培训报名表\.xlsx（XLSX，48 KB；工作表「报名」，数据 86 行，表头：工号、姓名、部门）/);
-  assert.match(describeFile(files[2]), /员工粘贴的截图/);
+  assert.match(describeFile(files[2]), /用户粘贴的截图/);
   assert.equal(composeMessage({ text: '再压小一点', files: [] }), '再压小一点');
-  assert.match(composeMessage({ text: ' ', files: files.slice(0, 1) }), /^（员工没写要求，只放了文件）/);
+  assert.match(composeMessage({ text: ' ', files: files.slice(0, 1) }), /^（未填写具体要求，仅提供文件）/);
   assert.equal(jobTitle({ text: '把发票合成一个 PDF\n加页码', files: [] }), '把发票合成一个 PDF');
   assert.equal(jobTitle({ text: '', files }), '处理 发票01.jpg 等 3 个文件');
   assert.equal([...jobTitle({ text: '长'.repeat(60), files: [] })].length, 40);
@@ -278,7 +278,7 @@ test('和小鲸的对话里转过来的活：只在小鲸的主会话里能转�
   const exec = expert => ({ signal: new AbortController().signal, agent: { expert, session: { id: 'chat-7', header: { title: '11月报销' } } } });
   assert.match(await tool.execute({ request: '把 D:\报销 里的发票合成一个 PDF，加页码' }, exec('manager')), /已经转给办公工坊/);
   await assert.rejects(tool.execute({ request: '合成 PDF' }, exec('writing')), /只有小鲸的主会话能转给办公工坊/);
-  await assert.rejects(tool.execute({ request: '  ' }, exec('manager')), /request 写员工的原话/);
+  await assert.rejects(tool.execute({ request: '  ' }, exec('manager')), /request 须填写用户的原话/);
   const abort = new AbortController();
   const frames = broker.watchHandoffs(abort.signal)[Symbol.asyncIterator]();
   const { value } = await frames.next();
@@ -373,7 +373,7 @@ test('Office 转图片和旧格式转新格式：页面和小鲸的一单走同�
   const result = await officeUpgrade(services, [new File([new Uint8Array([1])], '合同.doc'), new File([new Uint8Array([1])], '销售.xls')]);
   assert.deepEqual(result.files.map(file => file.name), ['合同.docx', '销售.xlsx']);
   assert.equal(result.summary, '已用 DSH 自带的转换另存成新格式，共 2 个；这台电脑缺这些字体，用相近的字体代替了：方正仿宋、华文中宋');
-  await assert.rejects(officeUpgrade({}, [new File([], 'a.doc')]), /还没连上主机/);
+  await assert.rejects(officeUpgrade({}, [new File([], 'a.doc')]), /尚未连接 DSH 后台服务/);
   // 小鲸的用法表里两项都有，guide 能列出来。
   assert.ok(functionIds.has('office-images') && functionIds.has('office-upgrade'));
   assert.match(guideText('convert'), /office-upgrade 旧格式转新格式/);
@@ -463,11 +463,11 @@ test('小鲸转活时带上员工在对话里发的附件：只认 DSH 附件目
   const saved = join(root, 'v1', 'files', 'sha256-abcd');
   assert.deepEqual(checkAttachments([{ path: `"${saved}"`, name: '发票.pdf' }], root), [{ path: resolve(saved), name: '发票.pdf' }]);
   assert.deepEqual(checkAttachments(undefined, root), []);
-  assert.throws(() => checkAttachments([{ path: join(tmpdir(), 'secret.txt'), name: 'secret.txt' }], root), /不是员工在对话里发的附件/);
-  assert.throws(() => checkAttachments([{ path: join(root, '..', 'attachments-x', 'a'), name: 'a.pdf' }], root), /不是员工在对话里发的附件/, '名字像但不在附件目录里');
+  assert.throws(() => checkAttachments([{ path: join(tmpdir(), 'secret.txt'), name: 'secret.txt' }], root), /不是对话中提交的附件/);
+  assert.throws(() => checkAttachments([{ path: join(root, '..', 'attachments-x', 'a'), name: 'a.pdf' }], root), /不是对话中提交的附件/, '名字像但不在附件目录里');
   assert.throws(() => checkAttachments([{ path: 'v1/files/x', name: 'a.pdf' }], root), /完整路径/);
   assert.throws(() => checkAttachments([{ path: saved, name: join('子', 'a.pdf') }], root), /原文件名/);
-  assert.throws(() => checkAttachments([{ path: saved, name: 'a.pdf' }], undefined), /不是员工在对话里发的附件/, '拿不到附件目录时一律不认');
+  assert.throws(() => checkAttachments([{ path: saved, name: 'a.pdf' }], undefined), /不是对话中提交的附件/, '拿不到附件目录时一律不认');
   assert.throws(() => checkAttachments(Array.from({ length: 21 }, () => ({ path: saved, name: 'a.pdf' })), root), /最多 20 个/);
   const broker = new ToolboxBroker();
   const tool = toolboxHandoffDefinition({ whalewingExperts: { selectedFor: () => 'manager' } }, broker, () => root);
@@ -483,7 +483,7 @@ test('小鲸转活时带上员工在对话里发的附件：只认 DSH 附件目
     const linked = await symlink(outside, join(attRoot, 'link'), 'junction').then(() => true, () => false);
     if (linked) assert.throws(() => checkAttachments([{ path: join(attRoot, 'link', 'secret.txt'), name: 'secret.txt' }], attRoot), /指向附件目录外的链接/);
   } finally { await rm(realBase, { recursive: true, force: true }); }
-  await assert.rejects(tool.execute({ request: '改成一寸', attachments: [{ path: join(tmpdir(), 'x.jpg'), name: 'x.jpg' }] }, exec), /不是员工在对话里发的附件/);
+  await assert.rejects(tool.execute({ request: '改成一寸', attachments: [{ path: join(tmpdir(), 'x.jpg'), name: 'x.jpg' }] }, exec), /不是对话中提交的附件/);
   assert.match(await tool.execute({ request: '做一个二维码' }, exec), /这次没带附件/);
   const abort = new AbortController();
   const { value } = await broker.watchHandoffs(abort.signal)[Symbol.asyncIterator]().next();

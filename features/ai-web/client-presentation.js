@@ -3,7 +3,7 @@
 export const zh = {
   "aiWebSessionTitle": "AI 网页",
   "aiWeb": "AI 网页",
-  "browserMissing": "DSH 内置浏览器还没就绪，请在「插件」页启用浏览器后重试"
+  "browserMissing": "DSH 内置浏览器尚未就绪，请在「插件」页启用浏览器后重试"
 };
 export const styles = [
 `
@@ -34,11 +34,11 @@ export const styles = [
 // 专属错误只解释本领域；输入原文与公共运输错误由共用呈现机制处理。
 export const errors = {
   "AI_WEB_UNAVAILABLE": [
-    "DSH 内置浏览器还没就绪（DSH 设置问题）",
+    "DSH 内置浏览器尚未就绪（DSH 设置问题）",
     "请在 DSH「插件」页启用浏览器后重试"
   ],
   "BROWSER_MISSING": [
-    "DSH 内置浏览器还没就绪（DSH 设置问题）",
+    "DSH 内置浏览器尚未就绪（DSH 设置问题）",
     "请在 DSH「插件」页启用浏览器后重试"
   ],
   "AI_WEB_BUILTIN": [

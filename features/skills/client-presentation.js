@@ -10,7 +10,7 @@ export const zh = {
   "skillToggled": "技能状态已更新",
   "skillSaved": "技能已保存",
   "skills": "技能中心",
-  "emptySkills": "还没有技能。点右上角“添加”新建或上传，或到“发现”里从 skills.sh 装",
+  "emptySkills": "还没有技能。点击右上角「添加」新建或上传，或在「发现」中浏览技能市场安装",
   "candidate": "候选",
   "disable": "停用技能",
   "restoreSkill": "恢复技能",
@@ -40,10 +40,10 @@ export const zh = {
   "evolution": "知识提炼",
   "catalogued": "已入库",
   "skillMissing": "此技能已不存在，请刷新技能库",
-  "skillReadback": "没能确认保存结果，当前内容还在；请重新读取已保存的版本",
+  "skillReadback": "未能确认保存结果，当前内容已保留；请点击「加载已保存版本」核对",
   "skillLoadSaved": "加载已保存版本",
-  "skillConfirmRemove": "删除这项用户技能？",
-  "skillConfirmReset": "清除个人修改并恢复系统原件？",
+  "skillConfirmRemove": "确认删除这项个人技能？删除后将从技能库移除，不会影响历史会话。",
+  "skillConfirmReset": "确认清除个人修改并恢复系统原件？你的自定义修改将被覆盖。",
   "skillBuiltinHelp": "系统原件保留；编辑会创建个人修改，之后可以重置",
   "skillBaseUpdatedShort": "原件已更新",
   "skillBaseUpdated": "系统原件已随插件更新。你的修改照常生效；想改用新版，点“恢复系统原件”。",
@@ -124,7 +124,7 @@ export const errors = {
   ],
   "SKILL_STALE": [
     "这项内容刚在别处被修改过（数据已变化）",
-    "你的修改仍在编辑区，请先「重新读取」查看最新内容，再决定如何保存"
+    "你的修改仍在编辑区，请先点「加载已保存版本」查看最新内容，再决定如何保存"
   ],
   "SKILL_ORIGIN": [
     "系统内置的内容不能直接这样修改",
@@ -147,13 +147,13 @@ errors.MCP_INPUT = ["MCP 的设置没填完整（填写问题）", "远程服务
 errors.MCP_SECRET = ["有密钥还没填（填写问题）", "第一次保存要把标了“密钥”的项都填上"];
 errors.MCP_NO_CREDENTIALS = ["DSH 的凭据库没有加载，带密钥的 MCP 存不了（DSH 配置问题）", "在 DSH 插件页确认凭据相关的内置插件开着，重启 DSH 后再试"];
 errors.MCP_MISSING = ["这个 MCP 已经删掉了", "刷新一下列表"];
-errors.MCP_DISABLED = ["这个 MCP 已断开", "先点“连接”"];
+errors.MCP_DISABLED = ["这个 MCP 已停用", "请先点「启用」"];
 errors.MCP_CLOSED = ["MCP 暂时读不了（插件正在启动或关闭）", "稍等一下点“重试”"];
 errors.SKILL_EXISTS = ["已经有同名的技能（没有覆盖）", "要换成新的，先在“我的”里删掉原来那个再装"];
 errors.MARKET_NETWORK = ["连不上 skills.sh（网络问题）", "检查网络后点“重试”；skills.sh 在国内一般能直连"];
 errors.MARKET_BUSY = ["skills.sh 说请求太频繁", "过一分钟再试"];
 errors.MARKET_MISSING = ["skills.sh 上找不到这项技能了", "可能被作者删掉或改了名，换一个搜搜"];
-errors.MARKET_CHANGED = ["这项技能在 skills.sh 上刚更新过", "关掉重新打开看一眼新版本再装"];
+errors.MARKET_CHANGED = ["这项技能在 skills.sh 上刚更新过", "请关闭后重新打开，预览新版内容后再安装"];
 errors.MARKET_REPLY = ["skills.sh 返回的内容不完整或读不懂", "稍后重试；一直这样的话可能是它改版了，请反馈给鲸翼"];
 errors.PACK_FORMAT = ["这不是能装的插件包（填写问题）", "插件包要打包成 .zip，最上层有 .claude-plugin/plugin.json"];
 errors.PACK_NAME = ["插件包的名称不合规（填写问题）", "plugin.json 里的 name 只用英文小写字母、数字和短横线"];
@@ -166,7 +166,7 @@ errors.PACK_BUSY = ["GitHub 说请求太频繁", "过几分钟再试"];
 errors.PACK_REPLY = ["插件包市场的清单读不懂", "稍后重试；一直这样请反馈给这个市场的作者"];
 errors.PACK_SOURCE = ["这个插件包鲸翼暂时装不了", "它放在 GitHub 以外的地方，或者要用命令行装"];
 errors.PACK_STALE = ["预览已经过期了", "关掉重新打开这个包再装"];
-errors.PACK_CHANGED = ["插件包的内容刚变了", "关掉重新打开看一眼再装"];
+errors.PACK_CHANGED = ["插件包的内容刚变了", "请关闭后重新打开，预览最新内容后再安装"];
 errors.PACK_MCP_MISSING = ["有 MCP 的密钥还没填（填写问题）", "填上，或者取消勾选那个 MCP"];
 errors.PACK_INPUT = ["插件包市场的地址不对（填写问题）", "填 GitHub 仓库，比如 owner/repo"];
 export const inputCodes = [

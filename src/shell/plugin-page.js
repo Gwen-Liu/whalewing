@@ -60,7 +60,7 @@ export function createBundleTitles(ctx, { deadline = 10_000, notify = () => {} }
       if (dirty && active && !disposed) refresh();
     });
   }
-  ctx.inject(['remote.pluginManager'], scope => {
+  ctx.inject(['remote:pluginManager'], scope => {
     remote = scope.remote.pluginManager; invalidate(); refresh();
     scope.effect(() => () => { remote = undefined; invalidate(); });
   });

@@ -1,6 +1,6 @@
 # 办公工坊与 AI 网页
 
-员工把文件放进办公工坊、说要什么结果，交给小鲸：小鲸挑功能项、填设置，页面在本机处理，不上传文件、不覆盖原件（2026-11-12 改版）。小鲸那一侧在 [features/toolbox](../../features/toolbox)：主机工具 `whalewing_toolbox`、请求台和对话转交。
+用户把文件放进办公工坊、说要什么结果，交给小鲸：小鲸挑功能项、填设置，页面在本机处理，不上传文件、不覆盖原件（2026-11-12 改版）。小鲸那一侧在 [features/toolbox](../../features/toolbox)：主机工具 `whalewing_toolbox`、请求台和对话转交。
 
 ## 分类与功能项
 
@@ -31,10 +31,10 @@ PDF 压缩在 [pdf.js](pdf.js) 的 `compressPdf`：用 pdf-lib 遍历图片对�
 | 文件 | 内容 |
 |---|---|
 | [workshop.js](workshop.js) | 办公工坊页：输入框、每一单的步骤和结果、调整、框位置、对话转来的活 |
-| [recipes.js](recipes.js) | “最近做过”：做好的一单记下做法（功能项、设置、文件怎么往下传），换上新文件照原样再做一遍；记在本机，只有做法和文件名 |
-| [read-gate.js](read-gate.js) | 小鲸看文件内容前先问员工：按文件记住允许、只这一次、不给看、久等不点、请求撤回，和这一单上的记录文字 |
+| [recipes.js](recipes.js) | “最近处理记录”：做好的一单记下做法（功能项、设置、文件怎么往下传），换上新文件照原样再做一遍；记在本机，只有做法和文件名 |
+| [read-gate.js](read-gate.js) | 小鲸看文件内容前先问用户：按文件记住允许、只这一次、拒绝读取、久等不点、请求撤回，和这一单上的记录文字 |
 | [result-outline.js](result-outline.js) | 做出来的新文件怎么告诉小鲸：没见过的工作表名和表头只给个数，“第 2 张工作表”换回真名字 |
-| [workshop-exec.js](workshop-exec.js) | 替小鲸执行功能项：编号和 options 换成 Worker 请求，音视频先在主线程准备，员工要求时读内容 |
+| [workshop-exec.js](workshop-exec.js) | 替小鲸执行功能项：编号和 options 换成 Worker 请求，音视频先在主线程准备，用户要求时读内容 |
 | [model-specs.js](model-specs.js) | 给小鲸看的功能项用法（输入、options、做出什么），和 Worker 读的设置一致 |
 | [views.js](views.js) | “全部功能项”右侧抽屉（分类一行一个、默认收起，展开是功能项标签；搜索）、功能项窗口（左侧功能项、右侧操作）、框选控件、任务运行器 |
 | [worker.js](worker.js) | Worker 入口，按功能项 id 分派到下列模块 |

@@ -158,8 +158,8 @@ test('照员工情况挑的一期：第一条写了关联的当头条并写“�
     assert.ok(await isCentered(page, detail), '居中弹框');
     assert.match(await textOf(detail), new RegExp(`${period} 第 1 条的一句话说明。`));
     await detail.getByRole('button', { name: '关闭' }).first().click();
-    if (period === today) assert.match(await summary(page), /^今天这一期 8 条资讯，看过 1 条 · 存下 0 条 · 书里划线 0 条$/);
-    else assert.equal(await summary(page), `今天这一期还没出，下面是 ${short(period)} 那一期 · 存下 0 条 · 书里划线 0 条`);
+    if (period === today) assert.match(await summary(page), /^本期 8 条资讯 · 已读 1 条 · 已剪藏 0 条 · 划线 0 条$/);
+    else assert.equal(await summary(page), `本期尚未生成，当前显示 ${short(period)} 期 · 已剪藏 0 条 · 划线 0 条`);
     // 换领域：标题旁的领域小片。
     const fields = pane(page, 'news').getByRole('group', { name: '看哪个领域' });
     assert.deepEqual(await fields.getByRole('button').allInnerTexts(), [news.fieldName, mine.fieldName]);
@@ -179,16 +179,16 @@ test('存一条：点快讯的书签，居中小弹窗里写一句为什么存�
   await withPage(browser, t, async ({ page, errors }) => {
     await openReading(page);
     const row = pane(page, 'news').locator('.ww-read-q').first();
-    await row.getByRole('button', { name: '存一条' }).click();
-    const dialog = modal(page, '存进知识积累的收件箱');
+    await row.getByRole('button', { name: '剪藏到收件箱' }).click();
+    const dialog = modal(page, '剪藏到收件箱');
     await dialog.waitFor();
     assert.ok(await isCentered(page, dialog), '居中弹窗');
     assert.match(await textOf(dialog), new RegExp(title));
-    await dialog.getByLabel('为什么存？写一句，可以不写').fill('下周对交付表时试试');
-    await dialogButton(dialog, '存进收件箱').click();
-    const note = toast(page, `已存进知识积累的收件箱：《网页 - ${title}》`, 'success');
+    await dialog.getByLabel('保存说明（选填）').fill('下周对交付表时试试');
+    await dialogButton(dialog, '剪藏到收件箱').click();
+    const note = toast(page, `已剪藏到知识积累收件箱：《网页 - ${title}》`, 'success');
     await note.waitFor();
-    await note.getByRole('button', { name: '去知识积累看' }).waitFor();
+    await note.getByRole('button', { name: '打开知识积累' }).waitFor();
     const text = fs.readFileSync(file, 'utf8');
     assert.match(text, /^---\ntype: capture\nstatus: inbox\nsource_type: web\n/);
     assert.match(text, new RegExp(`url: "https://example.com/${news.fieldId}/${period}/1"`));
@@ -196,11 +196,11 @@ test('存一条：点快讯的书签，居中小弹窗里写一句为什么存�
     assert.match(text, new RegExp(`每日阅读给的说明（不是你的话，读过原文后可以改）：${period} 第 1 条的一句话说明。`));
     assert.match(text, /- \[ \] 转为来源笔记/);
     await closeToasts(page);
-    const saved = row.getByRole('button', { name: '已存，点开看存在哪' });
+    const saved = row.getByRole('button', { name: '已剪藏，点击查看保存位置' });
     assert.equal(await saved.getAttribute('aria-pressed'), 'true');
-    assert.match(await summary(page), /存下 1 条/);
+    assert.match(await summary(page), /已剪藏 1 条/);
     await saved.click();
-    await toast(page, `这一条存在收件箱的《网页 - ${title}》里`, 'info').waitFor();
+    await toast(page, `该条目已剪藏至收件箱：《网页 - ${title}》`, 'info').waitFor();
     assert.equal(readReading().captures.length, 1);
     assert.deepEqual(errors, []);
   });
@@ -211,14 +211,14 @@ test('告诉它想看什么：点“按《关于我》挑”说明这一期怎�
   resetShelf(); writeReading();
   await withPage(browser, t, async ({ page, errors }) => {
     await openReading(page);
-    await pane(page, 'news').getByRole('button', { name: '按《关于我》挑' }).click();
-    const dialog = modal(page, '这一期怎么挑的');
+    await pane(page, 'news').getByRole('button', { name: '个性化推荐已开启' }).click();
+    const dialog = modal(page, '个性化推荐设置');
     await dialog.waitFor();
-    assert.match(await textOf(dialog.locator('.ww-confirm-body')), /这一期是按你的《关于我》挑的/);
-    assert.equal(await dialogButton(dialog, '告诉它').isDisabled(), true, '没写时不能点');
-    await dialog.getByLabel('明天想多看点什么').fill('多来点和排产、质检有关的');
-    await dialogButton(dialog, '告诉它').click();
-    await toast(page, `记下了，写进了“${news.fieldName}”的关注描述，下一期开始用`, 'success').waitFor();
+    assert.match(await textOf(dialog.locator('.ww-confirm-body')), /本期已按你的《关于我》进行筛选和排序/);
+    assert.equal(await dialogButton(dialog, '保存关注偏好').isDisabled(), true, '没写时不能点');
+    await dialog.getByLabel('补充下一期想多关注的方向').fill('多来点和排产、质检有关的');
+    await dialogButton(dialog, '保存关注偏好').click();
+    await toast(page, `已保存关注偏好，已追加到“${news.fieldName}”的关注描述，下一期开始生效`, 'success').waitFor();
     await dialog.waitFor({ state: 'detached' });
     await closeToasts(page);
     await board(page).locator('.ww-pagehead').getByRole('button', { name: '阅读设置', exact: true }).click();
@@ -238,7 +238,7 @@ test('上周回顾：今日资讯标题旁切到“上周回顾”，列出挑�
     await head.getByRole('button', { name: '上周回顾', exact: true }).click();
     assert.equal(await head.locator('h3').innerText(), '上周回顾');
     assert.deepEqual(await pane(page, 'news').locator('.ww-read-q .ww-read-q-t').allInnerTexts(), weekPicks.map(pick => pick.title));
-    assert.match(await textOf(pane(page, 'news').locator('.ww-read-wkme')), /^上周你存了 0 条，划了 0 条线。每周思考周一早上会读收件箱，结果写在周记里。 去看周记$/);
+    assert.match(await textOf(pane(page, 'news').locator('.ww-read-wkme')), /^上周你剪藏了 0 条，划线 0 条。每周思考周一早上会整理收件箱，结果写在周记里。 去看周记$/);
     await assertOneScreen(page, 'board', '上周回顾');
     await head.getByRole('button', { name: '这一期', exact: true }).click();
     assert.equal(await pane(page, 'news').locator('.ww-read-lead').count(), 1);
@@ -261,7 +261,7 @@ test('翻到前一期：日期、资讯和技巧换成那一期的，接着读�
     await stepper.getByRole('button', { name: '前一期' }).click();
     await page.waitForFunction(label => document.querySelector('.ww-pagehead .ww-read-stepper b')?.textContent === label, dateLabel(previous));
     assert.equal(await pane(page, 'news').locator('.ww-read-lead-t').innerText(), newsTitle(news.fieldName, previous, 0));
-    assert.equal(await summary(page), `${short(previous)} 那一期，3 条资讯`);
+    assert.equal(await summary(page), `${short(previous)} 期 · 共 3 条资讯`);
     assert.equal(await pane(page, 'tip').locator('.ww-read-tipcard h4').innerText(), tipTitle(previous, featuredTip(previous, 2)), '技巧也是那一天的');
     await pane(page, 'book').waitFor();
     await assertOneScreen(page, 'board', '前一期');
@@ -283,7 +283,7 @@ test('今日一招：“让小鲸试一下”把技巧的标题和做法放进�
     const tips = pane(page, 'tip'), tip = tipTitle(period, featuredTip(period, 3));
     assert.equal(await tips.locator('.ww-read-tipcard h4').innerText(), tip);
     assert.equal(await tips.locator('.ww-read-tipcard').count(), 1, '左右两栏时一次显示一张');
-    await tips.getByRole('button', { name: '让小鲸试一下' }).click();
+    await tips.getByRole('button', { name: '将提问填入小鲸的输入框' }).click();
     await toast(page, '讨论提议已放入输入框，可编辑后发送', 'success').waitFor();
     const draft = (await composer(page).innerText()).trim();
     assert.ok(draft.startsWith(`我想照这个办法试一次：${tip}。`), draft);
@@ -298,7 +298,7 @@ test('今日一招：“让小鲸试一下”把技巧的标题和做法放进�
     await usage.click();
     assert.equal(await usage.locator('.ww-read-dot').count(), 0);
     assert.equal(await tips.locator('.ww-read-tipcard h4').innerText(), usageOfDay(today).title);
-    assert.match(await textOf(tips.locator('.ww-read-tipcard')), /随鲸翼带的，不用模型/);
+    assert.match(await textOf(tips.locator('.ww-read-tipcard')), /内置使用技巧，无需调用模型/);
     await tips.getByRole('button', { name: '换一条' }).click();
     const next = usageOfDay(today, 1);
     assert.equal(await tips.locator('.ww-read-tipcard h4').innerText(), next.title);
@@ -350,14 +350,14 @@ test('划线：阅读器里选中一句话点“划线并写一句”，这句�
     const picked = await selectText(page, '起点第 1 段', 8, 16);
     const bar = reader(page).locator('.ww-book-selbar');
     await bar.waitFor();
-    assert.deepEqual(await bar.getByRole('button').allInnerTexts(), ['划线', '划线并写一句']);
-    await bar.getByRole('button', { name: '划线并写一句' }).click();
-    await toast(page, '已划线。留在每日阅读里，过几天会在回顾里再见到它', 'success').waitFor();
-    const input = bar.getByPlaceholder('用自己的话写一句');
+    assert.deepEqual(await bar.getByRole('button').allInnerTexts(), ['划线', '划线并添加批注']);
+    await bar.getByRole('button', { name: '划线并添加批注' }).click();
+    await toast(page, '已划线，保存在每日阅读中，后续会在回顾中出现', 'success').waitFor();
+    const input = bar.getByPlaceholder('输入批注内容');
     await input.waitFor();
     await input.fill('读书时先看这一段在说什么');
     await input.press('Enter');
-    const noted = toast(page, `记下了。在知识积累里新建了《书籍 - ${bookTitle}》，这句话写在“我的理解与批注”里`, 'success');
+    const noted = toast(page, `批注已保存，已在知识积累新建《书籍 - ${bookTitle}》并写入「我的理解与批注」`, 'success');
     await noted.waitFor();
     await bar.waitFor({ state: 'detached' });
     assert.deepEqual(await painted(page), [0, 1], '这句画上了底色（写了话的那一种）');
@@ -374,9 +374,9 @@ test('划线：阅读器里选中一句话点“划线并写一句”，这句�
     await reader(page).getByRole('button', { name: '划线 1 条' }).click();
     const list = reader(page).locator('.ww-book-marks');
     assert.equal(await list.locator('blockquote').innerText(), picked);
-    assert.equal(await textOf(list.locator('.ww-read-mine')), '我写的：读书时先看这一段在说什么');
+    assert.equal(await textOf(list.locator('.ww-read-mine')), '我的批注：读书时先看这一段在说什么');
     await list.getByRole('button', { name: '来源笔记' }).click();
-    await toast(page, `你写的话记在知识积累的《书籍 - ${bookTitle}》里`, 'info').waitFor();
+    await toast(page, `批注保存在知识积累的《书籍 - ${bookTitle}》中`, 'info').waitFor();
     await closeToasts(page);
     // 反例：和已有的划线重叠时不收，说明先取消原来那条。
     await selectText(page, '起点第 1 段', 12, 16);
@@ -397,7 +397,7 @@ test('划线：阅读器里选中一句话点“划线并写一句”，这句�
     await reader(page).getByRole('button', { name: '关闭' }).click();
     await reader(page).waitFor({ state: 'detached' });
     await page.waitForFunction(() => /划线 1 条/.test(document.querySelector('.ww-read-bookrow')?.textContent ?? ''));
-    assert.match(await summary(page), /书里划线 1 条/);
+    assert.match(await summary(page), /划线 1 条/);
     assert.deepEqual(errors, []);
   });
 });
@@ -416,8 +416,8 @@ test('同名书：已有旧笔记时另存，划线面板显示真正写入的�
     await reader(page).locator('.ww-rendered p').first().waitFor();
     await selectText(page, '起点第 1 段', 8, 16);
     const bar = reader(page).locator('.ww-book-selbar');
-    await bar.getByRole('button', { name: '划线并写一句' }).click();
-    const input = bar.getByPlaceholder('用自己的话写一句');
+    await bar.getByRole('button', { name: '划线并添加批注' }).click();
+    const input = bar.getByPlaceholder('输入批注内容');
     await input.fill('仅属于新版本');
     await input.press('Enter');
     await toast(page, '同名旧笔记保留原样', 'success').waitFor();
@@ -428,10 +428,10 @@ test('同名书：已有旧笔记时另存，划线面板显示真正写入的�
     await closeToasts(page);
     await reader(page).getByRole('button', { name: '划线 1 条' }).click();
     await reader(page).getByRole('button', { name: '来源笔记' }).click();
-    const location = toast(page, `你写的话记在知识积累的《${path.basename(separate, '.md')}》里`, 'info');
+    const location = toast(page, `批注保存在知识积累的《${path.basename(separate, '.md')}》中`, 'info');
     await location.waitFor();
     await location.evaluate(element => Promise.all(element.getAnimations().map(animation => animation.finished)));
-    assert.ok(await location.getByRole('button', { name: '去知识积累看' }).isVisible());
+    assert.ok(await location.getByRole('button', { name: '打开知识积累' }).isVisible());
     t.diagnostic(`截图：${await shot('同名书来源笔记')}`);
     assert.deepEqual(errors, []);
   });
@@ -449,21 +449,21 @@ test('回顾：两天前划的线今天到期，首页显示原文和出处；�
     await page.reload();
     await openReading(page);
     const review = pane(page, 'rv');
-    assert.equal(await textOf(review.locator('.ww-read-head small')), '以前划的线，今天还有 1 条');
+    assert.equal(await textOf(review.locator('.ww-read-head small')), '历史划线 · 今日待回顾 1 条');
     assert.equal(await review.locator('blockquote').innerText(), text);
-    assert.equal(await textOf(review.locator('.ww-read-mine')), '我写的：回头看这句还成立吗');
-    assert.equal(await textOf(review.locator('.ww-read-from')), `《${bookTitle}》第 1 章 · ${short(beijingDate(Date.parse(at)))}划的`);
+    assert.equal(await textOf(review.locator('.ww-read-mine')), '我的批注：回头看这句还成立吗');
+    assert.equal(await textOf(review.locator('.ww-read-from')), `《${bookTitle}》第 1 章 · ${short(beijingDate(Date.parse(at)))}划线`);
     await assertOneScreen(page, 'board', '有书有回顾');
     t.diagnostic(`截图：${await shot('有书有回顾')}`);
     await review.getByRole('button', { name: '去原文' }).click();
     await reader(page).locator('.ww-rendered p').first().waitFor();
     await page.waitForFunction(() => (CSS.highlights.get('ww-book-mark-noted')?.size ?? 0) === 1);
-    // 点在划线上：浮出“改这句 / 取消划线”。
+    // 点在划线上：浮出“编辑批注 / 取消划线”。
     const spot = await page.evaluate(() => { const [range] = [...CSS.highlights.get('ww-book-mark-noted')]; const box = range.getClientRects()[0]; return { x: box.left + 24, y: box.top + box.height / 2 }; });
     await page.mouse.click(spot.x, spot.y);
     const bar = reader(page).locator('.ww-book-selbar');
     await bar.waitFor();
-    assert.deepEqual(await bar.getByRole('button').allInnerTexts(), ['改这句', '取消划线']);
+    assert.deepEqual(await bar.getByRole('button').allInnerTexts(), ['编辑批注', '取消划线']);
     await page.keyboard.press('Escape');
     await bar.waitFor({ state: 'detached' });
     assert.equal(await reader(page).count(), 1, 'Esc 先收起小条，阅读器还开着');
@@ -471,7 +471,7 @@ test('回顾：两天前划的线今天到期，首页显示原文和出处；�
     await reader(page).waitFor({ state: 'detached' });
     await review.getByRole('button', { name: '看过了' }).click();
     await review.locator('.ww-read-blank').waitFor();
-    assert.match(await textOf(review.locator('.ww-read-blank')), /^今天的回顾看完了。 再来几条$/);
+    assert.match(await textOf(review.locator('.ww-read-blank')), /^今天的回顾看完了。 回顾更多划线$/);
     assert.deepEqual(readReading().highlights[0].seen, [today]);
     assert.deepEqual(errors, []);
   });
@@ -488,7 +488,7 @@ test('阅读设置：五个开关的默认值；关掉“鲸翼的用法”首�
       await set.waitFor();
       assert.equal(await page.locator('.ww-cards > .ww-pagehead h2').innerText(), '阅读设置');
       const box = name => set.getByRole('checkbox', { name: new RegExp(`^${name}`) });
-      assert.deepEqual(await Promise.all(['按我的情况来挑', '也带上最近 7 天的日记', '今日一招里放鲸翼的用法', '周一出上周回顾'].map(name => box(name).isChecked())), [true, false, true, true]);
+      assert.deepEqual(await Promise.all(['启用个性化推荐（使用《关于我》）', '也带上最近 7 天的日记', '今日一招里放鲸翼的用法', '周一出上周回顾'].map(name => box(name).isChecked())), [true, false, true, true]);
       assert.equal(await set.getByRole('button', { name: '2 条' }).getAttribute('aria-pressed'), 'true');
       t.diagnostic(`截图：${await shot('阅读设置')}`);
       // 开关点了先存、存好才变：所以用点击，再等提示。
@@ -496,9 +496,9 @@ test('阅读设置：五个开关的默认值；关掉“鲸翼的用法”首�
       await toast(page, '阅读设置已保存', 'success').waitFor();
       assert.equal(await box('今日一招里放鲸翼的用法').isChecked(), false);
       await closeToasts(page);
-      await box('按我的情况来挑').click();
+      await box('启用个性化推荐（使用《关于我》）').click();
       await toast(page, '阅读设置已保存', 'success').waitFor();
-      assert.equal(await box('按我的情况来挑').isChecked(), false);
+      assert.equal(await box('启用个性化推荐（使用《关于我》）').isChecked(), false);
       await closeToasts(page);
       assert.equal(await box('也带上最近 7 天的日记').isDisabled(), true, '上一项关着时这一项不能点');
       await set.getByRole('button', { name: '3 条' }).click();
@@ -507,7 +507,7 @@ test('阅读设置：五个开关的默认值；关掉“鲸翼的用法”首�
       await closeToasts(page);
       await page.getByRole('button', { name: '返回每日阅读' }).click();
       await pane(page, 'news').waitFor();
-      await pane(page, 'news').getByRole('button', { name: '没读《关于我》' }).waitFor();
+      await pane(page, 'news').getByRole('button', { name: '个性化推荐已关闭' }).waitFor();
       assert.equal(await pane(page, 'tip').getByRole('button', { name: /鲸翼的用法/ }).count(), 0);
       assert.equal(await pane(page, 'tip').locator('.ww-read-tipcard').count(), 1);
       assert.deepEqual(errors, []);

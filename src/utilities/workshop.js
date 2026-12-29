@@ -31,8 +31,8 @@ export const findPath = text => {
   return value.length > 3 ? value.replace(/\\+$/, '') : value;
 };
 const statusText = {
-  answered: '问过你了', framed: '框好了，交给小鲸接着做', sending: '正在交给小鲸…', thinking: '小鲸在看你的要求和文件…', asking: '小鲸有个问题要问你', permit: '等你点头', need: '等你框一下要处理的位置',
-  done: '做完了 · 原文件没动', error: '出错了', interrupted: '被停下了', incomplete: '没做完（小鲸的输出写满了）', unknown: '结果不明',
+  answered: '已回复', framed: '已确认区域，等待小鲸继续处理', sending: '正在提交给小鲸…', thinking: '小鲸正在分析要求与文件描述…', asking: '等待你的答复', permit: '等待文件读取授权', need: '请框选处理区域',
+  done: '已完成 · 原文件未修改', error: '执行失败', interrupted: '已中断', incomplete: '未完成（小鲸的输出已达上限）', unknown: '结果未知',
 };
 
 export function createWorkshopView(React, { workerSource, ToolboxView, RegionPicker, validateResult, services = {}, platform = globalThis }) {
@@ -79,7 +79,7 @@ export function createWorkshopView(React, { workerSource, ToolboxView, RegionPic
 
   function FileChip({ file, onRemove }) {
     return h('span', { className: 'ww-ws-file' }, h('b', null, fileType(file.name).toUpperCase().slice(0, 4)), h('span', { title: file.name }, file.name), file.size !== undefined && h('small', null, sizeText(file.size)),
-      onRemove && h('button', { type: 'button', onClick: onRemove, 'aria-label': `拿掉 ${file.name}` }, '×'));
+      onRemove && h('button', { type: 'button', onClick: onRemove, 'aria-label': `移除 ${file.name}` }, '×'));
   }
 
   /**
@@ -111,24 +111,24 @@ export function createWorkshopView(React, { workerSource, ToolboxView, RegionPic
       set(problems.length ? { source: path, error: problems.join('；') } : null);
     };
     if (!state || state.source !== path) return h('div', { className: 'ww-ws-pathbox' }, h('div', { className: 'ww-ws-bar' },
-      h('span', { className: 'ww-ws-pathname', title: path }, `认出了路径 ${path}`), h('span', { className: 'grow' }),
+      h('span', { className: 'ww-ws-pathname', title: path }, `已识别路径 ${path}`), h('span', { className: 'grow' }),
       h('button', { type: 'button', className: 'ww-chip', onClick: list }, '读取')));
-    if (state.loading) return h('div', { className: 'ww-ws-pathbox', role: 'status' }, `正在读 ${path}…`);
+    if (state.loading) return h('div', { className: 'ww-ws-pathbox', role: 'status' }, `正在读取 ${path}…`);
     if (state.error) return h('div', { className: 'ww-ws-pathbox' }, h('div', { className: 'ww-ws-bar' },
       h('span', { className: 'ww-ws-path', role: 'alert' }, state.error), h('span', { className: 'grow' }),
       h('button', { type: 'button', className: 'ww-chip', onClick: list }, '重新读取')));
     const { listing, picked } = state;
     const files = listing.entries.filter(entry => !entry.folder), folders = listing.entries.length - files.length;
     const toggle = (name, on) => setState(current => { const next = new Set(current.picked); if (on) next.add(name); else next.delete(name); return { ...current, picked: next }; });
-    const summary = listing.kind === 'file' ? '要放进来的文件' : [`${listing.path} 里有 ${files.length} 个文件`, folders && `${folders} 个子文件夹（不进去读，要处理里面的文件就贴那个文件夹的路径）`, listing.truncated && '只列了前 500 项'].filter(Boolean).join('，');
+    const summary = listing.kind === 'file' ? '待导入的文件' : [`${listing.path} 中有 ${files.length} 个文件`, folders && `${folders} 个子文件夹（不会递归读取，如需处理子文件夹内文件请粘贴该路径）`, listing.truncated && '仅列出前 500 项'].filter(Boolean).join('，');
     return h('div', { className: 'ww-ws-pathbox' },
-      h('div', { className: 'ww-ws-hint' }, `${summary}；勾好放进来，最多再放 ${room} 个。`),
+      h('div', { className: 'ww-ws-hint' }, `${summary}；勾选后导入，最多再导入 ${room} 个。`),
       files.length ? h('div', { className: 'ww-ws-pathlist' }, files.map(entry => h('label', { key: entry.name, className: 'ww-choice' },
         h('input', { type: 'checkbox', checked: picked.has(entry.name), disabled: state.reading || tooBig(entry) || (!picked.has(entry.name) && picked.size >= room), onChange: event => toggle(entry.name, event.target.checked) }),
-        h('span', null, entry.name, h('small', null, tooBig(entry) ? `${sizeText(entry.size)} · 超过 25 MiB，放不进来` : sizeText(entry.size)))))) : h('div', { className: 'ww-ws-hint' }, '这一层没有文件。'),
+        h('span', null, entry.name, h('small', null, tooBig(entry) ? `${sizeText(entry.size)} · 超过 25 MiB，无法导入` : sizeText(entry.size)))))) : h('div', { className: 'ww-ws-hint' }, '当前目录下没有文件。'),
       h('div', { className: 'ww-ws-bar' }, h('span', { className: 'grow' }),
         h('button', { type: 'button', onClick: () => setState(null), disabled: state.reading }, '取消'),
-        h('button', { type: 'button', className: 'ww-primary', disabled: state.reading || !picked.size, onClick: take }, state.reading ? '正在读…' : `放进来（${picked.size} 个）`)));
+        h('button', { type: 'button', className: 'ww-primary', disabled: state.reading || !picked.size, onClick: take }, state.reading ? '正在读取…' : `导入文件（${picked.size} 个）`)));
   }
 
   function Composer({ draft, setDraft, onSend, busy, placeholder, big, api }) {
@@ -150,12 +150,12 @@ export function createWorkshopView(React, { workerSource, ToolboxView, RegionPic
         onPaste: event => { const files = [...(event.clipboardData?.files ?? [])]; if (files.length) { event.preventDefault(); add(files, true); } },
         onKeyDown: event => { if (event.key === 'Enter' && !event.shiftKey && !event.nativeEvent?.isComposing) { event.preventDefault(); onSend(); } } }),
       path && (typeof api?.listPath === 'function' ? h(PathPicker, { path, api, room: Math.max(0, 20 - draft.files.length), onFiles: files => add(files) })
-        : h('div', { className: 'ww-ws-path' }, `认出了路径 ${path}。办公工坊还没连上主机，读不了文件夹，先把文件拖进来。`)),
+        : h('div', { className: 'ww-ws-path' }, `已识别路径 ${path}。当前未连接本地服务，无法读取文件夹，请直接拖入文件。`)),
       h('div', { className: 'ww-ws-bar' },
-        h('button', { type: 'button', className: 'ww-chip', onClick: () => input.current?.click() }, '选文件'),
+        h('button', { type: 'button', className: 'ww-chip', onClick: () => input.current?.click() }, '选择文件'),
         h('input', { ref: input, type: 'file', multiple: true, hidden: true, onChange: event => { add(event.target.files ?? []); event.target.value = ''; } }),
-        h('span', { className: 'ww-ws-hint' }, '拖进来 · Ctrl V 粘贴截图'), h('span', { className: 'grow' }),
-        h('span', { className: 'ww-ws-hint' }, '在这台电脑上处理'),
+        h('span', { className: 'ww-ws-hint' }, '拖入文件 · Ctrl+V 粘贴截图'), h('span', { className: 'grow' }),
+        h('span', { className: 'ww-ws-hint' }, '仅在本机处理'),
         h('button', { type: 'button', className: 'ww-primary', disabled: busy, onClick: onSend }, '交给小鲸')));
   }
 
@@ -234,7 +234,7 @@ export function createWorkshopView(React, { workerSource, ToolboxView, RegionPic
     }
     function send() {
       const text = draft.text.trim();
-      if (!text && !draft.files.length) { say('先放文件进来，或者说一句要做什么'); return; }
+      if (!text && !draft.files.length) { say('请先选择或拖入文件，或输入处理需求'); return; }
       if (!api?.start) { say('办公工坊正在连接，请稍后再试'); return; }
       const last = turns.at(-1);
       const job = !fresh && last?.job?.sessionId ? last.job : { files: new Map(), fileSeq: 0, runSeq: 0, sessionId: null };
@@ -399,7 +399,7 @@ export function createWorkshopView(React, { workerSource, ToolboxView, RegionPic
     async function replayOnce(recipe, run) {
       const job = { files: new Map(), fileSeq: 0, runSeq: 0, sessionId: null };
       const given = run.batch ?? run.slots;
-      const turn = { key: ++keys, job, local: true, recipe, ask: { text: `换文件再做一遍：${recipe.title}`, files: given }, steps: recipe.steps.map(step => ({ tool: step.tool, note: step.note, state: 'wait' })), reads: [], open: new Set(), state: 'sent' };
+      const turn = { key: ++keys, job, local: true, recipe, ask: { text: `更换文件并复用步骤：${recipe.title}`, files: given }, steps: recipe.steps.map(step => ({ tool: step.tool, note: step.note, state: 'wait' })), reads: [], open: new Set(), state: 'sent' };
       turns.push(turn); refresh();
       const ids = [];
       for (const file of given) { const id = `f${++job.fileSeq}`; job.files.set(id, { name: file.name, file, meta: await describe(file, id) }); ids.push(id); }
@@ -418,7 +418,7 @@ export function createWorkshopView(React, { workerSource, ToolboxView, RegionPic
           const seconds = Math.round(((platform.performance ?? performance).now() - started) / 100) / 10;
           step.state = 'done'; step.result = { outputs: made, summary: raw.summary, seconds, failed: (raw.failed ?? []).map(i => job.files.get(call.inputs[i])?.name).filter(Boolean) };
         }
-        turn.final = { message: '照上次的做法做好了。直接交给功能项做的，没经过小鲸，不花 token。', results: outputs.at(-1) ?? [] };
+        turn.final = { message: '已按上次步骤完成处理（直接调用本地功能项，未调用模型，不消耗 token）。', results: outputs.at(-1) ?? [] };
       } catch (error) {
         const step = turn.steps.find(item => item.state === 'run');
         const message = error?.message || '没做成';
@@ -476,16 +476,16 @@ export function createWorkshopView(React, { workerSource, ToolboxView, RegionPic
           step.state = 'done';
         }
         turn.recorded = false;
-        say('按你调的重新做好了。直接交给功能项做的，没经过小鲸，不花 token。');
-      } catch (error) { turn.steps[currentIndex].state = 'error'; turn.steps[currentIndex].error = error?.message || '没做成'; say(`没做成：${turn.steps[currentIndex].error}`); }
+        say('已按新参数重新处理完成（直接调用本地功能项，未调用模型，不消耗 token）。');
+      } catch (error) { turn.steps[currentIndex].state = 'error'; turn.steps[currentIndex].error = error?.message || '处理失败'; say(`处理失败：${turn.steps[currentIndex].error}`); }
       refresh();
     }
 
     function StepRow({ turn, step, index }) {
       const open = turn.open.has(index) && ['done', 'run'].includes(step.state);
       const can = ['done', 'run'].includes(step.state);
-      const meta = step.state === 'done' ? `${step.result?.seconds ?? ''} 秒` : step.state === 'run' ? '处理中' : step.state === 'error' ? '没做成' : step.state === 'need' && turn.needs?.done ? '已框好' : '';
-      const action = step.state === 'need' && !turn.needs?.done && h('button', { type: 'button', className: 'ww-primary', onClick: () => setRegion({ turn, value: { x: 0, y: 0, width: 0, height: 0 } }) }, '框出位置');
+      const meta = step.state === 'done' ? `${step.result?.seconds ?? ''} 秒` : step.state === 'run' ? '处理中' : step.state === 'error' ? '执行失败' : step.state === 'need' && turn.needs?.done ? '已确认区域' : '';
+      const action = step.state === 'need' && !turn.needs?.done && h('button', { type: 'button', className: 'ww-primary', onClick: () => setRegion({ turn, value: { x: 0, y: 0, width: 0, height: 0 } }) }, '框选处理区域');
       const inner = [
         h('span', { key: 'i', className: 'ww-ws-sic', 'aria-hidden': true }, step.state === 'done' ? '✓' : step.state === 'run' ? '…' : ['need', 'error'].includes(step.state) ? '!' : index + 1),
         h('span', { key: 't', className: 'ww-ws-stool' }, titleOf(step.tool)), h('span', { key: 'a', className: 'ww-ws-sarg' }, step.note),
@@ -493,7 +493,7 @@ export function createWorkshopView(React, { workerSource, ToolboxView, RegionPic
       ];
       const toggle = () => { if (turn.open.has(index)) turn.open.delete(index); else turn.open.add(index); refresh(); };
       return h('li', { className: `ww-ws-step${open ? ' open' : ''}`, 'data-state': step.state },
-        can ? h('button', { type: 'button', className: 'ww-ws-shead', 'aria-expanded': open, onClick: toggle }, inner) : h('div', { className: 'ww-ws-shead', title: step.state === 'wait' ? '还没开始，没有详情' : undefined }, inner),
+        can ? h('button', { type: 'button', className: 'ww-ws-shead', 'aria-expanded': open, onClick: toggle }, inner) : h('div', { className: 'ww-ws-shead', title: step.state === 'wait' ? '尚未开始，暂无详情' : undefined }, inner),
         step.state === 'error' && h('div', { className: 'ww-ws-sdet' }, step.error),
         open && StepDetail({ turn, step, index }));
     }
@@ -504,38 +504,38 @@ export function createWorkshopView(React, { workerSource, ToolboxView, RegionPic
       return h('div', { className: 'ww-ws-sdet' },
         h('dl', { className: 'ww-ws-kv' },
           h('dt', null, '功能项'), h('dd', null, titleOf(step.tool)),
-          step.call?.inputs?.length > 0 && [h('dt', { key: 'in' }, '拿到的'), h('dd', { key: 'ind' }, names(step.call.inputs))],
-          options.length > 0 && [h('dt', { key: 'o' }, '设置'), h('dd', { key: 'od' }, options.map(([key, value]) => `${key}：${typeof value === 'object' ? JSON.stringify(value) : value}`).join('；'))],
-          step.result && [h('dt', { key: 'out' }, '做出的'), h('dd', { key: 'outd' }, names(step.result.outputs) || '没有文件')],
-          step.result?.summary && [h('dt', { key: 's' }, '说明'), h('dd', { key: 'sd' }, step.result.summary)],
-          step.result?.failed?.length > 0 && [h('dt', { key: 'f' }, '没做成的'), h('dd', { key: 'fd' }, step.result.failed.join('、'))]),
+          step.call?.inputs?.length > 0 && [h('dt', { key: 'in' }, '输入文件'), h('dd', { key: 'ind' }, names(step.call.inputs))],
+          options.length > 0 && [h('dt', { key: 'o' }, '参数设置'), h('dd', { key: 'od' }, options.map(([key, value]) => `${key}：${typeof value === 'object' ? JSON.stringify(value) : value}`).join('；'))],
+          step.result && [h('dt', { key: 'out' }, '输出结果'), h('dd', { key: 'outd' }, names(step.result.outputs) || '无输出文件')],
+          step.result?.summary && [h('dt', { key: 's' }, '处理说明'), h('dd', { key: 'sd' }, step.result.summary)],
+          step.result?.failed?.length > 0 && [h('dt', { key: 'f' }, '失败项'), h('dd', { key: 'fd' }, step.result.failed.join('、'))]),
         step.state === 'done' && spec?.options.length > 0 && stateOf(turn) === 'done' && h('div', { className: 'ww-ws-bar' },
           h('button', { type: 'button', className: 'ww-chip', onClick: () => setDrawer({ turn, index, values: Object.fromEntries(spec.options.map(([key]) => [key, step.call?.options?.[key] === undefined ? '' : typeof step.call.options[key] === 'object' ? JSON.stringify(step.call.options[key]) : String(step.call.options[key])])) }) }, '调整这一步'),
-          h('span', { className: 'ww-ws-hint' }, '按你调的交给功能项重做，不经过小鲸，不花 token')));
+          h('span', { className: 'ww-ws-hint' }, '修改参数后直接调用本地功能项重新处理，未调用模型，不消耗 token')));
     }
 
     // 从哪段对话转过来：标题从会话列表实时读（转过来时对话往往还没起标题）。
-    // “小鲸想看某个文件的内容”：和“小鲸有个问题要问你”同一种框。原因是小鲸自己写的，所以标成“它说的原因”。
+    // “允许小鲸读取某个文件的内容吗？”：和提问卡片同一种框。原因由模型填写，明确标出读取范围与接收模型。
     function PermitCard({ turn, permit, more }) {
       const pick = kind => () => permitRead(turn, permit, kind);
-      return h('div', { key: `permit-${permit.request}`, className: 'ww-ws-box warn', role: 'group', 'aria-label': `小鲸想看「${permit.name}」的内容` },
-        h('p', null, h('b', null, `小鲸想看「${permit.name}」的内容`)),
+      return h('div', { key: `permit-${permit.request}`, className: 'ww-ws-box warn', role: 'group', 'aria-label': `允许小鲸读取「${permit.name}」的内容吗？` },
+        h('p', null, h('b', null, `允许小鲸读取「${permit.name}」的内容吗？`)),
         h('dl', { className: 'ww-ws-kv' },
-          h('dt', null, '看哪里'), h('dd', null, permit.where),
-          h('dt', null, '它说的原因'), h('dd', null, permit.reason),
-          h('dt', null, '内容会到哪'), h('dd', null, '只发给你在 DSH 里配的模型，不发到别处；看了什么会写在这一单上。')),
+          h('dt', null, '读取范围'), h('dd', null, permit.where),
+          h('dt', null, '申请原因'), h('dd', null, permit.reason),
+          h('dt', null, '接收范围'), h('dd', null, '仅发送给你在 DSH 中配置的对话模型，不会发往其他位置；实际读取记录将显示在本任务下方。')),
         h('div', { className: 'ww-ws-choices' },
-          h('button', { type: 'button', className: 'ww-primary', onClick: pick('file') }, '这一单里这个文件都可以'),
-          h('button', { type: 'button', className: 'ww-chip', onClick: pick('once') }, '只这一次'),
-          h('button', { type: 'button', className: 'ww-chip', onClick: pick('deny') }, '不给看')),
-        h('p', { className: 'ww-ws-hint' }, `${more > 0 ? `后面还有 ${more} 个要问你。` : ''}不点的话，这一单停在这里等你，原文件不动。`));
+          h('button', { type: 'button', className: 'ww-primary', onClick: pick('file') }, '本任务内允许读取此文件'),
+          h('button', { type: 'button', className: 'ww-chip', onClick: pick('once') }, '仅允许本次读取'),
+          h('button', { type: 'button', className: 'ww-chip', onClick: pick('deny') }, '拒绝读取')),
+        h('p', { className: 'ww-ws-hint' }, `${more > 0 ? `后面还有 ${more} 项读取申请。` : ''}选择前任务会暂停等待，原文件不会被修改。`));
     }
 
     const fromLine = from => { const title = api?.sessionTitle?.(from.sessionId) || from.title; return title ? `从和小鲸的对话「${title}」转过来` : '从和小鲸的对话转过来'; };
     function Turn({ turn }) {
       const job = turn.job, state = stateOf(turn);
       const status = store.current.statuses.get(job.sessionId);
-      const statusLine = state === 'running' ? `在这台电脑上处理${turn.steps.length ? ` · 第 ${Math.min(turn.steps.filter(step => step.state === 'done').length + 1, turn.steps.length)} / ${turn.steps.length} 步` : ''}` : statusText[state] ?? '';
+      const statusLine = state === 'running' ? `本地处理中${turn.steps.length ? ` · 第 ${Math.min(turn.steps.filter(step => step.state === 'done').length + 1, turn.steps.length)} / ${turn.steps.length} 步` : ''}` : statusText[state] ?? '';
       const tone = state === 'done' ? 'ok' : ['asking', 'need', 'permit'].includes(state) ? 'warn' : ['error', 'interrupted', 'incomplete'].includes(state) ? 'err' : '';
       const results = turn.final?.results?.length ? turn.final.results : state === 'done' && !turn.final ? (turn.steps.filter(step => step.result).at(-1)?.result.outputs ?? []) : [];
       const message = turn.final?.message ?? (state === 'done' && latest(job.sessionId) === turn ? status?.reply : '');
@@ -543,17 +543,17 @@ export function createWorkshopView(React, { workerSource, ToolboxView, RegionPic
       return h('article', { className: 'ww-ws-job' },
         h('div', { className: 'ww-ws-ask' }, turn.ask.from && h('div', { className: 'ww-ws-bar ww-ws-hint' }, fromLine(turn.ask.from), api?.openSession && h('button', { type: 'button', className: 'ww-chip', onClick: () => api.openSession(turn.ask.from.sessionId) }, '回到对话')), turn.ask.text && h('p', null, turn.ask.text), own && h('div', { className: 'ww-ws-tray' }, turn.ask.files.map((file, index) => h(FileChip, { key: index, file })))),
         h('section', { className: 'ww-ws-work' },
-          h('div', { className: 'ww-ws-work-head' }, h('b', null, turn.local ? '照上次的做法' : '小鲸的做法'), h('span', { className: `ww-ws-status ${tone}` }, statusLine)),
+          h('div', { className: 'ww-ws-work-head' }, h('b', null, turn.local ? '复用上次步骤' : '小鲸的处理方案'), h('span', { className: `ww-ws-status ${tone}` }, statusLine)),
           ['sending', 'thinking'].includes(state) && !turn.steps.length && h('div', { className: 'ww-ws-skel', 'aria-hidden': true }, h('i'), h('i'), h('i')),
           turn.steps.length > 0 && h('ol', { className: 'ww-ws-steps' }, turn.steps.map((step, index) => h(React.Fragment, { key: index }, StepRow({ turn, step, index })))),
-          turn.local ? h('div', { className: 'ww-ws-seen' }, '这一单没经过小鲸：照上次的做法直接交给功能项，文件没离开这台电脑。') : h('div', { className: 'ww-ws-seen' }, own ? (turn.reads.some(read => read.how !== 'deny') ? '小鲸先看了：这些文件的名字、类型、大小、尺寸和表头这类描述。看过内容的写在下面，别的没看。' : '小鲸看了：这些文件的名字、类型、大小、尺寸和表头这类描述，没看内容。文件没离开这台电脑。') : turns.find(item => item.job === job) === turn ? '小鲸看了：你写的这句话。' : '小鲸看了：你写的这句话和前面结果的名字、大小。'),
+          turn.local ? h('div', { className: 'ww-ws-seen' }, '本次直接调用本地功能项，未调用模型，文件未离开本机。') : h('div', { className: 'ww-ws-seen' }, own ? (turn.reads.some(read => read.how !== 'deny') ? '默认提供给小鲸的信息：文件名、类型、大小、尺寸与表头。已授权读取的具体内容见下方记录。' : '默认提供给小鲸的信息：文件名、类型、大小、尺寸与表头，未读取文件内容，文件未离开本机。') : turns.find(item => item.job === job) === turn ? '提供给小鲸的信息：你输入的要求文本。' : '提供给小鲸的信息：你输入的要求文本及前序结果的文件名与大小。'),
           !turn.local && turn.reads.map((read, index) => h('div', { key: index, className: 'ww-ws-seen read' }, readLine(read))),
           !turn.local && turn.permits?.length > 0 && PermitCard({ turn, permit: turn.permits[0], more: turn.permits.length - 1 }),
           turn.error && h('div', { className: 'ww-ws-box warn' }, h('p', null, turn.error)),
           turn.question && (state === 'asking' || turn.answer) && h('div', { className: `ww-ws-box${turn.answer ? '' : ' warn'}` }, h('p', null, turn.question.text),
-            turn.answer ? h('p', { className: 'ww-ws-hint' }, `你选了「${turn.answer}」`)
+            turn.answer ? h('p', { className: 'ww-ws-hint' }, `已选择「${turn.answer}」`)
               : h('div', { className: 'ww-ws-choices' }, turn.question.choices.map(choice => h('button', { type: 'button', key: choice, className: 'ww-chip', onClick: () => { turn.answer = choice; followUp(turn, choice); } }, choice)))),
-          state === 'need' && h('div', { className: 'ww-ws-box warn' }, h('p', null, '小鲸看不到图片内容，要处理的地方请你框一下。框好以后交给功能项在本机处理。')),
+          state === 'need' && h('div', { className: 'ww-ws-box warn' }, h('p', null, '小鲸无法读取图片画面，请框选需要处理的区域，确认后将在本地继续处理。')),
           message && h('div', { className: 'ww-ws-box' }, h('p', null, message)),
           results.length > 0 && h('div', { className: 'ww-ws-results' }, results.map(id => {
             const entry = job.files.get(id);
@@ -565,7 +565,7 @@ export function createWorkshopView(React, { workerSource, ToolboxView, RegionPic
               entry.saved && h('div', { className: 'ww-ws-bar ww-ws-hint' }, `已存到 ${entry.saved}`, api?.revealPath && h('button', { type: 'button', className: 'ww-chip', onClick: () => api.revealPath(entry.saved).catch(error => say(`打不开：${error?.message || '文件位置不可用'}`)) }, '在文件夹显示')),
               h('div', { className: 'ww-ws-bar' }, h('button', { type: 'button', className: 'ww-primary', onClick: () => void save(entry) }, '保存…'), image && h('button', { type: 'button', className: 'ww-chip', onClick: () => void copyImage(entry) }, '复制图片')));
           })),
-          state === 'done' && turn.recipe && h('div', { className: 'ww-ws-bar ww-ws-again' }, h('button', { type: 'button', className: 'ww-chip', onClick: () => setReplay({ recipe: turn.recipe, files: [], error: '' }) }, '换文件再做一遍'), h('span', { className: 'ww-ws-hint' }, '照这一单的做法处理别的文件，不经过小鲸，不花 token'))));
+          state === 'done' && turn.recipe && h('div', { className: 'ww-ws-bar ww-ws-again' }, h('button', { type: 'button', className: 'ww-chip', onClick: () => setReplay({ recipe: turn.recipe, files: [], error: '' }) }, '更换文件并复用步骤'), h('span', { className: 'ww-ws-hint' }, '沿用本次步骤处理新文件，直接调用本地功能项，不消耗 token'))));
     }
 
     const hasTurns = turns.length > 0;
@@ -574,49 +574,49 @@ export function createWorkshopView(React, { workerSource, ToolboxView, RegionPic
     const tools = h(ToolboxView, { key: 'tools', active, open: shelf, onClose: () => setShelf(false), onDock: setDock, host });
     // 功能项窗口收起后的入口（2026-11-14 用户看了原型定方案 A）：页头“全部功能项”旁边一个胶囊，写功能项和进度，
     // 点它恢复、点 × 关掉（还在处理或没下载时窗口里先问）；不往页面里插一行，页面不往下挤。
-    const dockText = dock && ({ running: dock.status.progress ? `处理中 ${dock.status.progress.done + 1}/${dock.status.progress.total}` : '处理中', done: '做好了，没下载', saved: '已下载', failed: '没做成' })[dock.status.kind];
+    const dockText = dock && ({ running: dock.status.progress ? `处理中 ${dock.status.progress.done + 1}/${dock.status.progress.total}` : '处理中', done: '已完成，未下载', saved: '已下载', failed: '执行失败' })[dock.status.kind];
     const dockName = dock && (dock.title || dock.tool.title);
     const dockChip = dock && h('span', { className: 'ww-chip ww-ws-dock', 'data-state': dock.status.kind, role: 'group', 'aria-label': `收起的窗口：${dock.tool.title}` },
-      h('button', { type: 'button', className: 'ww-ws-dock-open', onClick: () => dock.restore(), title: '点开接着用', 'aria-label': `恢复${dock.tool.title}：${dockName}${dockText ? `，${dockText}` : ''}` },
+      h('button', { type: 'button', className: 'ww-ws-dock-open', onClick: () => dock.restore(), title: '展开继续使用', 'aria-label': `恢复${dock.tool.title}：${dockName}${dockText ? `，${dockText}` : ''}` },
         dock.status.kind === 'running' ? h('span', { className: 'ww-ws-spin', 'aria-hidden': true }) : (dock.status.kind === 'done' || dock.status.kind === 'saved') && Glyph ? h(Glyph, { name: 'check', size: 14 }) : null,
         h('span', { className: 'ww-ws-dock-name' }, dockName), dockText && h('small', null, `· ${dockText}`)),
       h('button', { type: 'button', className: 'ww-ws-dock-x', onClick: () => dock.requestClose(), title: '关闭窗口', 'aria-label': `关闭${dockName}窗口` }, Glyph ? h(Glyph, { name: 'close', size: 12 }) : '×'));
     return h('section', { hidden: !active, className: 'ww-ws', 'aria-label': '办公工坊' }, h('style', null, css), tools,
       // 页头用外壳统一的 ww-pagehead（和其他页签同一个字号、位置），ww-ws-head 只留给定位用。
-      h('header', { className: 'ww-pagehead ww-ws-head' }, h('div', null, h('h2', null, '办公工坊'), h('p', null, '文件交给小鲸，在这台电脑上处理，原文件不动')),
+      h('header', { className: 'ww-pagehead ww-ws-head' }, h('div', null, h('h2', null, '办公工坊'), h('p', null, '文件在本地处理，原文件保持不变；可由小鲸编排或直接选择功能项')),
         h('div', { className: 'ww-pagehead-actions' }, dockChip,
-          hasTurns && h('button', { type: 'button', className: 'ww-chip', 'aria-pressed': fresh, onClick: () => setFresh(value => !value) }, fresh ? '下一句开新的一单' : '新的一单'),
+          hasTurns && h('button', { type: 'button', className: 'ww-chip', 'aria-pressed': fresh, onClick: () => setFresh(value => !value) }, fresh ? '下条消息新建任务（已选）' : '下条消息新建任务'),
           h('button', { type: 'button', className: 'ww-chip', onClick: () => setShelf(true), 'aria-haspopup': 'dialog' }, '全部功能项'))),
-      !hasTurns ? h('div', { className: 'ww-ws-hero' }, h('h3', null, '手上有文件要处理？'), h('p', null, '放进来，说要什么结果。小鲸挑功能项，在这台电脑上做完。'),
-        h(Composer, { draft, setDraft, onSend: send, api, big: true, placeholder: '把文件拖进来、Ctrl V 粘贴截图，或者直接说要做什么' }),
-        h('div', { className: 'ww-ws-examples' }, h('span', null, '常见的事'), examples.map(text => h('button', { type: 'button', key: text, className: 'ww-chip', onClick: () => setDraft(previous => ({ ...previous, text })) }, text))),
-        recent.length > 0 && h('section', { className: 'ww-ws-recent', 'aria-label': '最近做过' }, h('span', { className: 'ww-ws-recent-head' }, '最近做过'),
+      !hasTurns ? h('div', { className: 'ww-ws-hero' }, h('h3', null, '智能文件处理'), h('p', null, '拖入文件并说明目标，小鲸会自动挑选功能项并在本机完成处理。'),
+        h(Composer, { draft, setDraft, onSend: send, api, big: true, placeholder: '拖入文件、Ctrl+V 粘贴截图，或直接输入处理需求' }),
+        h('div', { className: 'ww-ws-examples' }, h('span', null, '常见需求'), examples.map(text => h('button', { type: 'button', key: text, className: 'ww-chip', onClick: () => setDraft(previous => ({ ...previous, text })) }, text))),
+        recent.length > 0 && h('section', { className: 'ww-ws-recent', 'aria-label': '最近处理记录' }, h('span', { className: 'ww-ws-recent-head' }, '最近处理记录'),
           recent.slice(0, 4).map(recipe => h('div', { key: recipe.id, className: 'ww-ws-recent-row' },
             h('span', { className: 'ww-ws-recent-main' }, h('b', { title: recipe.title }, recipe.title), h('small', null, `${recipe.chain} · ${whenText(recipe.at)}`)),
-            h('button', { type: 'button', className: 'ww-chip', onClick: () => setReplay({ recipe, files: [], error: '' }) }, '换文件再做一遍'),
-            h('button', { type: 'button', className: 'ww-ws-recent-x', title: '从最近做过里去掉', 'aria-label': `从最近做过里去掉「${recipe.title}」`, onClick: () => setRecent(forgetRecent(storageOf(), recipe.id)) }, '×')))))
+            h('button', { type: 'button', className: 'ww-chip', onClick: () => setReplay({ recipe, files: [], error: '' }) }, '更换文件并复用步骤'),
+            h('button', { type: 'button', className: 'ww-ws-recent-x', title: '从最近处理记录中移除', 'aria-label': `从最近处理记录中移除「${recipe.title}」`, onClick: () => setRecent(forgetRecent(storageOf(), recipe.id)) }, '×')))))
         : h(React.Fragment, null, h('div', { className: 'ww-ws-list' }, turns.map(turn => h(React.Fragment, { key: turn.key }, Turn({ turn })))),
-          h('div', { className: 'ww-ws-foot' }, h(Composer, { draft, setDraft, onSend: send, api, placeholder: fresh ? '新的一单：放文件、说要做什么' : '接着说，比如“去掉第 3 页”，或者放新文件进来' }))),
+          h('div', { className: 'ww-ws-foot' }, h(Composer, { draft, setDraft, onSend: send, api, placeholder: fresh ? '下条消息将新建任务：放文件、说明需求' : '继续补充需求（如“去掉第 3 页”），或拖入新文件' }))),
       replay && h(React.Fragment, null, h('div', { className: 'ww-ws-scrim', onClick: () => setReplay(null) }),
-        h('aside', { className: 'ww-ws-drawer', role: 'dialog', 'aria-label': '换文件再做一遍' },
-          h('header', null, h('b', null, '换文件再做一遍'), h('button', { type: 'button', className: 'ww-chip', onClick: () => setReplay(null) }, '关闭')),
+        h('aside', { className: 'ww-ws-drawer', role: 'dialog', 'aria-label': '更换文件并复用步骤' },
+          h('header', null, h('b', null, '更换文件并复用步骤'), h('button', { type: 'button', className: 'ww-chip', onClick: () => setReplay(null) }, '关闭')),
           h('div', { className: 'body' },
             h('p', { className: 'ww-ws-replay-title' }, replay.recipe.title),
             h('ol', { className: 'ww-ws-replay-steps' }, replay.recipe.steps.map((step, index) => h('li', { key: index }, h('b', null, titleOf(step.tool)), step.note && h('small', null, step.note)))),
-            h('p', { className: 'ww-ws-hint' }, `上次用的文件：${replay.recipe.slots.map(slot => slot.name).join('、')}`),
+            h('p', { className: 'ww-ws-hint' }, `上次使用的文件：${replay.recipe.slots.map(slot => slot.name).join('、')}`),
             h('div', { className: 'ww-ws-replay-drop', onDragOver: event => { if ([...(event.dataTransfer?.types ?? [])].includes('Files')) event.preventDefault(); }, onDrop: event => { event.preventDefault(); addReplayFiles(event.dataTransfer?.files); } },
               h('p', null, replayHint(replay.recipe)),
-              h('div', { className: 'ww-ws-bar' }, h('button', { type: 'button', className: 'ww-chip', onClick: () => replayInput.current?.click() }, '选文件'), h('span', { className: 'ww-ws-hint' }, '也可以拖进来'),
-                h('input', { ref: replayInput, type: 'file', multiple: true, hidden: true, 'aria-label': '这次要处理的文件', onChange: event => { addReplayFiles(event.target.files); event.target.value = ''; } })),
+              h('div', { className: 'ww-ws-bar' }, h('button', { type: 'button', className: 'ww-chip', onClick: () => replayInput.current?.click() }, '选择文件'), h('span', { className: 'ww-ws-hint' }, '也可直接拖入'),
+                h('input', { ref: replayInput, type: 'file', multiple: true, hidden: true, 'aria-label': '本次待处理文件', onChange: event => { addReplayFiles(event.target.files); event.target.value = ''; } })),
               replay.files.length > 0 && h('div', { className: 'ww-ws-tray' }, replay.files.map((file, index) => h(FileChip, { key: `${file.name}-${index}`, file, onRemove: () => setReplay(current => ({ ...current, files: current.files.filter((_, i) => i !== index), error: '' })) })))),
             replay.error && h('p', { className: 'ww-ws-path', role: 'alert' }, replay.error)),
-          h('footer', null, h('span', { className: 'ww-ws-hint' }, '照上次的做法直接交给功能项，不经过小鲸，不花 token。'),
-            h('div', { className: 'ww-ws-bar' }, h('button', { type: 'button', className: 'ww-primary', disabled: !replay.files.length, onClick: () => void startReplay() }, replay.files.length ? `开始（${replay.files.length} 个文件）` : '开始'), h('button', { type: 'button', className: 'ww-chip', onClick: () => setReplay(null) }, '取消'))))),
+          h('footer', null, h('span', { className: 'ww-ws-hint' }, '沿用上次步骤直接调用本地功能项，未调用模型，不消耗 token。'),
+            h('div', { className: 'ww-ws-bar' }, h('button', { type: 'button', className: 'ww-primary', disabled: !replay.files.length, onClick: () => void startReplay() }, replay.files.length ? `开始处理（${replay.files.length} 个文件）` : '开始处理'), h('button', { type: 'button', className: 'ww-chip', onClick: () => setReplay(null) }, '取消'))))),
       drawer && h(React.Fragment, null, h('div', { className: 'ww-ws-scrim', onClick: () => setDrawer(null) }),
         h('aside', { className: 'ww-ws-drawer', role: 'dialog', 'aria-label': `调整 ${titleOf(drawer.turn.steps[drawer.index].tool)}` },
           h('header', null, h('b', null, `调整：${titleOf(drawer.turn.steps[drawer.index].tool)}`), h('button', { type: 'button', className: 'ww-chip', onClick: () => setDrawer(null) }, '关闭')),
           h('div', { className: 'body' }, modelFunctions[drawer.turn.steps[drawer.index].tool].options.map(([key, text]) => h('label', { key }, h('span', null, key), h('input', { value: drawer.values[key] ?? '', onChange: event => setDrawer(previous => ({ ...previous, values: { ...previous.values, [key]: event.target.value } })) }), h('small', null, text)))),
-          h('footer', null, h('span', { className: 'ww-ws-hint' }, '自己调的步骤直接交给功能项重做，后面用到它的步骤跟着重做；不经过小鲸，不花 token。'),
+          h('footer', null, h('span', { className: 'ww-ws-hint' }, '修改后直接调用本地功能项重新处理，后续依赖步骤将一并重算；未调用模型，不消耗 token。'),
             h('div', { className: 'ww-ws-bar' }, h('button', { type: 'button', className: 'ww-primary', onClick: () => {
               const options = {};
               for (const [key, raw] of Object.entries(drawer.values)) {
@@ -625,15 +625,15 @@ export function createWorkshopView(React, { workerSource, ToolboxView, RegionPic
                 try { options[key] = /^[[{]/.test(text) ? JSON.parse(text) : text === 'true' || text === 'false' ? text === 'true' : text; } catch { options[key] = text; }
               }
               const { turn, index } = drawer; setDrawer(null); void rerun(turn, index, options);
-            } }, '按这个重做'), h('button', { type: 'button', className: 'ww-chip', onClick: () => setDrawer(null) }, '取消'))))),
+            } }, '按新设置重新处理'), h('button', { type: 'button', className: 'ww-chip', onClick: () => setDrawer(null) }, '取消'))))),
       region && regionFile && h(React.Fragment, null, h('div', { className: 'ww-ws-scrim', onClick: () => setRegion(null) }),
-        h('aside', { className: 'ww-ws-drawer', role: 'dialog', 'aria-label': '框出要处理的位置' },
-          h('header', null, h('b', null, '框出要处理的位置'), h('button', { type: 'button', className: 'ww-chip', onClick: () => setRegion(null) }, '关闭')),
+        h('aside', { className: 'ww-ws-drawer', role: 'dialog', 'aria-label': '框选处理区域' },
+          h('header', null, h('b', null, '框选处理区域'), h('button', { type: 'button', className: 'ww-chip', onClick: () => setRegion(null) }, '关闭')),
           h('div', { className: 'body' }, h(RegionPicker, { file: regionFile, value: region.value, onChange: value => setRegion(previous => ({ ...previous, value })) })),
           h('footer', null, h('div', { className: 'ww-ws-bar' }, h('button', { type: 'button', className: 'ww-primary', disabled: !(region.value.width > 0 && region.value.height > 0), onClick: () => {
             const { turn, value } = region; const needs = turn.needs; needs.done = true; setRegion(null);
-            followUp(turn, `框好了第 ${needs.step} 步要处理的位置：x=${value.x}, y=${value.y}, width=${value.width}, height=${value.height}（原图像素）。接着做。`);
-          } }, '框好了，继续'), h('button', { type: 'button', className: 'ww-chip', onClick: () => setRegion(null) }, '取消'))))),
+            followUp(turn, `已框选第 ${needs.step} 步的处理区域：x=${value.x}, y=${value.y}, width=${value.width}, height=${value.height}（原图像素）。请继续处理。`);
+          } }, '确认区域并继续'), h('button', { type: 'button', className: 'ww-chip', onClick: () => setRegion(null) }, '取消'))))),
       toast && h('div', { className: 'ww-ws-toast ww-ws-bar', role: 'status' }, h('span', null, toast.text), toast.action && h('button', { type: 'button', className: 'ww-chip', onClick: () => { const { run } = toast.action; setToast(null); Promise.resolve().then(run).catch(error => say(`打不开：${error?.message || '文件位置不可用'}`)); } }, toast.action.label)));
   }
   return WorkshopView;

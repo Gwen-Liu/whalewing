@@ -8,6 +8,7 @@ import { skillTitle } from '../../src/skill-titles.js';
 import { createExpertDetail } from './detail.js';
 import { createTeam } from './team.js';
 import { expertActivity, rosterOf, sortInUse, daysAgo, defaultIdleDays } from './roster.js';
+import { formatWorkspaceItems } from '../automation/workspace-label.js';
 
 // 名帖和详情里的时间按北京时间写成“11/09 09:00”。
 const shortTime = value => { const time = new Date(value); return Number.isFinite(time.getTime()) ? new Intl.DateTimeFormat('zh-CN', { timeZone: 'Asia/Shanghai', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', hour12: false }).format(time) : ''; };
@@ -292,7 +293,7 @@ export function createView(kit) {
     // 添加专家在页头右边（2026-11-13 起，和其他页签一样操作靠右；原来在左栏标题旁、专家库标题行各有一个），和技能中心的“＋ 添加”同一个主按钮下拉。
     const createMenu = h(ActionMenu, { label: t('addExpert'), text: t('teamAdd'), icon: 'plus', className: 'ww-primary ww-add-menu' }, button('teamCreateByAssistant', () => openAssistant(t('teamCreatePrompt'))), button('teamCreateManual', () => openEditor(null)));
     const scope = h('details', { className: 'ww-section' }, h('summary', null, t('advanced')),
-      row(field('project', cwd, setCwd), h('label', { className: 'ww-field' }, t('workspace'), h('select', { value: workspaceId, disabled: busy || Boolean(cwd.trim()), onChange: (event) => setWorkspaceId(event.target.value) }, h('option', { value: '' }, t('defaultWorkspace')), ...(workspaces.items || []).map((item) => h('option', { value: item.workspaceId, key: item.workspaceId }, item.name || item.path || item.workspaceId))))));
+      row(field('project', cwd, setCwd), h('label', { className: 'ww-field' }, t('workspace'), h('select', { value: workspaceId, disabled: busy || Boolean(cwd.trim()), onChange: (event) => setWorkspaceId(event.target.value) }, h('option', { value: '' }, t('defaultWorkspace')), ...formatWorkspaceItems(workspaces.items || []).map((item) => h('option', { value: item.workspaceId, key: item.workspaceId }, item.optionLabel))))));
     const settings = h(ActionMenu, { label: t('advanced'), icon: 'gear' },
       h(IdleSelect, { t, value: registry.roster?.idleDays ?? defaultIdleDays, disabled: busy, onChange: days => run(async () => { await api.setIdleDays(days); return () => notify(days ? t('teamIdleSaved', { days }) : t('teamIdleSavedOff')); }) }),
       h('label', { className: 'ww-field' }, t('mode'), h('select', { 'aria-label': t('mode'), value: mode, disabled: busy, onChange: event => setMode(event.target.value) }, h('option', { value: '' }, t('defaultMode')), ...modes.map(item => h('option', { key: item.id, value: item.id, disabled: Boolean(item.broken) }, item.name ?? item.id)))), scope,

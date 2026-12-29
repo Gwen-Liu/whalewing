@@ -35,7 +35,7 @@ export function scheduleTiming(when, { now = null } = {}) {
     return { weekly: { time: clock(value.time), time_zone: zone, weekdays: [...new Set(weekdays)] } };
   }
   if (key === 'every_seconds') {
-    if (!Number.isInteger(value) || value < 300 || value > 31536000) fail('every_seconds 至少 300 秒（5 分钟），最多 31536000 秒（一年）；太频繁会白白花员工的模型额度');
+    if (!Number.isInteger(value) || value < 300 || value > 31536000) fail('every_seconds 至少 300 秒（5 分钟），最多 31536000 秒（一年）；执行过于频繁会消耗过多模型额度');
     return { every_seconds: value };
   }
   if (key === 'at') {
@@ -92,10 +92,10 @@ function definition(scope) {
       const expert = scope.whalewingExperts.get(String(args.expertId ?? '').trim());
       if (expert.id === 'manager') fail(`定时任务请交给负责这件事的专家，不挂在${names.short}自己名下`);
       const automation = scope.get('whalewingAutomation');
-      if (!automation) fail('定时任务功能没有加载，请员工稍后在专家详情的「定时任务」里新建');
+      if (!automation) fail('定时任务功能尚未加载，请稍后在专家详情的「定时任务」中新建');
       await approveEscalation({
         requestedMode: 'danger-full-access', effectiveMode: scope.sandboxPolicy.resolve({ session: agent.session }).mode, subject: '鲸翼定时任务',
-        justification: `给「${expert.name}」加定时任务「${title}」。每次运行都会用员工的模型、产生费用；员工能在 DSH「自动化任务」里改时间、暂停、删除。不改变会话权限模式。`,
+        justification: `为「${expert.name}」添加定时任务「${title}」。每次运行都会调用当前配置的模型并产生费用；可在 DSH「自动化任务」中修改时间、暂停或删除。不改变会话权限模式。`,
       }, { approver: scope.get('approval'), agent, callId: exec.callId, toolName: expertScheduleToolName, signal: exec.signal });
       exec.signal.throwIfAborted();
       const sessionId = `whalewing-auto-${randomUUID()}`;

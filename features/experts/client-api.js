@@ -161,6 +161,6 @@ export function createExpertsClient(bridge, t) {
     memorySummary: async signal => (await expertRequest({ action: 'memory_summary' }, signal)).memories,
     subscribeSessions: listener => bridge.subscribeSessions(listener), sessionsSnapshot: () => bridge.sessionSnapshot(),
     // 专家团队页中间一栏要嵌专家的任务会话：和小鲸面板一样保留引用，离开时释放。
-    retain: id => bridge.retain(id),
+    retain: (id, options) => bridge.retain(id, options),
   };
 }

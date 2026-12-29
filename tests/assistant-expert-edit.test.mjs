@@ -133,7 +133,7 @@ test('小鲸给专家加定时任务：只在小鲸会话里有，批准后照�
   const result = await run(args);
   assert.ok(!result.isError, message(result));
   assert.equal(h.asked.length, 1);
-  assert.match(h.asked[0].displayReason.zh, /给「研究专家」加定时任务「每天看 DSH 新版本」/);
+  assert.match(h.asked[0].displayReason.zh, /为「研究专家」添加定时任务「每天看 DSH 新版本」/);
   assert.equal(calls[0][0], 'claim'); assert.equal(calls[0][2], 'custom'); assert.equal(calls[0][3], true);
   assert.match(calls[0][1], /^whalewing-auto-[0-9a-f-]{36}$/);
   assert.deepEqual(calls[1], ['create', { action: 'create', sessionId: calls[0][1], purpose: 'custom', expertId: 'research', spec: { title: args.title, prompt: args.prompt, daily: { time: '09:00:00', time_zone: 'Asia/Shanghai' } } }]);

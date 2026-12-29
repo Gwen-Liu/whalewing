@@ -20,7 +20,7 @@ npm test
 
 运行时使用 DSH 原生 `typert`、`storageDomain`、`profileContext`；平台服务缺席时原生插件行等待。`package.json` peers 声明实际开发依赖；React 保持 external。当前开发示例不是发布版本，鲸翼 peer 范围以首个带 v1 的封版版本为准。
 
-本例客户端在 `$mount` 后单独注入自己的 `remote.<namespace>`，只从就绪子作用域调用它；挂载成功本身不等于该作用域已有调用依赖。重连、超时或断开会撤销原作用域及挂载，迟到结果只清理。
+本例客户端在 `$mount` 后单独注入自己的 `remote:<namespace>`，只从就绪子作用域调用它；挂载成功本身不等于该作用域已有调用依赖。重连、超时或断开会撤销原作用域及挂载，迟到结果只清理。
 
 ## 本示例的数据和失败行为
 

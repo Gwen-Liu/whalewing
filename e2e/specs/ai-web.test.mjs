@@ -75,7 +75,7 @@ const animationsDone = locator => locator.evaluate(element => Promise.all(elemen
 async function addEntry(page, name, url) {
   await aiView(page).locator('.ww-add-card').click();
   const editor = drawer(page, '添加 AI 入口');
-  await editor.getByLabel('名字', { exact: true }).fill(name);
+  await editor.getByLabel('名称', { exact: true }).fill(name);
   await editor.getByLabel('网址', { exact: true }).fill(url);
   await dialogButton(editor, '添加').click();
   await editor.waitFor({ state: 'detached' });
@@ -264,8 +264,8 @@ test('添加自建入口：右侧抽屉只要名字和网址，添加后出现�
     assert.ok(width - (box.x + box.width) <= 16, '抽屉贴着右边');
     assert.ok(box.height >= height * 0.9, '抽屉占满高度');
     assert.deepEqual(await editor.locator('footer button').allInnerTexts(), ['取消', '添加']);
-    assert.deepEqual(await editor.locator('input[required]').evaluateAll(inputs => inputs.map(input => input.closest('label').firstChild.textContent)), ['名字', '网址'], '只有名字和网址必填');
-    await editor.getByLabel('名字', { exact: true }).fill(name);
+    assert.deepEqual(await editor.locator('input[required]').evaluateAll(inputs => inputs.map(input => input.closest('label').firstChild.textContent)), ['名称', '网址'], '只有名称和网址必填');
+    await editor.getByLabel('名称', { exact: true }).fill(name);
     await editor.getByLabel('网址', { exact: true }).fill(url);
     await dialogButton(editor, '添加').click();
     await editor.waitFor({ state: 'detached' });
@@ -298,7 +298,7 @@ test('反例：网址不是完整的 HTTP 或 HTTPS 地址时不保存，抽屉�
     const stored = storedAiWebEntries(dsh.home), mine = await tileNames(group(page, '我的入口'));
     await aiView(page).locator('.ww-add-card').click();
     const editor = drawer(page, '添加 AI 入口');
-    const nameInput = editor.getByLabel('名字', { exact: true }), urlInput = editor.getByLabel('网址', { exact: true });
+    const nameInput = editor.getByLabel('名称', { exact: true }), urlInput = editor.getByLabel('网址', { exact: true });
     await nameInput.fill(name);
     for (const url of [...badUrls, ...incompleteUrls]) {
       await urlInput.fill(url);
@@ -326,7 +326,7 @@ test('反例：网址不合规时右上角说清原因，不显示内部数据�
     await openAiWeb(page);
     await aiView(page).locator('.ww-add-card').click();
     const editor = drawer(page, '添加 AI 入口');
-    await editor.getByLabel('名字', { exact: true }).fill(`鲸翼测试-AIW06-${suffix()}`);
+    await editor.getByLabel('名称', { exact: true }).fill(`鲸翼测试-AIW06-${suffix()}`);
     for (const url of badUrls) {
       await editor.getByLabel('网址', { exact: true }).fill(url);
       const message = await nextToast(page, () => dialogButton(editor, '添加').click(), 'error');
@@ -352,9 +352,9 @@ test('编辑自建入口：“…”菜单里有编辑和删除，抽屉按钮�
     const editor = drawer(page, '编辑 AI 入口');
     await editor.waitFor();
     assert.deepEqual(await editor.locator('footer button').allInnerTexts(), ['取消', '保存修改']);
-    assert.equal(await editor.getByLabel('名字', { exact: true }).inputValue(), name);
+    assert.equal(await editor.getByLabel('名称', { exact: true }).inputValue(), name);
     assert.equal(await editor.getByLabel('网址', { exact: true }).inputValue(), url);
-    await editor.getByLabel('名字', { exact: true }).fill(renamed);
+    await editor.getByLabel('名称', { exact: true }).fill(renamed);
     await dialogButton(editor, '保存修改').click();
     await editor.waitFor({ state: 'detached' });
     await toast(page, `已保存“${renamed}”的修改`, 'success').waitFor();
@@ -426,7 +426,7 @@ test('删除自建入口：居中确认、红色按钮，说明网站账号不�
     const confirm = modal(page, '删除 AI 入口');
     await confirm.waitFor();
     assert.ok(await isCentered(page, confirm), '确认框居中');
-    assert.match(await textOf(confirm.locator('form')), new RegExp(`确认删除“${name}”？.*网站账号及浏览器会话保持不变`));
+    assert.match(await textOf(confirm.locator('form')), new RegExp(`确认从入口列表删除“${name}”？仅移除该自定义入口，网站账号和浏览器会话保持不变`));
     assert.deepEqual(await confirm.locator('footer button').allInnerTexts(), ['取消', '确认删除']);
     assert.ok(await isRed(dialogButton(confirm, '确认删除')), '确认按钮是红色');
     await dialogButton(confirm, '确认删除').click();
@@ -612,8 +612,8 @@ const heroButton = (page, name) => page.getByRole('button', { name, exact: true 
 /** 提问台：写问题、把几个自建入口加进“发给”。入口都指向本机替身网页。 */
 async function composeAsk(page, question, names) {
   const desk = aiView(page).locator('.ww-ai-desk');
-  await desk.getByRole('textbox', { name: '想问什么' }).fill(question);
-  for (const name of names) await aiView(page).getByRole('button', { name: `加进提问台 ${name}`, exact: true }).click();
+  await desk.getByRole('textbox', { name: '提问内容' }).fill(question);
+  for (const name of names) await aiView(page).getByRole('button', { name: `加入提问台 ${name}`, exact: true }).click();
   return desk;
 }
 
@@ -625,9 +625,9 @@ test('常用问法：相同开头不覆盖，满 30 条明确提示，重开后�
     });
     await openAiWeb(page);
     const desk = aiView(page).locator('.ww-ai-desk'), saved = desk.locator('.ww-ai-saved');
-    const question = desk.getByRole('textbox', { name: '想问什么' });
-    const save = desk.getByRole('button', { name: '+ 把这一问存成常用', exact: true });
-    await aiView(page).getByRole('button', { name: '加进提问台 Kimi', exact: true }).click();
+    const question = desk.getByRole('textbox', { name: '提问内容' });
+    const save = desk.getByRole('button', { name: '保存为常用提问', exact: true });
+    await aiView(page).getByRole('button', { name: '加入提问台 Kimi', exact: true }).click();
     await question.fill('相同开头一二三四五六七八九第一种'); await save.click();
     await settled(() => saved.count(), 29, '第一条保存');
     await question.fill('相同开头一二三四五六七八九第二种'); await save.click();
@@ -636,7 +636,7 @@ test('常用问法：相同开头不覆盖，满 30 条明确提示，重开后�
     assert.notEqual(before[28].name, before[29].name);
     assert.match(before[28].question, /第一种$/); assert.match(before[29].question, /第二种$/);
     await question.fill('第三十一条需要保留的草稿'); await save.click();
-    await toast(page, '常用问法最多保存 30 条，请先删除不需要的', 'error').waitFor();
+    await toast(page, '常用提问最多保存 30 条，请先删除不需要的条目', 'error').waitFor();
     assert.equal(await question.inputValue(), '第三十一条需要保留的草稿');
     assert.deepEqual(await page.evaluate(() => JSON.parse(localStorage.getItem(`whalewing:aiweb-asks:${location.origin}`))), before);
     await openAiWeb(page);
@@ -655,29 +655,29 @@ test('提问台：写问题、点“+”选两家，看一眼后发出去；问�
     const urls = [site.url(`aiw13a-${tag}.html`), site.url(`aiw13b-${tag}.html`)];
     await addEntry(page, first, urls[0]); await addEntry(page, second, urls[1]);
     const desk = aiView(page).locator('.ww-ai-desk');
-    assert.equal(await desk.getByRole('button', { name: '发给…', exact: true }).isDisabled(), true, '没选人时发不出去');
+    assert.equal(await desk.getByRole('button', { name: '复制并打开网页', exact: true }).isDisabled(), true, '没选人时发不出去');
     await composeAsk(page, question, [first, second]);
     assert.deepEqual(await desk.locator('.ww-ai-to').evaluateAll(items => items.map(item => item.firstChild.textContent)), [first, second]);
-    assert.equal(await aiView(page).getByRole('button', { name: `从提问台去掉 ${first}`, exact: true }).getAttribute('aria-pressed'), 'true');
-    await desk.getByRole('button', { name: '看一眼要发的内容', exact: true }).click();
-    const preview = modal(page, '发之前看一眼');
+    assert.equal(await aiView(page).getByRole('button', { name: `移出提问台 ${first}`, exact: true }).getAttribute('aria-pressed'), 'true');
+    await desk.getByRole('button', { name: '预览提问内容', exact: true }).click();
+    const preview = modal(page, '预览提问内容');
     await preview.waitFor();
     assert.equal(await isCentered(page, preview), true, '看一眼是居中弹窗');
     assert.equal(await textOf(preview.locator('.ww-ai-payload')), question, '只有问题时原样带过去');
     assert.equal(site.hits(`aiw13a-${tag}.html`), 0, '看一眼不打开网页');
-    await dialogButton(preview, '复制并打开 2 家').click();
+    await dialogButton(preview, '复制并打开 2 个网站').click();
     await page.waitForFunction(() => document.title.startsWith('AI 网页'), null, { timeout: 30_000 });
     for (const url of urls) await page.frameLocator(`iframe[src="${url}"]`).locator('#marker').waitFor({ timeout: 30_000 });
     const boxes = await Promise.all(urls.map(url => page.locator(`iframe[src="${url}"]`).boundingBox()));
     assert.ok(boxes[0].width > 100 && boxes[1].width > 100, `两家都看得见：${JSON.stringify(boxes)}`);
     assert.ok(boxes[0].x + boxes[0].width <= boxes[1].x + 1, `两家各占一栏、不重叠：${JSON.stringify(boxes)}`);
     assert.equal((await page.evaluate(() => navigator.clipboard.readText())).replace(/\r\n/g, '\n'), question, '问题在剪贴板里');
-    await toast(page, `已复制问题。到 ${first}、${second} 的输入框里各按一次 Ctrl V，再按发送`, 'success').waitFor();
-    // 开始页“返回鲸翼”旁边：再复制问题、贴进来。
-    for (const name of ['返回鲸翼', '再复制问题', '贴进来']) await heroButton(page, name).waitFor();
-    // 员工复制了别的东西之后，“再复制问题”把问题放回剪贴板。
+    await toast(page, `已复制到剪贴板。请在 ${first}、${second} 的输入框中分别按 Ctrl+V 粘贴并发送`, 'success').waitFor();
+    // 开始页“返回鲸翼”旁边：重新复制提问内容、粘贴回答。
+    for (const name of ['返回鲸翼', '重新复制提问内容', '粘贴回答']) await heroButton(page, name).waitFor();
+    // 员工复制了别的东西之后，“重新复制提问内容”把问题放回剪贴板。
     await page.evaluate(() => navigator.clipboard.writeText('别的内容'));
-    await heroButton(page, '再复制问题').click();
+    await heroButton(page, '重新复制提问内容').click();
     await settled(async () => (await page.evaluate(() => navigator.clipboard.readText())).replace(/\r\n/g, '\n'), question, '问题又回到剪贴板');
     // 回到鲸翼：上一问填回提问台，第一家标“正在用”。
     await backToAiWeb(page);
@@ -689,7 +689,7 @@ test('提问台：写问题、点“+”选两家，看一眼后发出去；问�
   });
 });
 
-// AIW-14 需求§AI 网页·带回来（员工自己复制回答，点“贴进来”，存进知识积累收件箱：哪家答的、问的什么、哪天；同一问接着存同一篇）；决策 2026-11-13
+// AIW-14 需求§AI 网页·带回来（员工自己复制回答，点“粘贴回答”，存进知识积累收件箱：哪家答的、问的什么、哪天；同一问接着存同一篇）；决策 2026-11-13
 test('带回来：在「AI 网页」会话开始页点“贴进来”，复制的回答存进知识积累的收件箱；同一问的第二段接着存进同一篇', async t => {
   await withPage(browser, t, async ({ page, errors, external }) => {
     await page.context().grantPermissions(['clipboard-read', 'clipboard-write']);
@@ -697,36 +697,36 @@ test('带回来：在「AI 网页」会话开始页点“贴进来”，复制�
     const tag = suffix(), name = `带回${tag}`, question = `帮我把周报改简洁 ${tag}`, url = site.url(`aiw14-${tag}.html`);
     await addEntry(page, name, url);
     const desk = await composeAsk(page, question, [name]);
-    await desk.getByRole('button', { name: '发给 1 家', exact: true }).click();
+    await desk.getByRole('button', { name: '复制并打开 1 个网站', exact: true }).click();
     await page.frameLocator(`iframe[src="${url}"]`).locator('#marker').waitFor({ timeout: 30_000 });
-    // 刚发出去时剪贴板里还是问题：贴进来的框是空的，请员工粘贴，不把问题当成回答。
-    await heroButton(page, '贴进来').click();
-    const paste = modal(page, '贴进来');
+    // 刚发出去时剪贴板里还是问题：粘贴回答的框是空的，请员工粘贴，不把问题当成回答。
+    await heroButton(page, '粘贴回答').click();
+    const paste = modal(page, '粘贴回答');
     await paste.waitFor();
-    assert.equal(await isCentered(page, paste), true, '贴进来是居中弹窗');
-    await settled(() => textOf(paste.locator('p[role=status]')), '没读到剪贴板。在下面的框里按 Ctrl V 贴进来。', '剪贴板里还是那一问时不放进框里');
-    assert.equal(await dialogButton(paste, '存进知识积累').isDisabled(), true, '没有内容时不能存');
-    assert.match(await textOf(paste.locator('.ww-ai-paste-ask')), new RegExp(`^问的：${question}`));
-    assert.deepEqual(await paste.locator('select option').allInnerTexts(), [name], '“哪家答的”列这个会话里开着的');
+    assert.equal(await isCentered(page, paste), true, '粘贴回答是居中弹窗');
+    await settled(() => textOf(paste.locator('p[role=status]')), '未能读取剪贴板，请在下方输入框按 Ctrl+V 粘贴。', '剪贴板里还是那一问时不放进框里');
+    assert.equal(await dialogButton(paste, '保存到收件箱').isDisabled(), true, '没有内容时不能存');
+    assert.match(await textOf(paste.locator('.ww-ai-paste-ask')), new RegExp(`^关联问题：${question}`));
+    assert.deepEqual(await paste.locator('select option').allInnerTexts(), [name], '“来源网站”列这个会话里开着的');
     await dialogButton(paste, '取消').click();
     await paste.waitFor({ state: 'detached' });
     // 员工在网页里复制了一段回答。
     await page.evaluate(() => navigator.clipboard.writeText('第一段回答：先说结果，再说原因。'));
-    await heroButton(page, '贴进来').click();
+    await heroButton(page, '粘贴回答').click();
     await paste.waitFor();
     await settled(() => paste.locator('textarea').inputValue(), '第一段回答：先说结果，再说原因。', '读到剪贴板就直接放进框里');
-    await dialogButton(paste, '存进知识积累').click();
-    await toast(page, `已存进知识积累的收件箱：《${question}》`, 'success').waitFor();
+    await dialogButton(paste, '保存到收件箱').click();
+    await toast(page, `已保存到知识积累收件箱：《${question}》`, 'success').waitFor();
     const file = path.join(dsh.vault, '10-收件箱', `${question}.md`);
     const today = await page.evaluate(() => { const now = new Date(), two = value => String(value).padStart(2, '0'); return `${now.getFullYear()}-${two(now.getMonth() + 1)}-${two(now.getDate())}`; });
     assert.equal(fs.readFileSync(file, 'utf8'), `---\ntype: capture\nstatus: inbox\ncreated: ${today}\nupdated: ${today}\naliases: []\n---\n\n# ${question}\n\n问的：\n\n> ${question}\n\n## ${name} 的回答\n\n来源：${name} 网页（${url}），${today} 贴回\n\n第一段回答：先说结果，再说原因。\n`);
     // 同一问再贴一段：接着存进同一篇，不另起一篇。
     await page.evaluate(() => navigator.clipboard.writeText('第二段回答：补一个数字。'));
-    await heroButton(page, '贴进来').click();
+    await heroButton(page, '粘贴回答').click();
     await paste.waitFor();
     await settled(() => paste.locator('textarea').inputValue(), '第二段回答：补一个数字。', '第二段也读到了');
-    await dialogButton(paste, '存进知识积累').click();
-    await toast(page, `已接着存进《${question}》`, 'success').waitFor();
+    await dialogButton(paste, '保存到收件箱').click();
+    await toast(page, `已追加保存到《${question}》`, 'success').waitFor();
     assert.match(fs.readFileSync(file, 'utf8'), /第一段回答：先说结果，再说原因。\n\n## .+ 的回答\n\n来源：.+ 贴回\n\n第二段回答：补一个数字。\n$/);
     assert.deepEqual(fs.readdirSync(path.join(dsh.vault, '10-收件箱')).filter(item => item.includes(tag)), [`${question}.md`]);
     await backToAiWeb(page);

@@ -55,7 +55,7 @@ export function applyMemory(ctx) {
       const self = exec.agent ? registry.selectedFor(exec.agent) : null;
       if (!self) fail('MEMORY_NO_EXPERT', '当前会话没有选鲸翼专家（子代理也不算），没有“自己的记忆”；请在选了专家的主会话里记');
       const targetId = typeof args.expertId === 'string' && args.expertId.trim() ? args.expertId.trim() : self;
-      if (targetId !== self && self !== 'manager') fail('MEMORY_OTHER', '只能读写自己的记忆；别的专家的记忆请交给小鲸，或请员工在专家详情里改');
+      if (targetId !== self && self !== 'manager') fail('MEMORY_OTHER', '只能读写自己的记忆；其他专家的记忆请交由小鲸处理，或在专家详情中手动修改');
       const expert = registry.get(targetId);
       const memory = registry.memory;
       if (args.action === 'read') {

@@ -12,15 +12,15 @@ export { slugify, freeName } from './mcp-catalog.js';
 export function statusOf(server, now = Date.now()) {
   if (server.packOff) return { text: '包已停用', tone: 'muted', why: '所在的插件包停用了，这个 MCP 暂时不连' };
   switch (server.status) {
-    case 'connected': return { text: `已连上 · ${server.toolCount ?? server.tools.length} 个工具`, tone: 'ok', why: '' };
-    case 'connecting': return { text: server.attempt ? `正在连（第 ${server.attempt + 1} 次）` : '正在连', tone: 'muted', why: server.transport === 'stdio' ? '第一次用要先下载程序，可能要一两分钟' : '' };
+    case 'connected': return { text: `已连接 · ${server.toolCount ?? server.tools.length} 个工具`, tone: 'ok', why: '' };
+    case 'connecting': return { text: server.attempt ? `正在连接（第 ${server.attempt + 1} 次）` : '正在连接', tone: 'muted', why: server.transport === 'stdio' ? '首次启动需下载运行程序，可能需要 1–2 分钟' : '' };
     case 'retrying': {
       const wait = Math.max(0, Math.round(((server.nextRetryAt ?? now) - now) / 1000));
-      return { text: wait ? `连不上 · ${wait} 秒后第 ${(server.attempt ?? 0) + 1} 次重试` : `连不上 · 正在第 ${(server.attempt ?? 0) + 1} 次重试`, tone: 'error', why: `${server.error ?? '对方没响应'}${server.maxAttempts ? `；DSH 最多试 ${server.maxAttempts} 次` : ''}` };
+      return { text: wait ? `连接失败 · ${wait} 秒后第 ${(server.attempt ?? 0) + 1} 次重试` : `连接失败 · 正在第 ${(server.attempt ?? 0) + 1} 次重试`, tone: 'error', why: `${server.error ?? '对方无响应'}${server.maxAttempts ? `；DSH 最多重试 ${server.maxAttempts} 次` : ''}` };
     }
-    case 'waiting': return { text: '等密钥', tone: 'warn', why: '凭据库里还没有它要的密钥，补上后自己连上' };
-    case 'failed': return { text: '连不上 · 已停止重试', tone: 'error', why: server.error ?? '核对地址和密钥后点“重新连接”' };
-    case 'external': return { text: 'DSH 管', tone: 'muted', why: '写在 DSH 配置文件里的老式写法，鲸翼只读' };
+    case 'waiting': return { text: '待配置密钥', tone: 'warn', why: 'DSH 凭据库中尚未配置所需密钥，补齐后会自动连接' };
+    case 'failed': return { text: '连接失败 · 已停止重试', tone: 'error', why: server.error ?? '请核对地址与密钥后点击“重新连接”' };
+    case 'external': return { text: '由 DSH 管理', tone: 'muted', why: '写在 DSH 配置文件里的静态配置，鲸翼只读' };
     default: return { text: '已停用', tone: 'muted', why: '' };
   }
 }
@@ -38,7 +38,7 @@ export function createMcpViews(kit) {
   function mcpFilters(data) {
     const rows = mcpRows(data);
     const count = id => rows.filter(row => mcpMatches(row, id)).length;
-    return { rows, options: [['all', '全部'], ['mine', '我的 MCP'], ['pack', '插件包带的'], ['plugin', '其他插件带的'], ['todo', '要处理']].map(([id, label]) => ({ id, label, count: count(id) })).filter(option => ['all', 'mine'].includes(option.id) || option.count > 0), count };
+    return { rows, options: [['all', '全部'], ['mine', '我的 MCP'], ['pack', '插件包带的'], ['plugin', '其他插件带的'], ['todo', '待处理']].map(([id, label]) => ({ id, label, count: count(id) })).filter(option => ['all', 'mine'].includes(option.id) || option.count > 0), count };
   }
 
   /** 状态：上面一句（带颜色），下面一行原因。 */
@@ -57,7 +57,7 @@ export function createMcpViews(kit) {
         data.notice.adopted.length > 0 && h('small', null, ` DSH 配置里本来就有同名的 ${data.notice.adopted.join('、')}，用的是 DSH 那条，只留了显示名称。`)),
       h('button', { type: 'button', disabled: busy, onClick: onDismiss }, '知道了'));
     const issue = !data.manager && h('p', { className: 'ww-notice ww-error', role: 'status' }, data.issue ?? 'DSH 的 MCP 管理器没有加载，MCP 暂时用不了');
-    if (!rows.length) return h(React.Fragment, null, issue, notice, h('div', { className: 'ww-kit-empty', role: 'status' }, h('p', null, '还没有 MCP。MCP 让专家能读写外部软件里的东西，比如地图、飞书文档、录音卡的转写。'), h('button', { type: 'button', onClick: onDiscover }, '到“发现”里加')));
+    if (!rows.length) return h(React.Fragment, null, issue, notice, h('div', { className: 'ww-kit-empty', role: 'status' }, h('p', null, '还没有 MCP。MCP 让专家能读写外部软件里的东西，比如地图、飞书文档、录音卡的转写。'), h('button', { type: 'button', onClick: onDiscover }, '浏览精选 MCP')));
     const keyword = query.trim().toLowerCase();
     const shown = rows.filter(row => mcpMatches(row, filter) && (!keyword || `${row.title} ${row.name} ${row.target}`.toLowerCase().includes(keyword))).sort((a, b) => (sortDown ? -1 : 1) * a.title.localeCompare(b.title, 'zh'));
     const row = server => h('li', { key: server.key }, h('button', { type: 'button', className: 'ww-kit-row', disabled: busy, onClick: () => onOpen(server) },
@@ -92,8 +92,8 @@ export function createMcpViews(kit) {
         h('input', { type: 'password', value, autoComplete: 'off', 'aria-label': `${label}的值`, placeholder: '粘贴密钥', disabled: busy, onChange: event => setValue(event.target.value), onKeyDown: event => { if (event.key === 'Enter') save(); } }),
         h('button', { type: 'button', disabled: busy, onClick: () => { setOpen(false); setValue(''); } }, '取消'),
         h('button', { type: 'button', className: 'ww-primary', disabled: busy || !value, onClick: save }, '保存'))
-      : row.saved ? h('span', { className: 'ww-kit-secret-state' }, h('span', { className: 'ww-kit-hint' }, '已保存 ••••••'), onSave && h('button', { type: 'button', className: 'ww-kit-inline', disabled: busy, onClick: () => setOpen(true) }, '换一个'))
-      : onSave ? h('button', { type: 'button', className: 'ww-primary', disabled: busy, onClick: () => setOpen(true) }, '填密钥') : h('span', { className: 'ww-kit-hint' }, '还没存'));
+      : row.saved ? h('span', { className: 'ww-kit-secret-state' }, h('span', { className: 'ww-kit-hint' }, '已保存 ••••••'), onSave && h('button', { type: 'button', className: 'ww-kit-inline', disabled: busy, onClick: () => setOpen(true) }, '更换密钥'))
+      : onSave ? h('button', { type: 'button', className: 'ww-primary', disabled: busy, onClick: () => setOpen(true) }, '配置密钥') : h('span', { className: 'ww-kit-hint' }, '未配置'));
   }
 
   /** 点开一个 MCP：来源、方式、命令或地址、状态和原因、密钥、推荐给谁、工具；底部按来源给能做的事。 */
@@ -135,7 +135,7 @@ export function createMcpViews(kit) {
       plain.length > 0 && h(React.Fragment, null, h('h3', { className: 'ww-kit-subhead' }, server.transport === 'stdio' ? '环境变量' : '请求头'), h('pre', { className: 'ww-kit-content' }, plain.map(item => `${item.name}: ${item.value ?? ''}`).join('\n'))),
       // 适合哪几位专家用（2026-11-14 用户定：MCP 不按专家分、不强制绑，给推荐）。
       recommend.length > 0 && h(React.Fragment, null, h('h3', { className: 'ww-kit-subhead' }, '适合这几位专家用'),
-        h('p', { className: 'ww-kit-rec' }, ...recommend.map(name => h('span', { key: name, className: 'ww-tag' }, name)), h('small', { className: 'ww-kit-hint' }, '做相关的活找他们最顺手；别的专家和小鲸也能用。'))),
+        h('p', { className: 'ww-kit-rec' }, ...recommend.map(name => h('span', { key: name, className: 'ww-tag' }, name)), h('small', { className: 'ww-kit-hint' }, '处理相关任务时推荐优先使用；其他专家与小鲸同样可调用。'))),
       server.tools.length > 0 && h(React.Fragment, null, h('h3', { className: 'ww-kit-subhead' }, `工具（${server.tools.length}）`), h('ul', { className: 'ww-kit-paths' }, ...server.tools.map(tool => h('li', { key: tool }, tool)))),
       h('p', { className: 'ww-kit-note' }, where));
   }
@@ -154,12 +154,12 @@ export function createMcpViews(kit) {
 
   /** 试连的结果：连上了是谁、有哪些工具；没连上说原因。 */
   function ProbeResult({ probe }) {
-    if (probe === 'running') return h('p', { className: 'ww-notice ww-kit-probe', role: 'status' }, '正在试连…只连一下看看，不会保存，也不会给专家用。');
+    if (probe === 'running') return h('p', { className: 'ww-notice ww-kit-probe', role: 'status' }, '正在测试连接…仅验证连通性，不会保存配置，也不会提供给专家使用。');
     if (!probe) return null;
-    if (!probe.ok) return h('p', { className: 'ww-notice ww-error ww-kit-probe', role: 'status' }, `连不上：${probe.error}`);
-    const who = probe.server?.name ? `对方是「${probe.server.name}${probe.server.version ? ` ${probe.server.version}` : ''}」，` : '';
+    if (!probe.ok) return h('p', { className: 'ww-notice ww-error ww-kit-probe', role: 'status' }, `连接失败：${probe.error}`);
+    const who = probe.server?.name ? `服务名称「${probe.server.name}${probe.server.version ? ` ${probe.server.version}` : ''}」，` : '';
     return h('div', { className: 'ww-notice ww-kit-probe', role: 'status', 'data-tone': 'ok' },
-      h('p', null, h('strong', null, '能连上'), `（${(probe.ms / 1000).toFixed(1)} 秒）：${who}有 ${probe.tools.length}${probe.truncated ? ' 个以上' : ' 个'}工具。`),
+      h('p', null, h('strong', null, '连接成功'), `（${(probe.ms / 1000).toFixed(1)} 秒）：${who}共 ${probe.tools.length}${probe.truncated ? ' 个以上' : ' 个'}工具。`),
       probe.tools.length > 0 && h('p', { className: 'ww-kit-hint' }, probe.tools.slice(0, 20).join('、') + (probe.tools.length > 20 ? ' …' : '')));
   }
 
@@ -220,7 +220,7 @@ export function createMcpViews(kit) {
       try { setProbe(await onProbe(payload)); } catch (reason) { setProbe(null); setError(reason.message || '没试成'); } finally { setBusy(false); }
     };
     const footer = [
-      onProbe && h('button', { key: 'probe', type: 'button', disabled: busy, onClick: tryIt }, '试连一下'),
+      onProbe && h('button', { key: 'probe', type: 'button', disabled: busy, onClick: tryIt }, '测试连接'),
       h('span', { key: 'gap', className: 'ww-grow' }),
       h('button', { key: 'cancel', type: 'button', disabled: busy, onClick: requestClose }, t('cancelEdit')),
       h('button', { key: 'save', type: 'button', className: 'ww-primary', disabled: busy, onClick: save }, editing ? t('skillSaveChanges') : '添加'),

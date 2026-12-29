@@ -272,10 +272,10 @@ test('生图接口回的是 images 列表（硅基流动这类）也能存', asy
 
 test('没配 key、没有生图模型时说清楚怎么补', async t => {
   const noKey = await setup(t, { key: null });
-  await assert.rejects(noKey.run({ action: 'generate', prompt: 'x' }), /渠道 relay 没有配 key/);
+  await assert.rejects(noKey.run({ action: 'generate', prompt: 'x' }), /渠道 relay 未配置密钥/);
   assert.equal(noKey.calls.length, 0);
   const none = await setup(t, { models: { relay: ['gpt-6-astra'] }, providers: [{ id: 'relay', name: '中转站' }] });
-  await assert.rejects(none.run({ action: 'generate', prompt: 'x' }), /还没有生图模型.*gpt-image-2/);
+  await assert.rejects(none.run({ action: 'generate', prompt: 'x' }), /尚未配置生图模型.*gpt-image-2/);
   assert.deepEqual(await none.run({ action: 'models' }), { models: [], default: null });
   const some = await setup(t);
   assert.deepEqual((await some.run({ action: 'models' })).default, 'relay/gpt-image-2.6');

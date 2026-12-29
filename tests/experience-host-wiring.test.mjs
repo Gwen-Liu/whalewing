@@ -140,15 +140,28 @@ for (const [label, hostKey, method, lockName] of [
   assert.notEqual(h[hostKey].resource.owner, owner);
 });
 
-test('工作区依赖只消费登记id/path/sessionIds，两个直接消费者共享真实成员，缺失与错误不伪空', async t => {
+test('工作区依赖只消费登记id/默认环境主目录/sessionIds，两个直接消费者共享真实成员，缺失与错误不伪空', async t => {
   const h = await host(t);
   await assert.rejects(h.automationHost.automation.dependencies.listWorkspaces(), error => error.code === 'WORKSPACE_UNAVAILABLE');
-  const workspaces = [{ id: 'ws-a', path: path.join(h.directory, 'A'), sessionIds: ['one', 'two'], title: '不参与身份' }, { id: 'ws-b', path: path.join(h.directory, 'B'), sessionIds: ['three'] }];
-  h.ctx.provide('workspaceRegistry', { list: () => workspaces });
-  const expected = workspaces.map(workspace => ({ workspaceId: workspace.id, path: workspace.path, sessionIds: workspace.sessionIds }));
+  const dirA = path.join(h.directory, 'A'), dirB = path.join(h.directory, 'B');
+  await mkdir(path.join(dirA, '.agents', 'skills', 'proj-demo'), { recursive: true });
+  await writeFile(path.join(dirA, '.agents', 'skills', 'proj-demo', 'SKILL.md'), '---\nname: proj-demo\ndescription: 项目技能验证\n---\n\n正文。\n');
+  const paths = new Map([['env-a', dirA], ['env-b', dirB]]);
+  const workspaces = [{ id: 'ws-a', defaultEnvironmentId: 'env-a', sessionIds: ['one', 'two'], title: '不参与身份' }, { id: 'ws-b', defaultEnvironmentId: 'env-b', sessionIds: ['three'] }];
+  h.ctx.provide('workspaceRegistry', { list: () => workspaces, environments: { mainDirectory: id => paths.get(id) } });
+  const expected = workspaces.map(workspace => ({ workspaceId: workspace.id, path: paths.get(workspace.defaultEnvironmentId), sessionIds: workspace.sessionIds }));
   assert.deepEqual(await h.service.core.dependencies.listWorkspaces(), expected);
   assert.deepEqual(await h.automationHost.automation.dependencies.listWorkspaces(), expected);
   assert.deepEqual(await selectedWorkspaces(h.service.core.dependencies, { mode: 'all', excludedWorkspaceIds: ['ws-b'] }), [expected[0]]);
+  // 验证 scopedSkills 也从默认环境读取工作区主目录并发现项目技能（不依赖已移除的 workspace.path）。
+  const prevAgents = process.env.DSH_AGENTS_HOME;
+  process.env.DSH_AGENTS_HOME = path.join(h.directory, 'empty-agents');
+  try {
+    const { scopes } = await h.service.scopedSkills();
+    assert.ok(scopes.some(scope => scope.kind === 'project' && scope.skills.some(item => item.name === 'proj-demo')));
+  } finally {
+    if (prevAgents === undefined) delete process.env.DSH_AGENTS_HOME; else process.env.DSH_AGENTS_HOME = prevAgents;
+  }
   workspaces[0].sessionIds = ['changed']; assert.deepEqual((await h.service.core.dependencies.listWorkspaces())[0].sessionIds, ['changed']);
   h.ctx.get('workspaceRegistry').list = () => { throw new Error('宿主目录失败'); };
   await assert.rejects(h.service.core.dependencies.listWorkspaces(), /宿主目录失败/);

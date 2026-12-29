@@ -154,11 +154,12 @@ test('性价比先按相对消耗分档，档内推荐能力最强的模型与�
   const plansFor = entries => worldValuePlans(entries.map(entry => ({ ...entry, id: `${entry.vendorId}/${entry.key}` })));
   const { bands, plans } = plansFor(worldIndexFrom(previousWorldIndex.rows));
   const latest = plansFor(worldIndex);
+  // 2026-12-29 AA v5.1 更新：Gemini 4 Neon xhigh 成本由 $7.54 升至 $10.81 离开该档，同为 59 分的 Claude Sonnet 5.6 max（$7.96）成为该档推荐；Kimi K3.2 Flash 与 DeepSeek V4.1 Flash 1214 补测 6 档后共 106 项带成本方案。
   assert.deepEqual(latest.bands.map(({ best }) => [best.name, best.effort, best.index]), [
     ['Muse Ember 1.1', 'max', 37], ['GPT-6.1 Terra', 'high', 38], ['GPT-6.2 Sol', 'xhigh', 52],
-    ['Claude Opus 5.6', 'low', 59], ['Claude Opus 5.6', 'xhigh', 62], ['Gemini 4 Neon', 'xhigh', 59], ['Claude Opus 5.6', 'max', 65],
+    ['Claude Opus 5.6', 'low', 59], ['Claude Opus 5.6', 'xhigh', 62], ['Claude Sonnet 5.6', 'max', 59], ['Claude Opus 5.6', 'max', 65],
   ]);
-  assert.equal(latest.plans.length, 100);
+  assert.equal(latest.plans.length, 106);
   assert.equal(latest.plans.some(plan => plan.name === 'GPT-6.2 Astra'), false, '新榜不借旧榜的成本或分数');
   const best = Object.fromEntries(bands.map(band => [band.id, band.best && `${band.best.name} ${band.best.effort} ${band.best.index}`]));
   assert.equal(best.c200, 'GPT-6.2 Astra xhigh 62', '100–200 消耗档：AA 自 2026-12 起给整数分，max 与 xhigh 同为 62，推荐更省的 xhigh');

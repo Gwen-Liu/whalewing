@@ -71,7 +71,7 @@ test('看图的题：回答里带本次口令和指定颜色才算现做；发�
   const made = probeGrade(question, `好的\n<svg viewBox="0 0 9 9"><rect fill="${color.toLowerCase()}"/><text>${code}</text></svg>`);
   assert.equal(made.made, true); assert.equal(made.pass, null, '画得好不好由人看'); assert.match(made.artifact, /^<svg[\s\S]*<\/svg>$/);
   const canned = probeGrade(question, '<svg viewBox="0 0 9 9"><circle r="3"/></svg>');
-  assert.equal(canned.made, false); assert.match(canned.note, /不是按这次的题现做的/);
+  assert.equal(canned.made, false); assert.match(canned.note, /未包含本次要求的/);
   const none = probeGrade(question, '我画不了');
   assert.equal(none.pass, false); assert.equal(none.artifact, null);
   assert.equal(probeGrade(probeQuestion('pelican', 0, true), '<svg></svg>').made, null, '原题没有口令，判断不了是不是现做');

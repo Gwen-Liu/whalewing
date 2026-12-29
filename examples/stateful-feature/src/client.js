@@ -62,7 +62,7 @@ export function apply(ctx) {
           if (local.signal.aborted) { await unmount(); return; }
           release = unmount;
           // $mount只登记Remote；必须在显式依赖它的子作用域中获取可调用实例。
-          dependency = scope.inject(['remote.' + namespace], child => {
+          dependency = scope.inject(['remote:' + namespace], child => {
             if (local.signal.aborted) return;
             const binding = { owner: local, remote: child.remote[namespace] };
             connection.current = binding;

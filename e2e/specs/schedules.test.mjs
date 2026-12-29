@@ -91,7 +91,7 @@ async function openDevExpertSchedules(page) {
   if (await inRoster.count()) {
     await inRoster.first().click();
   } else {
-    const libraryBtn = page.getByRole('button', { name: /专家库|去专家库挑一位/ }).first();
+    const libraryBtn = page.getByRole('button', { name: /专家库|浏览专家库/ }).first();
     await libraryBtn.click();
     await page.locator('.ww-lib-open', { hasText: '研发专家' }).click();
   }
@@ -176,7 +176,7 @@ test('专家详情新建定时任务：无工作目录、名称指令校验、�
   await withPage(browser, t, async ({ page, errors }) => {
     await page.clock.setFixedTime(new Date(tuesday));
     const detail = await openDevExpertSchedules(page);
-    await detail.getByRole('button', { name: '加定时任务' }).click();
+    await detail.getByRole('button', { name: '新增定时任务' }).click();
     const form = detail.locator('.ww-kn-task-form');
     await form.waitFor();
     const labels = await form.locator('label.ww-field').evaluateAll(fields => fields.map(field => field.firstChild.textContent.trim()));
@@ -246,7 +246,7 @@ test('专家详情真正新建一年后任务：同步出现在专家详情、�
   const at = aYearLater(), prompt = '专家测试定时任务，定在一年后，用例结束前在原生页删除';
   await withPage(browser, t, async ({ page, errors, external }) => {
     const detail = await openDevExpertSchedules(page);
-    await detail.getByRole('button', { name: '加定时任务' }).click();
+    await detail.getByRole('button', { name: '新增定时任务' }).click();
     const form = detail.locator('.ww-kn-task-form');
     await form.getByRole('textbox', { name: '任务名称' }).fill(title);
     await form.getByRole('textbox', { name: '工作指令' }).fill(prompt);
@@ -311,12 +311,12 @@ test('知识积累自动整理抽屉：展示每日记忆与每周思考，修�
 
     // 没运行过时点「打开原会话」提示还没运行过，不打开空白会话；点「执行记录」弹空记录居中框。
     await memoryCard.getByRole('button', { name: '打开原会话', exact: true }).click();
-    await toast(page, /「每日记忆」还没运行过，任务会话里还没有内容/, 'info').waitFor();
+    await toast(page, /「每日记忆」尚未运行，任务会话中暂无内容/, 'info').waitFor();
     await memoryCard.getByRole('button', { name: '执行记录', exact: true }).click();
     const empty = modal(page, '执行记录 · 每日记忆');
     await empty.waitFor();
     assert.equal(await isCentered(page, empty), true);
-    assert.match(await empty.innerText(), /没有执行记录/);
+    assert.match(await empty.innerText(), /暂无执行记录/);
     await dialogButton(empty, '关闭').click();
     await empty.waitFor({ state: 'detached' });
 
@@ -382,7 +382,7 @@ test('每日阅读设置展示每日资讯固定 08:00 计划、执行记录和�
 
     // 还没跑过时点「打开生成会话」提示还没运行过，不打开空白会话。
     await block.getByRole('button', { name: '打开生成会话', exact: true }).click();
-    await toast(page, /「每日资讯」还没运行过，任务会话里还没有内容/, 'info').waitFor();
+    await toast(page, /「每日资讯」尚未运行，任务会话中暂无内容/, 'info').waitFor();
     assert.equal(await page.locator(`[data-conversation-session="${news.sessionId}"]`).isVisible(), false);
 
     // 执行记录弹窗为空。
@@ -500,7 +500,7 @@ test('从已有旧任务与旧页头偏好升级：原任务 ID/会话/暂停态
       const tabs = await page.locator('.ww-workbench-header nav.ww-tabs:not(.ww-tabs-end) > button').allInnerTexts();
       assert.deepEqual(tabs.map(x => x.trim()), ['知识积累', '专家团队'], '过滤旧 automation，保留自定义顺序');
 
-      const libraryBtn = page.getByRole('button', { name: /专家库|去专家库挑一位/ }).first();
+      const libraryBtn = page.getByRole('button', { name: /专家库|浏览专家库/ }).first();
       await libraryBtn.click();
       await page.locator('.ww-lib-open', { hasText: '研发专家' }).click();
       await page.locator('.ww-expert-pane').getByRole('button', { name: '详情', exact: true }).click();

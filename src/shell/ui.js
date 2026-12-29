@@ -1,15 +1,15 @@
-import { logoFluke, logoStem, logoWave } from '../brand-mark.js';
+import { logoBody, logoAccent } from '../brand-mark.js';
 
 /** 共享控件只消费React与随包图像，不持有功能状态或领域请求。 */
 export function createSharedUi(React, avatars) {
   const { createElement: h, useState, useRef, useEffect } = React;
-  // 鲸翼标志“鲸尾为翼”：两片尾鳍画成一对鹏翼，下面一道水纹是北冥。原图在 art/brand，图形数据在 src/brand-mark.js。
+  // 鲸翼标志“扶摇飞鲸”：展翼跃起的鲸，左上为书页形羽翼，左下为双尾鳍。原图在 art/brand，图形数据在 src/brand-mark.js。
   /** tone=mono 跟随文字颜色（侧栏）；tone=brand 用品牌深蓝与天青，深色主题换浅色版。 */
   function Logo({ size = 16, tone = 'mono' }) {
-    const deep = tone === 'brand' ? 'var(--ww-logo-deep, currentColor)' : 'currentColor', sky = tone === 'brand' ? 'var(--ww-logo-sky, currentColor)' : 'currentColor';
+    const deep = tone === 'brand' ? 'var(--ww-logo-deep, currentColor)' : 'currentColor';
     return h('svg', { className: 'ww-logo', viewBox: '0 0 64 64', width: size, height: size, 'aria-hidden': true, focusable: 'false' },
-      h('g', { fill: deep }, h('path', { d: logoFluke }), h('path', { d: logoFluke, transform: 'matrix(-1 0 0 1 64 0)' }), h('path', { d: logoStem })),
-      h('path', { d: logoWave, fill: 'none', stroke: sky, strokeWidth: 3.2, strokeLinecap: 'round' }));
+      h('path', { d: logoBody, fill: deep, fillRule: 'evenodd' }),
+      tone === 'brand' && h('path', { d: logoAccent, fill: 'var(--ww-logo-sky, currentColor)' }));
   }
   // 暖金来自原创专家头像的艺术配色，仅作装饰，不借用业务状态色。
   const warmArt = '#e9be65';

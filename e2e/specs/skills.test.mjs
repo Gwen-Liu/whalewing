@@ -129,7 +129,7 @@ test('页面叫“技能中心”，顶上一行分段、搜索、筛选、添�
     assert.ok(sameRow(actions), '搜索、筛选、添加在同一行（放不下时整组换到下一行）');
     const right = Math.max(...actions.map(box => box.x + box.width)), edge = await toolbar.evaluate(element => element.getBoundingClientRect().right);
     assert.ok(edge - right < 4, '右边一组靠右');
-    assert.deepEqual(await library(page).locator('[aria-label="按来源和项目看"] button').evaluateAll(items => items.map(item => item.firstChild.textContent)), ['个人', '内置'], '下面一排分类：个人、内置');
+    assert.deepEqual(await library(page).locator('[aria-label="按来源筛选"] button').evaluateAll(items => items.map(item => item.firstChild.textContent)), ['个人', '内置'], '下面一排分类：个人、内置');
     const info = await rowInfo(page);
     assert.equal(info.length, total);
     assert.deepEqual(info.filter(item => item.group === '内置').map(item => item.name).sort(), bundledSkills);
@@ -442,7 +442,7 @@ test('删除个人技能：居中红色确认，删除后“个人”少一项�
     const confirm = modal(page, '删除技能');
     await confirm.waitFor();
     assert.ok(await isCentered(page, confirm), '确认框居中');
-    assert.match(await textOf(confirm), /删除这项用户技能/);
+    assert.match(await textOf(confirm), /确认删除这项个人技能/);
     assert.deepEqual(await confirm.locator('footer button').allInnerTexts(), ['取消', '删除用户技能']);
     assert.ok(await isRed(dialogButton(confirm, '删除用户技能')), '确认按钮是红色');
     await dialogButton(confirm, '删除用户技能').click();

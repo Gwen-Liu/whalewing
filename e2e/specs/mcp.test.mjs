@@ -61,7 +61,7 @@ test('自定义添加本机 MCP：写进 DSH 配置（只有密钥引用），�
     const patch = profilePatch();
     assert.match(patch, /echo-test:/); assert.ok(patch.includes(`TOKEN: \${credential:${ref}}`), 'DSH 配置里只写引用');
     // 单独换值也走 DSH 设置更新，确认重新连上、旧值被清理，删除使用新修订号。
-    await detail.getByRole('button', { name: '换一个' }).click();
+    await detail.getByRole('button', { name: '更换密钥' }).click();
     const edit = drawer(page).locator('.ww-kit-secret-edit');
     await edit.locator('input').fill('SECRET-ECHO-789');
     await edit.getByRole('button', { name: '保存' }).click();
@@ -74,12 +74,12 @@ test('自定义添加本机 MCP：写进 DSH 配置（只有密钥引用），�
     assert.deepEqual(holders('SECRET-ECHO-789'), ['.credentials.yaml']);
     await page.keyboard.press('Escape');
     const row = page$(page).locator('.ww-kit-group[aria-label="我的 MCP"] .ww-kit-row', { hasText: '本机回声' });
-    await row.locator('.ww-kit-status', { hasText: '已连上 · 1 个工具' }).waitFor();
+    await row.locator('.ww-kit-status', { hasText: '已连接 · 1 个工具' }).waitFor();
     // 删除：居中确认，DSH 配置里那条和凭据库里的密钥一起删。
     await row.click();
     await drawer(page).getByRole('button', { name: '删除' }).click();
     const confirm = modal(page, '删除 MCP');
-    assert.match(await textOf(confirm), /会从 DSH 配置里删掉.*旧版密钥保留/);
+    assert.match(await textOf(confirm), /将从 DSH 配置中移除.*旧版密钥保留/);
     await dialogButton(confirm, '删除').click();
     await toast(page, '已删除「本机回声」', 'success').waitFor();
     await page$(page).getByText('还没有 MCP').waitFor();
@@ -98,18 +98,18 @@ test('添加时先“试连一下”：显示能连上、对方名称和工具�
     await openTab(page, '技能中心');
     await page$(page).getByRole('tab', { name: 'MCP' }).click();
     const editor = await fillEcho(page, { title: '试一下', name: 'echo-try', token: 'TRY-TOKEN-456' });
-    await editor.getByRole('button', { name: '试连一下' }).click();
-    const result = editor.locator('.ww-kit-probe', { hasText: '能连上' });
+    await editor.getByRole('button', { name: '测试连接' }).click();
+    const result = editor.locator('.ww-kit-probe', { hasText: '连接成功' });
     await result.waitFor({ timeout: 60_000 });
-    assert.match(await textOf(result), /对方是「echo-test 1\.0\.0」，有 1 个工具/);
+    assert.match(await textOf(result), /服务名称「echo-test 1\.0\.0」，共 1 个工具/);
     assert.match(await textOf(result), /echo/);
     assert.doesNotMatch(profilePatch(), /echo-try/, '试连不写配置');
     assert.deepEqual(holders('TRY-TOKEN-456'), [], '试连不存密钥');
-    // 地址填错的远程服务：试连说清连不上。
+    // 地址填错的远程服务：测试连接说清连接失败。
     await editor.locator('label', { hasText: '方式' }).locator('select').selectOption('streamable-http');
     await editor.locator('input[type=url]').fill('http://127.0.0.1:9/mcp');
-    await editor.getByRole('button', { name: '试连一下' }).click();
-    await editor.locator('.ww-kit-probe.ww-error', { hasText: '连不上' }).waitFor({ timeout: 30_000 });
+    await editor.getByRole('button', { name: '测试连接' }).click();
+    await editor.locator('.ww-kit-probe.ww-error', { hasText: '连接失败' }).waitFor({ timeout: 30_000 });
     await editor.getByRole('button', { name: '取消编辑' }).click();
     await dialogButton(modal(page, '放弃修改'), '放弃修改').click();
     await page$(page).getByText('还没有 MCP').waitFor();
